@@ -8,8 +8,9 @@ export type { DeskSearchKind, DeskSearchOpenRoute, DeskSearchHit, DeskSearchResp
 export type { BalanceDestination, BalanceProjectMiss, BalanceProjectResolved, BalanceDestinationsResponse } from "./balance";
 export type { SnoozeResult, SnoozeTime, SnoozeTimes } from "./mail";
 export type { RoutineDisplayMode, RoutineDisplayChoice, RoutineDisplaySource, RoutineDisplayEntry, RoutineDisplayResult } from "./routines";
-export type { DeskAskRouting } from "./ask";
+export type { DeskAskRouting, ConversationAskStart } from "./ask";
 export type { UnavailableParser } from "./phrases";
 export type { ParserUnavailableCause } from "./parser-routing";
+export type { Policy, OwnerType, ObjectRef, OriginKind, Origin, ConversationState, ConversationMeta, SubmissionView, ConversationEntry, ConversationResponseUpdate, OperationState, OperationAuthority, OperationAuthorityConfirmation, OperationAuthorityGrant, OperationHistoryEntry, OperationRecord, CloudChoice, ModelChoices, SourceState, SourceView, ExchangeLine, LinkedView, OverviewRow, OverviewPage, ConversationDiscord, ConversationStudio, ConversationDetail, Organize } from "./conversations";
 
 export type { DeskStudioDraftSnapshotMetadata, DeskStudioDraftSnapshot, DeskStudioDraftSnapshotsResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftPrecondition, DeskStudioDraftTransitionAct, DeskStudioDraft, DeskStudioDraftWrite, DeskStudioDraftResponse, DeskStudioResponse, DeskStudioThread, DeskStudioView, StudioThreadDerived, StudioThreadOutcome, StudioBoard, StudioBoardTarget, StudioBoardSharedPair, StudioLookResponse } from "./studio";

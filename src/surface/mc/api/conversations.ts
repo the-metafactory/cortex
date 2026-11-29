@@ -1,5 +1,7 @@
 import { sseResponse } from "./sse";
 import { z } from "zod";
+import type { DeskApiRouteKey, DeskApiRouteTypes, TypedResponse } from "../../../desk-api";
+import type { DeclaredReply } from "../../../desk-api/route-types";
 import type { ConversationResponse, ConversationResponseUpdate } from "../../../conversations/types";
 import { ConfirmSchema, creationFor, ProposeSchema, ReviseSchema, type Actor } from "../../../conversations/creation";
 import type { CodexAuth } from "../../../conversations/codex-auth";
@@ -13,6 +15,8 @@ import { DEFAULT_LOCAL_PRINCIPAL } from "./networks-admission";
 export type ConversationAccess = (() => HostStatus | null) & { discord?: () => DiscordConversations | null; codexAuth?: () => CodexAuth | null };
 
 export const reply = (status: number, body: object): Response => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+const answer = <K extends DeskApiRouteKey>(_route: K) => <Body extends DeskApiRouteTypes[K]["response"]>(status: number, body: Body & DeclaredReply<K, Body>): TypedResponse<DeskApiRouteTypes[K]["response"]> =>
+  reply(status, body) as TypedResponse<DeskApiRouteTypes[K]["response"]>;
 export const fail = (status: number, error: string): Response => reply(status, { ok: false, error });
 const NO_SOURCES = (): Response => fail(503, "Conversation sources are not set up on this stack.");
 const NO_DISCORD = "Discord threads are not set up for conversations on this stack.";
@@ -71,7 +75,7 @@ export async function handleConversations(req: Request, url: URL, guard: Mutatio
       if (req.method !== "GET") return notAllowed("GET");
       const query = OverviewQuerySchema.safeParse(Object.fromEntries(url.searchParams));
       if (!query.success) return fail(400, "The overview query is not valid.");
-      return reply(200, { ok: true, ...(await host.overview(query.data)) });
+      return answer("GET /api/conversations/overview")(200, { ok: true, ...(await host.overview(query.data)) });
     }
     if (url.pathname === "/api/conversations/source") {
       if (req.method !== "GET") return notAllowed("GET");
@@ -84,7 +88,7 @@ export async function handleConversations(req: Request, url: URL, guard: Mutatio
       if (req.method !== "POST") return notAllowed("POST");
       const parsed = AskStartSchema.safeParse(await body(req));
       if (!parsed.success) return fail(400, "The question is not valid.");
-      return reply(201, { ok: true, conversation: await startFromAsk(host, studio?.runtime?.options?.areas ?? [], parsed.data, auth.principal) });
+      return answer("POST /api/conversations/asks")(201, { ok: true, conversation: await startFromAsk(host, studio?.runtime?.options?.areas ?? [], parsed.data, auth.principal) });
     }
     if (url.pathname === "/api/conversations/starts" || url.pathname === "/api/conversations/imports") {
       if (req.method !== "POST") return notAllowed("POST");
@@ -118,11 +122,11 @@ export async function handleConversations(req: Request, url: URL, guard: Mutatio
       if (req.method === "PATCH") {
         const parsed = OrganizeSchema.safeParse(await body(req));
         if (!parsed.success) return fail(400, "Send pinned and/or state (current or archived).");
-        return reply(200, { ok: true, conversation: await host.organize(id, parsed.data) });
+        return answer("PATCH /api/conversations/{id}")(200, { ok: true, conversation: await host.organize(id, parsed.data) });
       }
       if (req.method !== "GET") return notAllowed("GET, PATCH");
       const detail = await withStudio(host, id, await host.detail(id));
-      return reply(200, { ok: true, ...detail, discord: discord ? await discord.state(id) : { available: false, reason: NO_DISCORD } });
+      return answer("GET /api/conversations/{id}")(200, { ok: true, ...detail, discord: discord ? await discord.state(id) : { available: false, reason: NO_DISCORD } });
     }
     if (part === "stream") {
       if (req.method !== "GET" || inputId) return notAllowed("GET");
@@ -178,7 +182,7 @@ export async function handleConversations(req: Request, url: URL, guard: Mutatio
       }
       const limit = Number(url.searchParams.get("limit") ?? "100");
       if (!Number.isInteger(limit) || limit < 1 || limit > 500) return fail(400, "The limit must be between 1 and 500.");
-      return reply(200, { ok: true, ...(await host.entries(id, limit, url.searchParams.get("cursor") ?? undefined)) });
+      return answer("GET /api/conversations/{id}/entries")(200, { ok: true, ...(await host.entries(id, limit, url.searchParams.get("cursor") ?? undefined)) });
     }
     if (part === "attachments") {
       if (req.method !== "POST" || inputId) return notAllowed("POST");
@@ -197,7 +201,7 @@ export async function handleConversations(req: Request, url: URL, guard: Mutatio
     if (!parsed.success) return fail(400, "The input request is not valid.");
     if (parsed.data.transport !== "web") return fail(400, "This route carries web input only.");
     const result = await host.submit(id, parsed.data);
-    return reply(result.duplicate ? 200 : 202, { ok: true, ...result });
+    return answer("POST /api/conversations/{id}/inputs")(result.duplicate ? 200 : 202, { ok: true, ...result });
   } catch (error) {
     if (error instanceof ConversationError) return fail(error.status, error.message);
     console.error(`conversations: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);

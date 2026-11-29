@@ -1,4 +1,4 @@
-import type { DeskView, MyDayResponse, DeskStudioResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioDraftResponse, StudioLookResponse } from "./wire";
+import type { ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, MyDayResponse, Organize, OverviewPage, StudioLookResponse, SubmissionView } from "./wire";
 
 declare const BODY: unique symbol;
 
@@ -7,12 +7,62 @@ export interface TypedResponse<Body> extends Response {
   readonly [BODY]: Body;
 }
 
+type PublishedKeys<Published> = Published extends unknown ? keyof Published : never;
+type PublishedValue<Published, K extends PropertyKey> = Published extends unknown ? (K extends keyof Published ? Published[K] : never) : never;
+type PublishedElement<Published> = Published extends readonly (infer Element)[] ? Element : never;
+
+type CoveringMembers<Value, Published> = Published extends unknown ? (Value extends Published ? Published : never) : never;
+
+type UndeclaredFields<Value, Published> =
+  Value extends readonly unknown[]
+    ? Undeclared<Value[number], PublishedElement<Published>>
+    : Value extends object
+      ? { [K in keyof Value]-?: K extends PublishedKeys<Published> ? Undeclared<Value[K], PublishedValue<Published, K>> : K }[keyof Value]
+      : never;
+
+type Undeclared<Value, Published> =
+  unknown extends Published
+    ? never
+    : Value extends unknown
+      ? UndeclaredFields<Value, [CoveringMembers<Value, Published>] extends [never] ? Published : CoveringMembers<Value, Published>>
+      : never;
+
+/** `Body` when the route's published reply declares every field it carries at any depth, `never` when it does not. */
+export type DeclaredReply<K extends DeskApiRouteKey, Body> =
+  Body extends DeskApiRouteTypes[K]["response"]
+    ? [Undeclared<Body, DeskApiRouteTypes[K]["response"]>] extends [never] ? Body : never
+    : never;
+
 export interface DeskDisabled {
   enabled: false;
 }
 
 export interface DeskErrorBody {
   error: string;
+}
+
+export interface ConversationInputRequest {
+  inputId: string;
+  text: string;
+  mode: "queue" | "steer";
+  transport: "web";
+}
+
+export interface ConversationInputResponse {
+  ok: true;
+  duplicate: boolean;
+  submission: SubmissionView;
+}
+
+export interface ConversationEntriesResponse {
+  ok: true;
+  entries: ConversationEntry[];
+  next?: string;
+}
+
+export interface ConversationWrittenResponse {
+  ok: true;
+  conversation: ConversationMeta;
 }
 
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
@@ -25,6 +75,13 @@ export interface DeskApiRouteTypes {
   "GET /api/desk/studio/{thread}/draft/snapshots/{snapshot}": { response: DeskStudioDraftSnapshotResponse };
   "PUT /api/desk/studio/{thread}/draft": { request: DeskStudioDraftWrite; response: DeskStudioDraftResponse };
   "GET /api/desk/my-day": { response: MyDayResponse };
+  "POST /api/conversations/asks": { request: ConversationAskStart; response: ConversationWrittenResponse };
+  "GET /api/conversations/{id}": { response: ConversationDetail & { ok: true; discord: ConversationDiscord } };
+  "GET /api/conversations/{id}/entries": { response: ConversationEntriesResponse };
+  "POST /api/conversations/{id}/inputs": { request: ConversationInputRequest; response: ConversationInputResponse };
+  "GET /api/conversations/overview": { response: OverviewPage & { ok: true } };
+  "PATCH /api/conversations/{id}": { request: Organize; response: ConversationWrittenResponse };
+  "GET /api/conversations/{id}/stream": { response: ConversationResponseUpdate };
 }
 
 export type DeskApiRouteKey = keyof DeskApiRouteTypes;
