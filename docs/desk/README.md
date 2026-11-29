@@ -72,6 +72,10 @@ Desk API 2.0 serves codes, not English, for the Desk's own fixed wording. A clie
 
 The `label` fields on actions, links, mail groups, interruption reasons, autonomy types and folded groups, the autonomy `note`, and the English `reason` of an unknown calendar source were served through 1.x and are gone in 2.0. The bundled Desk phrases them in `src/surface/mc/desk/wording.ts`. Contract version 2.1.0 adds the card label codes listed above.
 
+## The published conversation answer types
+
+Contract version 2.2.0 publishes the request and response types of seven conversation routes in `@the-metafactory/cortex/desk-api`: `POST /api/conversations/asks`, `GET /api/conversations/{id}`, `GET /api/conversations/{id}/entries`, `POST /api/conversations/{id}/inputs`, `GET /api/conversations/overview`, `PATCH /api/conversations/{id}` and `GET /api/conversations/{id}/stream`. `DeskApiRouteTypes` keys each one, and each `event: response` line of the stream carries a `ConversationResponseUpdate`. A handler that sends a field these types lack fails the typecheck gate, so a client never meets the drift at runtime.
+
 ## Conversation draft setup limit
 
 The programmatic `MissionControlViews` options accepted by `startServer` and

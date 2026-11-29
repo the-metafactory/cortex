@@ -11,5 +11,6 @@ export type { RoutineDisplayMode, RoutineDisplayChoice, RoutineDisplaySource, Ro
 export type { DeskAskRouting } from "./ask";
 export type { UnavailableParser } from "./phrases";
 export type { ParserUnavailableCause } from "./parser-routing";
+export type { Policy, OwnerType, ObjectRef, OriginKind, Origin, ConversationState, ConversationMeta, SubmissionView, ConversationEntry, ConversationResponseUpdate, OperationState, OperationAuthority, OperationAuthorityConfirmation, OperationAuthorityGrant, OperationHistoryEntry, OperationRecord, CloudChoice, ModelChoices, SourceState, SourceView, ExchangeLine, LinkedView, OverviewRow, OverviewPage, ConversationDiscord, ConversationStudio, ConversationDetail, Organize } from "./conversations";
 
 export type { DeskStudioDraftSnapshotMetadata, DeskStudioDraftSnapshot, DeskStudioDraftSnapshotsResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftPrecondition, DeskStudioDraftTransitionAct, DeskStudioDraft, DeskStudioDraftWrite, DeskStudioDraftResponse, DeskStudioResponse, DeskStudioThread, DeskStudioView, StudioThreadDerived, StudioThreadOutcome, StudioBoard, StudioBoardTarget, StudioBoardSharedPair, StudioLookResponse } from "./studio";
