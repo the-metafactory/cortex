@@ -1,4 +1,4 @@
-import type { ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, MyDayResponse, Organize, OverviewPage, StudioLookResponse, SubmissionView } from "./wire";
+import type { ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, MyDayResponse, Organize, OverviewPage, StudioLookResponse, SubmissionView } from "./wire";
 
 declare const BODY: unique symbol;
 
@@ -49,7 +49,7 @@ export interface DeskApiRouteTypes {
   "GET /api/desk/studio/{thread}/draft/snapshots/{snapshot}": { response: DeskStudioDraftSnapshotResponse };
   "PUT /api/desk/studio/{thread}/draft": { request: DeskStudioDraftWrite; response: DeskStudioDraftResponse };
   "GET /api/desk/my-day": { response: MyDayResponse };
-  "POST /api/conversations/asks": { response: ConversationWrittenResponse };
+  "POST /api/conversations/asks": { request: ConversationAskStart; response: ConversationWrittenResponse };
   "GET /api/conversations/{id}": { response: ConversationDetail & { ok: true; discord: ConversationDiscord } };
   "GET /api/conversations/{id}/entries": { response: ConversationEntriesResponse };
   "POST /api/conversations/{id}/inputs": { request: ConversationInputRequest; response: ConversationInputResponse };

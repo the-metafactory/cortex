@@ -19,15 +19,15 @@ export const routePolicy = (route: ModelRoute): Policy => routeResidency(route);
 export const laneName = (lane: { provider: string; model: string }): string => `${lane.provider}/${lane.model}`;
 export const routeLabel = (route: string): string => route.startsWith("cloud:") ? `${route.slice("cloud:".length)} cloud` : route;
 
-export const ObjectRefSchema: z.ZodType<ObjectRef> = z.object({
+export const ObjectRefSchema = z.object({
   owner: z.enum(OWNER_TYPES),
   id: z.string().trim().min(1).max(512),
   url: z.url().max(2048).optional(),
-}).strict();
+}).strict() satisfies z.ZodType<ObjectRef>;
 type _WireObjectRef = Expect<SameShape<z.infer<typeof ObjectRefSchema>, ObjectRef>>;
 
 export const ORIGIN_KINDS = ["studio", "balance", "graph", "discord-dm", "discord-thread", "web", "imported-studio-session"] as const;
-export const OriginSchema: z.ZodType<Origin> = z.object({ kind: z.enum(ORIGIN_KINDS), ref: z.string().trim().min(1).max(512).optional() }).strict();
+export const OriginSchema = z.object({ kind: z.enum(ORIGIN_KINDS), ref: z.string().trim().min(1).max(512).optional() }).strict() satisfies z.ZodType<Origin>;
 type _WireOrigin = Expect<SameShape<z.infer<typeof OriginSchema>, Origin>>;
 
 export const AttachmentRefSchema = z.object({
@@ -67,8 +67,8 @@ export type AttachmentUpload = z.infer<typeof AttachmentUploadSchema>;
 export const DraftSchema = z.object({ text: z.string().max(20_000) }).strict();
 
 export const CONVERSATION_STATES = ["current", "archived"] as const;
-export const OrganizeSchema: z.ZodType<Organize> = z.object({ pinned: z.boolean().optional(), state: z.enum(CONVERSATION_STATES).optional(), cloud: z.string().regex(new RegExp(`^${CLOUD_LANE_ID}$`)).nullable().optional() }).strict()
-  .refine(change => change.pinned !== undefined || change.state !== undefined || change.cloud !== undefined);
+export const OrganizeSchema = z.object({ pinned: z.boolean().optional(), state: z.enum(CONVERSATION_STATES).optional(), cloud: z.string().regex(new RegExp(`^${CLOUD_LANE_ID}$`)).nullable().optional() }).strict()
+  .refine(change => change.pinned !== undefined || change.state !== undefined || change.cloud !== undefined) satisfies z.ZodType<Organize>;
 type _WireOrganize = Expect<SameShape<z.infer<typeof OrganizeSchema>, Organize>>;
 export const OverviewQuerySchema = z.object({
   state: z.enum(CONVERSATION_STATES).default("current"),
@@ -78,7 +78,7 @@ export const OverviewQuerySchema = z.object({
 }).strict();
 export type OverviewQuery = z.infer<typeof OverviewQuerySchema>;
 
-const ConversationEntrySchema: z.ZodType<ConversationEntry> = z.object({
+const ConversationEntrySchema = z.object({
   id: z.string(),
   kind: z.string(),
   role: z.enum(["user", "assistant", "tool", "system"]).optional(),
@@ -87,16 +87,16 @@ const ConversationEntrySchema: z.ZodType<ConversationEntry> = z.object({
   at: z.number().optional(),
   error: z.string().optional(),
   model: z.string().optional(),
-}).strict();
+}).strict() satisfies z.ZodType<ConversationEntry>;
 type _WireConversationEntry = Expect<SameShape<z.infer<typeof ConversationEntrySchema>, ConversationEntry>>;
-export const ConversationResponseUpdateSchema: z.ZodType<ConversationResponseUpdate> = z.object({
+export const ConversationResponseUpdateSchema = z.object({
   cursor: z.number().int().nonnegative().nullable(),
   generation: z.string().nullable(),
   working: z.boolean(),
   text: z.string().nullable().optional(),
   append: z.string().optional(),
   entries: z.array(ConversationEntrySchema).optional(),
-}).strict().refine(update => !(update.text !== undefined && update.append !== undefined));
+}).strict().refine(update => !(update.text !== undefined && update.append !== undefined)) satisfies z.ZodType<ConversationResponseUpdate>;
 type _WireConversationResponseUpdate = Expect<SameShape<z.infer<typeof ConversationResponseUpdateSchema>, ConversationResponseUpdate>>;
 export interface ConversationResponse {
   cursor: number | null;

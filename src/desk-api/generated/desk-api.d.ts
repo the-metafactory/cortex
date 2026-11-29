@@ -1686,6 +1686,9 @@ export interface ConversationOffer {
 		area?: string;
 	};
 }
+export type ConversationAskStart = ConversationOffer["fields"] & {
+	startId: string;
+};
 /** Added to the body of an ask that answered or failed through a routed parser. The English `error` of a failure stays through 1.x. */
 export interface DeskAskRouting {
 	routingPhrase?: DeskPhrase;
@@ -2584,6 +2587,7 @@ export interface DeskApiRouteTypes {
 		response: MyDayResponse;
 	};
 	"POST /api/conversations/asks": {
+		request: ConversationAskStart;
 		response: ConversationWrittenResponse;
 	};
 	"GET /api/conversations/{id}": {

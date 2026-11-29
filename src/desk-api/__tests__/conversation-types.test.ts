@@ -24,6 +24,7 @@ type _Organize = Expect<SameShape<Published.Organize, Server.Organize>>;
 type _ConversationResponseUpdate = Expect<SameShape<Published.ConversationResponseUpdate, Server.ConversationResponseUpdate>>;
 type _OperationRecord = Expect<SameShape<Published.OperationRecord, Server.OperationRecord>>;
 
+type _AsksRequest = Expect<SameShape<Request<"POST /api/conversations/asks">, { text: string; area?: string; startId: string }>>;
 type _Asks = Expect<SameShape<Body<"POST /api/conversations/asks">, { ok: true; conversation: Server.ConversationMeta }>>;
 type _Detail = Expect<SameShape<Body<"GET /api/conversations/{id}">, Server.ConversationDetail & { ok: true; discord: NonNullable<Server.ConversationDetail["discord"]> }>>;
 type _Entries = Expect<SameShape<Body<"GET /api/conversations/{id}/entries">, { ok: true; entries: Server.ConversationEntry[]; next?: string }>>;
@@ -36,7 +37,7 @@ type _Stream = Expect<SameShape<Body<"GET /api/conversations/{id}/stream">, Serv
 
 const PUBLISHED = [
   "ConversationMeta", "ConversationDetail", "ConversationEntry", "SubmissionView", "SourceView", "ObjectRef", "ModelChoices", "CloudChoice",
-  "OverviewRow", "OverviewPage", "ExchangeLine", "LinkedView", "Organize", "ConversationResponseUpdate", "OperationRecord",
+  "OverviewRow", "OverviewPage", "ExchangeLine", "LinkedView", "Organize", "ConversationResponseUpdate", "OperationRecord", "ConversationAskStart",
 ];
 
 const ROUTES = [

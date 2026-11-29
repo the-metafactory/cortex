@@ -14,6 +14,8 @@ import { SessionEndSchema, StudioSessionSchema, type SessionEnd, type StudioSess
 import { buildStudioView, effectivePolicy } from "../desk/studio/view";
 import { runStudioTransaction } from "../desk/studio/writer";
 import { assistantNameOf } from "../desk/assistant-name";
+import type { ConversationAskStart } from "../../../desk-api";
+import type { Expect, SameShape } from "../../../common/types/same-shape";
 
 export interface StudioConversationDeps {
   db: Database;
@@ -25,6 +27,7 @@ export interface StudioConversationDeps {
 export const StartSchema = z.object({ startId: z.uuid(), source: ObjectRefSchema }).strict();
 export const ImportSchema = z.object({ sessionId: z.uuid() }).strict();
 export const AskStartSchema = FIELD_SCHEMAS.conversation.extend({ startId: z.uuid() }).strict();
+type _WireAskStart = Expect<SameShape<z.infer<typeof AskStartSchema>, ConversationAskStart>>;
 export const OutcomeSchema = z.union([
   z.object({ proposalId: z.uuid(), outcome: SessionEndSchema }).strict(),
   z.object({ proposalId: z.uuid(), check: z.literal(true) }).strict(),
