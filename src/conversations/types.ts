@@ -5,7 +5,7 @@ import type { Expect, SameShape } from "../common/types/same-shape";
 import type { ConversationEntry, ConversationResponseUpdate, ObjectRef, OperationRecord, Organize, Origin, OwnerType as WireOwnerType, Policy as WirePolicy, SourceState } from "../desk-api/wire/conversations";
 import { CREATABLE_TYPES, type CreatableType } from "./catalog";
 
-export type { CloudChoice, ConversationDetail, ConversationEntry, ConversationMeta, ConversationResponseUpdate, ExchangeLine, LinkedView, ModelChoices, ObjectRef, OperationRecord, OperationState, Organize, OverviewPage, OverviewRow, SourceState, SourceView, SubmissionView } from "../desk-api/wire/conversations";
+export type { ConversationDetail, ConversationEntry, ConversationMeta, ConversationResponseUpdate, ExchangeLine, LinkedView, ModelChoices, ObjectRef, OperationRecord, OperationState, Organize, OverviewPage, OverviewRow, SourceState, SourceView, SubmissionView } from "../desk-api/wire/conversations";
 
 export const OWNER_TYPES = CREATABLE_TYPES;
 export type OwnerType = CreatableType;

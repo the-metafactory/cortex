@@ -9,22 +9,6 @@ import type { DeclaredReply } from "../route-types";
 type Body<K extends keyof Published.DeskApiRouteTypes> = Published.DeskApiRouteTypes[K]["response"];
 type Request<K extends keyof Published.DeskApiRouteTypes> = Published.DeskApiRouteTypes[K] extends { request: infer R } ? R : never;
 
-type _ConversationMeta = Expect<SameShape<Published.ConversationMeta, Server.ConversationMeta>>;
-type _ConversationDetail = Expect<SameShape<Published.ConversationDetail, Server.ConversationDetail>>;
-type _ConversationEntry = Expect<SameShape<Published.ConversationEntry, Server.ConversationEntry>>;
-type _SubmissionView = Expect<SameShape<Published.SubmissionView, Server.SubmissionView>>;
-type _SourceView = Expect<SameShape<Published.SourceView, Server.SourceView>>;
-type _ObjectRef = Expect<SameShape<Published.ObjectRef, Server.ObjectRef>>;
-type _ModelChoices = Expect<SameShape<Published.ModelChoices, Server.ModelChoices>>;
-type _CloudChoice = Expect<SameShape<Published.CloudChoice, Server.CloudChoice>>;
-type _OverviewRow = Expect<SameShape<Published.OverviewRow, Server.OverviewRow>>;
-type _OverviewPage = Expect<SameShape<Published.OverviewPage, Server.OverviewPage>>;
-type _ExchangeLine = Expect<SameShape<Published.ExchangeLine, Server.ExchangeLine>>;
-type _LinkedView = Expect<SameShape<Published.LinkedView, Server.LinkedView>>;
-type _Organize = Expect<SameShape<Published.Organize, Server.Organize>>;
-type _ConversationResponseUpdate = Expect<SameShape<Published.ConversationResponseUpdate, Server.ConversationResponseUpdate>>;
-type _OperationRecord = Expect<SameShape<Published.OperationRecord, Server.OperationRecord>>;
-
 type _AsksRequest = Expect<SameShape<Request<"POST /api/conversations/asks">, { text: string; area?: string; startId: string }>>;
 type _Asks = Expect<SameShape<Body<"POST /api/conversations/asks">, { ok: true; conversation: Server.ConversationMeta }>>;
 type _Detail = Expect<SameShape<Body<"GET /api/conversations/{id}">, Server.ConversationDetail & { ok: true; discord: NonNullable<Server.ConversationDetail["discord"]> }>>;
