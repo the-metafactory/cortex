@@ -1,4 +1,4 @@
-import { fold } from "./rank";
+import { fold } from "./attention";
 import { FOLDED_LABELS } from "./wording";
 export { clock } from "./time";
 import type { DeskFoldedGroup, DeskItem, DeskItemKind, DeskView } from "./types";

@@ -1,5 +1,5 @@
 import type { DeskItem } from "../../desk/types";
-import { RULING_FALLBACK } from "../../desk/ruling";
+import { RULING_FALLBACK } from "../../desk/wording";
 import "./desk-ruling.css";
 
 export interface RulingDraft {

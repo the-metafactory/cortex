@@ -160,3 +160,5 @@ export const FOLDED_LABELS: Record<DeskItemKind, string> = {
   "mail-handoff": "Mail you handed off",
   "task-handoff": "Tasks an agent worked on",
 };
+
+export const RULING_FALLBACK = "The Desk cannot explain this question; the report below has the details.";

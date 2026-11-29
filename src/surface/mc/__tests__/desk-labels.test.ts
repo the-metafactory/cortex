@@ -12,7 +12,8 @@ import { handoffItems, withHandoff, type HandoffRow } from "../desk/mail-handoff
 import { logMailDecision, mailFeatures } from "../desk/mail-log";
 import { heldItems } from "../desk/mail-rules";
 import { readSnooze, snoozeMail, snoozeWhen, wakeSnoozes } from "../desk/mail-snooze";
-import { fold, mailItems } from "../desk/rank";
+import { mailItems } from "../desk/rank";
+import { fold } from "../desk/attention";
 import { SourceCache, type SourceMail, type SourceReading } from "../desk/sources/command";
 import type { DeskAction, DeskItem, DeskView } from "../desk/types";
 import { actionText, autonomyText, linkText } from "../desk/wording";

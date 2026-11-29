@@ -1,6 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { basename } from "node:path";
 import { z } from "zod";
+import { resolveSecretRefAsync, SecretRefResolutionError } from "../../../common/inference/resolve-secret-ref";
+import { secretRefKeychainName } from "../../../common/inference/secret-ref";
 import { MAIL_CATEGORIES, SUGGESTED_ACTIONS } from "../../../desk-sdk/mail-triage-contract";
 export { MAIL_CATEGORIES, SUGGESTED_ACTIONS } from "../../../desk-sdk/mail-triage-contract";
 import { CLASSIFIER_FORM_ERROR } from "../../../common/types/config";
@@ -316,8 +318,16 @@ export class MissingKey extends Error {}
 
 export type KeyReader = (config: Pick<ModelAccess, "apiKeyEnv" | "apiKeyFile">) => Promise<string | null>;
 
-export const readApiKey: KeyReader = async ({ apiKeyEnv, apiKeyFile }) => {
+export async function readApiKey({ apiKeyEnv, apiKeyFile }: Parameters<KeyReader>[0], secretOptions: Parameters<typeof resolveSecretRefAsync>[2] = {}): Promise<string | null> {
   if (apiKeyEnv) {
+    if (secretRefKeychainName(apiKeyEnv) !== undefined) {
+      try {
+        return await resolveSecretRefAsync(apiKeyEnv, process.env, secretOptions);
+      } catch (err) {
+        if (err instanceof SecretRefResolutionError) return null;
+        throw err;
+      }
+    }
     const value = process.env[apiKeyEnv]?.trim() ?? "";
     return value.length > 0 ? value : null;
   }
@@ -328,7 +338,7 @@ export const readApiKey: KeyReader = async ({ apiKeyEnv, apiKeyFile }) => {
     return value.length > 0 ? value : null;
   }
   return null;
-};
+}
 
 const ChatResponseSchema = z.object({
   choices: z.array(z.object({ message: z.object({ content: z.string().nullish() }) })).min(1),
@@ -344,7 +354,7 @@ async function readCa(path: string, label: string): Promise<string> {
 
 async function modelKey(config: ModelAccess, readKey: KeyReader, label: string): Promise<string | null> {
   const key = await readKey(config);
-  if (needsKey(config) && !key) throw new MissingKey(`the ${label} key was not found`);
+  if (needsKey(config) && !key) throw new MissingKey(`the ${label} key was not found${config.apiKeyEnv && secretRefKeychainName(config.apiKeyEnv) !== undefined ? `: ${config.apiKeyEnv}` : ""}`);
   return key;
 }
 
@@ -359,7 +369,7 @@ export function chatJson(config: EndpointAccess, fetchImpl: typeof fetch = fetch
       ...(ca ? { tls: { ca } } : {}),
       method: "POST",
       headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
-      body: JSON.stringify({ model: config.model, messages, temperature: 0, max_tokens: maxTokens }),
+      body: JSON.stringify({ model: config.model, messages, max_tokens: maxTokens }),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error(`the ${label} answered HTTP ${res.status}`);

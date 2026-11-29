@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readSurfaceSecret } from "../surface-secret-store";
+import { lookupKeychainItemAsync, readSurfaceSecret } from "../surface-secret-store";
 import { resolveAgentPresenceTokens, surfaceSecretFixCommand } from "../resolve-env-placeholders";
 
 const homes: string[] = [];
@@ -125,4 +125,21 @@ describe("persistent surface secret lookup", () => {
       stderr.mockRestore();
     }
   });
+});
+
+test("Keychain subprocess reads leave the event loop available", async () => {
+  const { home } = fixture();
+  writeFileSync(join(home, "security"), "#!/bin/sh\n/bin/sleep 0.1\nprintf 'synthetic-secret\\n'\n", { mode: 0o700 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = home;
+  let timerFired = false;
+  const timer = setTimeout(() => { timerFired = true; }, 0);
+  try {
+    expect(await lookupKeychainItemAsync("SAMPLE_KEY", "cortex", { username: "tester" })).toEqual({ kind: "found", value: "synthetic-secret" });
+    expect(timerFired).toBe(true);
+  } finally {
+    clearTimeout(timer);
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  }
 });

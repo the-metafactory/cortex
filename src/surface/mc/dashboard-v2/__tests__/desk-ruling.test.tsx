@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterFailure, cancelRuling, newRuling, RulingBox } from "../components/desk-ruling";
 import { DESK_RULING_PATH, submitRuling } from "../lib/desk-action";
-import { RULING_FALLBACK } from "../../desk/ruling";
+import { RULING_FALLBACK } from "../../desk/wording";
 import type { DeskItem } from "../../desk/types";
 
 const ALLOW = {

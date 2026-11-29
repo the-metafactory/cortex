@@ -1,9 +1,10 @@
+import { RULING_FALLBACK } from "../desk/wording";
 import { describe, expect, it } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { handleDeskRuling } from "../api/desk-ruling";
 import { HandledLedger, type RangerRunResult } from "../desk/actions";
 import { composeDesk, type DeskOptions } from "../desk/compose";
-import { agentQuestion, explainRuling, githubRef, readNodeBody, RULING_FALLBACK, RulingExplainLoop, RulingLedger, somaRepo } from "../desk/ruling";
+import { agentQuestion, explainRuling, githubRef, readNodeBody, RulingExplainLoop, RulingLedger, somaRepo } from "../desk/ruling";
 import { fetchGitlabIssue, type GitLabFetchErrorKind } from "../adapters/gitlab/fetch";
 import { GLAB_STATUS_ARGV } from "../adapters/gitlab/hosts";
 import { CommandTimeout, runCommand, type CommandResult } from "../common/spawn";
