@@ -250,6 +250,9 @@ describe("waiting cards name the next act", () => {
     expect(card?.why).toBe(`${next} In game.`);
     expect(card?.whyPhrase?.code).toBe("ranger.question");
     expect(card?.actions.map(actionText)).toEqual(["Look first", "Not now"]);
+    expect(card?.actions[0]).toEqual({ id: "detail", role: "primary", wired: true });
+    expect(card?.detail.links).toEqual([{ kind: "issue", url: "https://github.com/example/game/issues/12" }]);
+    expect(card?.detail.summary).toBe(`${next} Answer on the issue.`);
   });
 
   it("uses an explicit question before labels, kind and autonomy", async () => {

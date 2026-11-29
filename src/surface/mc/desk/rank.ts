@@ -119,11 +119,12 @@ export function rankItems(input: RankInput): DeskItem[] {
     if (item.source === "ranger") listedTasks.add(rangerItemKey(ref));
     const question = task?.kind === "open" ? task.question ?? item.question?.condition ?? item.question?.reason : undefined;
     const repo = ref.split("#")[0] ?? ref;
+    const ruleCard = item.kind === "decision" || item.kind === "grilling";
     const enriched = task?.kind === "open" ? {
       ...item,
-      title: item.kind === "decision" || item.kind === "grilling" ? item.title : `"${task.title}" needs you.`,
+      title: ruleCard ? item.title : `"${task.title}" needs you.`,
       why: `${nextAct(task, item.kind, question)} In ${repoName(repo)}.`,
-      ...(question || (item.kind !== "decision" && item.kind !== "grilling") ? questionPhrase(question, repo) : {}),
+      ...(question || !ruleCard ? questionPhrase(question, repo) : {}),
       detail: { ...item.detail, links: issueLinks(task.url) },
     } : item;
     const unavailable = item.kind === "grilling" && !input.conversations;
