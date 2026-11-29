@@ -39,16 +39,18 @@ export function questionSummary(body: string | null): string | null {
 
 function conciseQuestion(paragraph: string): string {
   const text = paragraph.replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/(?:^|\n)\s*[-*>]\s*/g, "").replace(/\s+/g, " ").trim();
-  return text.length <= 300 ? text : `${text.slice(0, 297).replace(/\s+\S*$/, "")}…`;
+  return text.length <= 300 ? text : truncateAtWord(text.slice(0, 297), 300);
+}
+
+function truncateAtWord(text: string, max: number): string {
+  return `${text.slice(0, max).replace(/\s+\S*$/, "").slice(0, max - 1)}…`;
 }
 
 export function firstSentence(paragraph: string): { text: string; truncated: boolean } {
   const end = /[.?!](?=\s|$)/.exec(paragraph);
   const sentence = (end ? paragraph.slice(0, end.index + 1) : paragraph).trim();
   if (sentence.length <= 160) return { text: sentence, truncated: false };
-  const cut = sentence.slice(0, 160);
-  const boundary = /\s+\S*$/.exec(cut);
-  return { text: `${boundary ? cut.slice(0, boundary.index) : cut.slice(0, 159)}…`, truncated: true };
+  return { text: truncateAtWord(sentence, 160), truncated: true };
 }
 
 function waitingNodeOrNull(body: string | null): z.infer<typeof WaitingNode> | null {

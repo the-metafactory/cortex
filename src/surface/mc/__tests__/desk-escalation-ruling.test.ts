@@ -8,6 +8,7 @@ import { HandledLedger, type RangerRunner } from "../desk/actions";
 import { composeCurrentDay, composeDesk, currentDayItems, type DeskOptions } from "../desk/compose";
 import { EscalationRulings, escalationEntries, RULING_STATUS_FRESH_MS, RULING_STATUS_RETRY_MS, explainRuling, RULING_BODY_UNREADABLE, RULING_MODEL_FAILED, RULING_NOT_GROUNDED, RULING_NO_MODEL, RULING_POLICY_REFUSED, RulingExplainLoop, RulingLedger } from "../desk/ruling";
 import type { WaitingTask } from "../desk/sources/waiting";
+import type { DeskView } from "../desk/types";
 import { initDatabase } from "../db/init";
 
 const NOW = Date.parse("2026-11-14T09:00:00Z");
@@ -25,6 +26,7 @@ const EXPLANATION = {
 const DESK: DeskOptions = { enabled: true, displayName: "Ada", topN: 5, rangerUrl: "", somaBin: "/opt/soma/bin/soma", areas: [], sources: [] };
 const TASKS = new Map<string, WaitingTask>([[REF, { kind: "open", labels: [], node: null, title: "Pick an export format", question: "CSV or JSON?", body: BODY, url: "https://github.com/example/app/issues/12" }]]);
 const result = (stdout = "", code = 0, stderr = "") => ({ code, stdout, stderr });
+const explainerSources = (view: DeskView) => view.sources.filter(source => source.id === "ruling-explainer");
 const node = (typed = true, status = "open", id = "12") => result(JSON.stringify({ ref: { id }, typed, status }));
 const post = (extra: Record<string, unknown> = {}) => new Request("http://localhost/api/desk/ruling", { method: "POST", body: JSON.stringify({ key: KEY, text: EXPLANATION.choices[0]!.ruling, requestId: "escalation-0001", ...extra }) });
 
@@ -73,7 +75,7 @@ describe("Vigil escalation explanations and answers", () => {
     expect(reads).toEqual([["example/app", "12"]]);
     expect(prompts).toEqual([expect.objectContaining({ repo: "example/app", node: "12", body: BODY })]);
     expect(card.explanation).toEqual(EXPLANATION);
-    expect(view.sources.filter(source => source.id === "ruling-explainer")).toEqual([]);
+    expect(explainerSources(view)).toEqual([]);
     expect(card.actions[0]).toEqual({ id: "ranger.rule", role: "primary", wired: true });
     expect(card.detail.summary).toContain("Answer from this card");
     expect(card.detail.links[0]?.url).toBe("https://github.com/example/app/issues/12");
@@ -88,7 +90,7 @@ describe("Vigil escalation explanations and answers", () => {
       expect(view.items[0]?.explanation).toBeUndefined();
       expect(view.items[0]?.detail.summary).not.toContain(RULING_POLICY_REFUSED);
       expect(view.items[0]?.why).not.toContain(RULING_POLICY_REFUSED);
-      expect(view.sources.filter(source => source.id === "ruling-explainer")).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_POLICY_REFUSED }]);
+      expect(explainerSources(view)).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_POLICY_REFUSED }]);
     }
     expect(reads).toBe(0);
     const allowed = { ...DESK, areas: [{ id: "public", label: "Public", color: "gray", repos: ["example/app"], goals: [], policy: "cloud" as const }], rulingExplainer: model };
@@ -154,12 +156,12 @@ describe("Vigil escalation explanations and answers", () => {
     const noModel = await compose(async () => node());
     expect(noModel.items[0]?.detail.summary).not.toContain(RULING_NO_MODEL);
     expect(noModel.items[0]?.why).not.toContain(RULING_NO_MODEL);
-    expect(noModel.sources.filter(source => source.id === "ruling-explainer")).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_NO_MODEL }]);
+    expect(explainerSources(noModel)).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_NO_MODEL }]);
     const loop = new RulingExplainLoop(async () => EXPLANATION, async () => null);
     await loop.warm(await entries());
     const unreadable = await compose(async () => node(), loop);
     expect(unreadable.items[0]?.detail.summary).not.toContain(RULING_BODY_UNREADABLE);
-    expect(unreadable.sources.filter(source => source.id === "ruling-explainer")).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_BODY_UNREADABLE }]);
+    expect(explainerSources(unreadable)).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_BODY_UNREADABLE }]);
   });
 
   it("reports only the first explainer problem across multiple escalation cards", async () => {
@@ -171,7 +173,7 @@ describe("Vigil escalation explanations and answers", () => {
     await loop.warm(escalationEntries(await listVigilSubjects(db), tasks));
     const view = await composeDesk(db, DESK, { enabled: true }, { rulingExplain: loop, now: NOW, waitingTasks: { read: async () => tasks } });
     expect(view.items).toHaveLength(2);
-    expect(view.sources.filter(source => source.id === "ruling-explainer")).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_NOT_GROUNDED }]);
+    expect(explainerSources(view)).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_NOT_GROUNDED }]);
     for (const card of view.items) {
       for (const problem of [RULING_NOT_GROUNDED, RULING_BODY_UNREADABLE]) {
         expect(card.why).not.toContain(problem);
