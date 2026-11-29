@@ -196,7 +196,7 @@ Minimizing alone does not stop listening. A suspended AudioContext, stale proces
 | `baseUrl` | absent | OpenAI-compatible API base URL, normally ending in `/v1`. Requires HTTPS except on loopback. Cortex appends `/chat/completions`. |
 | `model` | absent | Nonempty model name for the endpoint form. |
 | `sourcePolicy` | `cloud` for a command; `local` on a loopback endpoint with no declaration | `local` or `cloud`; see below. |
-| `apiKeyEnv` | absent | Environment variable name or `keychain:NAME` reference on macOS. Mutually exclusive with `apiKeyFile`. |
+| `apiKeyEnv` | absent | Bare environment variable name or `keychain:NAME` reference on macOS. The `env:NAME` syntax used by an `inference` provider’s `apiKey` is not accepted. Mutually exclusive with `apiKeyFile`. |
 | `apiKeyFile` | absent | File containing the key. Mutually exclusive with `apiKeyEnv`. |
 | `caFile` | absent | PEM CA file for the endpoint form. For a command, pass its CA option in `command` instead. |
 | `timeoutSeconds` | `30` | Integer from 1 to 180. Timeout per classification. |
@@ -204,9 +204,9 @@ Minimizing alone does not stop listening. A suspended AudioContext, stale proces
 
 A configured key reaches a command as `DESK_CLASSIFIER_KEY`. A classifier failure leaves rule-based ranking in place and permits another attempt after ten minutes. The command form can return summaries and evidence in addition to a category. See [Mail classifiers](commands.md#mail-classifiers).
 
-The classifier, digest, waiting model, and Studio filer share these credential fields, including in their `local` blocks. Cortex resolves `apiKeyEnv: keychain:example-provider` at call time through the same secret resolver as `inference`. Keychain names accept letters, digits, underscores, and hyphens. The item uses service `ai.meta-factory.cortex.cortex.example-provider` and the current OS user's account. A missing or unreadable item prevents the model call and produces an error naming the reference. Settings shows the key as unavailable.
+The classifier, digest, waiting model, and Studio filer share these credential fields, including in their `local` blocks. Cortex resolves `apiKeyEnv: keychain:example-provider` at call time through the same secret resolver as `inference`. Keychain names accept letters, digits, underscores, and hyphens. The item uses service `ai.meta-factory.cortex.cortex.example-provider` and the current OS account. A missing or unreadable item prevents the model call and produces an error naming the reference.
 
-Endpoint slots send the resolved key as a bearer token. Their `/chat/completions` body contains `model`, `messages`, and `max_tokens`; Cortex omits `temperature` so providers that reject it can use their defaults. This includes Anthropic's OpenAI-compatible endpoint; the native Anthropic Messages API is not supported by these slots.
+Endpoint slots send the resolved key in the HTTP `Authorization: Bearer` header. Their `/chat/completions` request contains `model`, `messages`, and `max_tokens`. Cortex omits `temperature` for every endpoint, including local servers. Each provider uses its default sampling behavior, so repeated classifications, digests, waiting checks, and filings can differ. The native Anthropic Messages API is not supported by these slots.
 
 `sourcePolicy: local` is the principal's statement that the command keeps content on this machine, and the Desk does not second-guess it. A command declared `local` is local even when its arguments contain a client name such as `codex` or `claude`; a command with no declaration is `cloud`. The Desk cannot verify that a declared local command stays on this machine, so a command that names a cloud client belongs in a cloud slot or not at all. The rule is the same for every Desk model command, including the digest and waiting models, the Studio filer and the ruling explainer. An endpoint is local only when it declares `sourcePolicy: local` or is a loopback address with no declaration.
 

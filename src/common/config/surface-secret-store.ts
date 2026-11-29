@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -17,6 +17,14 @@ export interface SurfaceSecretStoreOptions {
   security?: (args: string[]) => SecurityResult;
 }
 
+function runSecurityAsync(args: string[]): Promise<SecurityResult> {
+  return new Promise(resolve => {
+    execFile("security", args, { encoding: "utf8", timeout: 5000 }, (error, stdout) => {
+      resolve({ status: error ? typeof error.code === "number" ? error.code : null : 0, stdout });
+    });
+  });
+}
+
 function runSecurity(args: string[]): SecurityResult {
   return spawnSync("security", args, { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"] });
 }
@@ -32,23 +40,38 @@ function keychainServiceName(name: string, packageName = "cortex"): string {
   return `ai.meta-factory.cortex.${packageName}.${name}`;
 }
 
+function keychainArgs(name: string, packageName: string, username?: string): string[] {
+  return ["find-generic-password", "-s", keychainServiceName(name, packageName), "-a", username ?? userInfo().username, "-w"];
+}
+
+function keychainResult(result: SecurityResult): KeychainLookup {
+  if (result.status === 44) return { kind: "missing" };
+  if (result.status !== 0) return { kind: "failed" };
+  return { kind: "found", value: result.stdout.endsWith("\n") ? result.stdout.slice(0, -1) : result.stdout };
+}
+
 export function lookupKeychainItem(
   name: string,
   packageName: string,
   options: Pick<SurfaceSecretStoreOptions, "security" | "username"> = {},
 ): KeychainLookup {
-  let result: SecurityResult;
   try {
-    result = (options.security ?? runSecurity)([
-      "find-generic-password", "-s", keychainServiceName(name, packageName),
-      "-a", options.username ?? userInfo().username, "-w",
-    ]);
+    return keychainResult((options.security ?? runSecurity)(keychainArgs(name, packageName, options.username)));
   } catch {
     return { kind: "failed" };
   }
-  if (result.status === 44) return { kind: "missing" };
-  if (result.status !== 0) return { kind: "failed" };
-  return { kind: "found", value: result.stdout.endsWith("\n") ? result.stdout.slice(0, -1) : result.stdout };
+}
+
+export async function lookupKeychainItemAsync(
+  name: string,
+  packageName: string,
+  options: { username?: string; security?: (args: string[]) => SecurityResult | Promise<SecurityResult> } = {},
+): Promise<KeychainLookup> {
+  try {
+    return keychainResult(await (options.security ?? runSecurityAsync)(keychainArgs(name, packageName, options.username)));
+  } catch {
+    return { kind: "failed" };
+  }
 }
 
 export const isSurfaceSecretName = (name: string): boolean => /^[A-Z0-9_]+$/.test(name);

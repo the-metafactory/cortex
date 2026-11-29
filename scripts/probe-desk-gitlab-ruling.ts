@@ -1,3 +1,4 @@
+import { RULING_FALLBACK } from "../src/surface/mc/desk/wording";
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { GITLAB_BLOCKED, GITLAB_BODY, GITLAB_EXPLAINED } from "../src/surface/mc/__tests__/fixtures/gitlab-ruling";
 import { initDatabase } from "../src/surface/mc/db/init";
 import { composeDesk, type DeskOptions } from "../src/surface/mc/desk/compose";
-import { readNodeBody, RULING_FALLBACK, RulingExplainLoop } from "../src/surface/mc/desk/ruling";
+import { readNodeBody, RulingExplainLoop } from "../src/surface/mc/desk/ruling";
 import { newRuling, RulingBox } from "../src/surface/mc/dashboard-v2/components/desk-ruling";
 
 const now = Date.parse("2026-10-31T09:00:00Z");

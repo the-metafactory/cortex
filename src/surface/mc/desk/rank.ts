@@ -1,4 +1,3 @@
-export { fold, rangerAttention } from "./attention";
 import { canonicalTaskRef, firstSentence, QUESTION_UNAVAILABLE, TASK_UNAVAILABLE, type WaitingTask } from "./sources/waiting";
 import { DEFAULT_YES_FILTER } from "./studio/view";
 import type { VigilSubjectView } from "../../../vigil/subjects-view";

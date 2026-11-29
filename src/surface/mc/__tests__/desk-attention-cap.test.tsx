@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { rankItems, rangerAttention } from "../desk/rank";
+import { rankItems } from "../desk/rank";
+import { rangerAttention } from "../desk/attention";
 import type { RangerState } from "../desk/sources/ranger";
 import { RangerAttentionList } from "../dashboard-v2/components/desk-catch-up";
 import { applyCorrections } from "../desk/corrections";

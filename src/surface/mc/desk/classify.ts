@@ -1,7 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { basename } from "node:path";
 import { z } from "zod";
-import { resolveSecretRef, SecretRefResolutionError } from "../../../common/inference/resolve-secret-ref";
+import { resolveSecretRefAsync, SecretRefResolutionError } from "../../../common/inference/resolve-secret-ref";
+import { secretRefKeychainName } from "../../../common/inference/secret-ref";
 import { MAIL_CATEGORIES, SUGGESTED_ACTIONS } from "../../../desk-sdk/mail-triage-contract";
 export { MAIL_CATEGORIES, SUGGESTED_ACTIONS } from "../../../desk-sdk/mail-triage-contract";
 import { CLASSIFIER_FORM_ERROR } from "../../../common/types/config";
@@ -317,11 +318,11 @@ export class MissingKey extends Error {}
 
 export type KeyReader = (config: Pick<ModelAccess, "apiKeyEnv" | "apiKeyFile">) => Promise<string | null>;
 
-export async function readApiKey({ apiKeyEnv, apiKeyFile }: Parameters<KeyReader>[0], secretOptions: Parameters<typeof resolveSecretRef>[2] = {}): Promise<string | null> {
+export async function readApiKey({ apiKeyEnv, apiKeyFile }: Parameters<KeyReader>[0], secretOptions: Parameters<typeof resolveSecretRefAsync>[2] = {}): Promise<string | null> {
   if (apiKeyEnv) {
-    if (apiKeyEnv.startsWith("keychain:")) {
+    if (secretRefKeychainName(apiKeyEnv) !== undefined) {
       try {
-        return resolveSecretRef(apiKeyEnv, process.env, secretOptions);
+        return await resolveSecretRefAsync(apiKeyEnv, process.env, secretOptions);
       } catch (err) {
         if (err instanceof SecretRefResolutionError) return null;
         throw err;
@@ -353,7 +354,7 @@ async function readCa(path: string, label: string): Promise<string> {
 
 async function modelKey(config: ModelAccess, readKey: KeyReader, label: string): Promise<string | null> {
   const key = await readKey(config);
-  if (needsKey(config) && !key) throw new MissingKey(`the ${label} key was not found${config.apiKeyEnv?.startsWith("keychain:") ? `: ${config.apiKeyEnv}` : ""}`);
+  if (needsKey(config) && !key) throw new MissingKey(`the ${label} key was not found${config.apiKeyEnv && secretRefKeychainName(config.apiKeyEnv) !== undefined ? `: ${config.apiKeyEnv}` : ""}`);
   return key;
 }
 
