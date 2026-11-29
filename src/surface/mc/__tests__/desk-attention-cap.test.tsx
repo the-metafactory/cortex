@@ -46,7 +46,7 @@ describe("Ranger attention cap", () => {
 
   test("grilling needs conversations, independently of Ranger execution configuration", () => {
     expect(ranked().find(i => i.kind === "grilling")?.actions[0]?.wired).toBe(true);
-    const items = rankItems({ now: 0, subjects: [], ranger: state(), areas: [], rangerActions: true, waitingTasks: new Map([["example/app#51", { kind: "open", title: "Current source title", question: "A source question?", url: "https://example.test/51" }]]) });
+    const items = rankItems({ now: 0, subjects: [], ranger: state(), areas: [], rangerActions: true, waitingTasks: new Map([["example/app#51", { kind: "open", labels: [], node: null, title: "Current source title", question: "A source question?", url: "https://example.test/51" }]]) });
     const grilling = items.find(i => i.key === "ranger:example/app#51");
     expect(grilling?.actions[0]).toMatchObject({ id: "ranger.grill", wired: false });
     expect(grilling?.why).toBe("Conversations are not set up on this stack.");

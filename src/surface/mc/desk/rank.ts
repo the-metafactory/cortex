@@ -121,9 +121,9 @@ export function rankItems(input: RankInput): DeskItem[] {
     const repo = ref.split("#")[0] ?? ref;
     const enriched = task?.kind === "open" ? {
       ...item,
-      title: `"${task.title}" needs you.`,
-      why: `${question ?? QUESTION_UNAVAILABLE} In ${repoName(repo)}.`,
-      ...questionPhrase(question, repo),
+      title: item.kind === "decision" || item.kind === "grilling" ? item.title : `"${task.title}" needs you.`,
+      why: `${nextAct(task, item.kind, question)} In ${repoName(repo)}.`,
+      ...(question || (item.kind !== "decision" && item.kind !== "grilling") ? questionPhrase(question, repo) : {}),
       detail: { ...item.detail, links: issueLinks(task.url) },
     } : item;
     const unavailable = item.kind === "grilling" && !input.conversations;
@@ -311,7 +311,7 @@ function vigilItems({ now, subjects, areas, goalActions, waitingTasks, explanati
       seenEscalations.add(ref);
       const task = waitingTasks?.get(ref) ?? TASK_UNAVAILABLE;
       const known = task.kind !== "unavailable" ? task : titles.get(ref);
-      const question = task.kind === "unavailable" ? `${task.reason} ${QUESTION_UNAVAILABLE}` : task.question ?? QUESTION_UNAVAILABLE;
+      const question = nextAct(task, "escalation");
       const repo = ref.split("#")[0] ?? ref;
       const key = `vigil:${s.subjectKey}`;
       const explanation = explanations?.get(key);
@@ -330,6 +330,20 @@ function vigilItems({ now, subjects, areas, goalActions, waitingTasks, explanati
       });
     }
   }
+}
+
+function nextAct(task: WaitingTask, kind: DeskItemKind, question?: string | null): string {
+  if (task.kind === "unavailable") return `${task.reason} ${QUESTION_UNAVAILABLE}`;
+  const explicit = task.question ?? question;
+  if (explicit) return explicit;
+  if (task.labels.includes("ranger:needs-eye")) return "Your eye is the check: look at the result and approve the close.";
+  if (kind === "decision" || task.node?.kind === "decision") return "Approve it so agents can start, or look first to see the plan.";
+  if (kind === "grilling" || task.node?.kind === "grilling") return "Talk it through with the agent to settle it.";
+  if (task.node?.autonomy === "approve") return task.node.checkpointId
+    ? `Check the result against ${task.node.checkpointId} and approve the close.`
+    : "Check the result and approve the close.";
+  if (task.node?.autonomy === "propose") return "Read the agent's proposal on the issue and accept or refuse it.";
+  return QUESTION_UNAVAILABLE;
 }
 
 function questionPhrase(reason: string | null | undefined, repo: string): Pick<DeskItem, "whyPhrase" | "whyContent"> {

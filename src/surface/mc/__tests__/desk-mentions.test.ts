@@ -61,7 +61,7 @@ describe("GET /api/desk mentions", () => {
       { key: "map", repo: "example/app", nodeId: "1", title: "Old title", status: "blocked", reason: { class: "blocked" } },
       { key: "map", repo: "example/app", nodeId: "2", title: "Unknown missing#3", status: "blocked", reason: { class: "blocked", detail: "No decision yet." } },
     ];
-    runtime.waitingTasks = { read: async () => new Map<string, WaitingTask>([["example/app#1", { kind: "open", title: "Wait for area#20", question: "Needs project#21", url: "https://github.com/example/app/pull/1" }]]) };
+    runtime.waitingTasks = { read: async () => new Map<string, WaitingTask>([["example/app#1", { kind: "open", labels: [], node: null, title: "Wait for area#20", question: "Needs project#21", url: "https://github.com/example/app/pull/1" }]]) };
     const view = await read();
     expect(view.items[0]?.mentions).toEqual([
       { text: "area#20", url: "https://github.com/example/area/issues/20" },
