@@ -1,13 +1,20 @@
+import { z } from "zod";
 import { fetchIssueOrPr } from "../../adapters/github/fetch";
 import { githubRef } from "../ruling";
 import { safeHttpUrl, type RangerState } from "./ranger";
 
+const WaitingNode = z.object({
+  kind: z.string().optional(),
+  autonomy: z.string().optional(),
+  checkpointId: z.string().optional(),
+});
+
 export type WaitingTask =
-  | { kind: "open" | "closed"; title: string; question: string | null; url: string; body?: string }
+  | { kind: "open" | "closed"; title: string; question: string | null; url: string; body?: string; labels: string[]; node: z.infer<typeof WaitingNode> | null }
   | { kind: "unavailable"; reason: string };
 
 export const TASK_UNAVAILABLE: WaitingTask = { kind: "unavailable", reason: "Source status could not be checked." };
-export const QUESTION_UNAVAILABLE = "The question is unavailable. Open the source to see what is needed.";
+export const QUESTION_UNAVAILABLE = "Open the issue to see what it needs.";
 export const canonicalTaskRef = (ref: string): string => ref.replace(/^github:github\.com\//, "");
 export type WaitingTaskReader = (ref: string) => Promise<WaitingTask>;
 const FRESH_MS = 30 * 60_000;
@@ -35,6 +42,17 @@ function conciseQuestion(paragraph: string): string {
   return text.length <= 300 ? text : `${text.slice(0, 297).replace(/\s+\S*$/, "")}…`;
 }
 
+function waitingNodeOrNull(body: string | null): z.infer<typeof WaitingNode> | null {
+  const block = body?.match(/<!-- soma:work-graph-node\s+([\s\S]*?)-->/)?.[1];
+  if (!block) return null;
+  try {
+    const node = WaitingNode.safeParse(JSON.parse(block));
+    return node.success ? node.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function readWaitingTask(ref: string, fetchIssue: typeof fetchIssueOrPr = fetchIssueOrPr): Promise<WaitingTask> {
   const split = /^(?:github:github\.com\/)?([\w.-]+\/[\w.-]+)#([1-9]\d*)$/.exec(ref);
   const repo = split?.[1];
@@ -43,7 +61,7 @@ export async function readWaitingTask(ref: string, fetchIssue: typeof fetchIssue
   if (!parsed || !Number.isSafeInteger(parsed.number)) return TASK_UNAVAILABLE;
   const result = await fetchIssue(parsed, { timeoutMs: 4000 });
   if ("kind" in result || (result.state !== "open" && result.state !== "closed") || !result.title.trim()) return TASK_UNAVAILABLE;
-  return { kind: result.state, title: result.title, question: questionSummary(result.body), body: result.body ?? "", url: safeHttpUrl(result.html_url) ?? `https://github.com/${repo}/issues/${id}` };
+  return { kind: result.state, title: result.title, question: questionSummary(result.body), body: result.body ?? "", labels: result.labels, node: waitingNodeOrNull(result.body), url: safeHttpUrl(result.html_url) ?? `https://github.com/${repo}/issues/${id}` };
 }
 
 export class WaitingTasks {

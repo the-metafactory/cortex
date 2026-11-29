@@ -152,7 +152,7 @@ test("GET /api/desk serves every why phrase code beside its original sentence or
   const sensor = seedSubject("check", "G1.sensor", "regressed", "G1");
   const goal = seedSubject("goal", "G1", "off-track", "G1");
   const escalation = seedSubject("escalation", "example/other#6", "needs-principal", null);
-  waiting.set("example/other#6", { kind: "open", title: "Escalated", question: "Original agent question?", url: "https://example.test/6" });
+  waiting.set("example/other#6", { kind: "open", labels: [], node: null, title: "Escalated", question: "Original agent question?", url: "https://example.test/6" });
   let view = await read();
   expect(item(view, "ranger:example/app#1").actions[0]).toMatchObject({ id: "open", labelPhrase: { code: "ranger.ruling" } });
   expect(item(view, sensor).actions[0]).toMatchObject({ id: "goal.check", labelPhrase: { code: "goal.run-check" } });
@@ -311,7 +311,7 @@ test("task enrichment, unavailable content and retry replacement keep the phrase
   ranger.needsYou = [{ key: "failed", repo: "example/app", nodeId: "2", title: "Failed", status: "failed", endedAt: "garbled" }];
   let found = item(await read(), "ranger:example/app#2");
   expect(found.whyPhrase).toEqual({ code: "ranger.stopped", params: { repo: "app", endedAt: iso(NOW), failed: true } });
-  waiting.set("example/app#2", { kind: "open", title: "Fresh title", question: "A person's question?", url: "https://example.test/2" });
+  waiting.set("example/app#2", { kind: "open", labels: [], node: null, title: "Fresh title", question: "A person's question?", url: "https://example.test/2" });
   found = item(await read(), "ranger:example/app#2");
   expect(found.why).toBe("A person's question? In app.");
   expect(found.whyPhrase).toEqual({ code: "ranger.question", params: { repo: "app", questionAvailable: true } });

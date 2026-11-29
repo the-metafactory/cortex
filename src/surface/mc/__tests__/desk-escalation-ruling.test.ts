@@ -23,7 +23,7 @@ const EXPLANATION = {
   ],
 };
 const DESK: DeskOptions = { enabled: true, displayName: "Ada", topN: 5, rangerUrl: "", somaBin: "/opt/soma/bin/soma", areas: [], sources: [] };
-const TASKS = new Map<string, WaitingTask>([[REF, { kind: "open", title: "Pick an export format", question: "CSV or JSON?", body: BODY, url: "https://github.com/example/app/issues/12" }]]);
+const TASKS = new Map<string, WaitingTask>([[REF, { kind: "open", labels: [], node: null, title: "Pick an export format", question: "CSV or JSON?", body: BODY, url: "https://github.com/example/app/issues/12" }]]);
 const result = (stdout = "", code = 0, stderr = "") => ({ code, stdout, stderr });
 const node = (typed = true, status = "open", id = "12") => result(JSON.stringify({ ref: { id }, typed, status }));
 const post = (extra: Record<string, unknown> = {}) => new Request("http://localhost/api/desk/ruling", { method: "POST", body: JSON.stringify({ key: KEY, text: EXPLANATION.choices[0]!.ruling, requestId: "escalation-0001", ...extra }) });

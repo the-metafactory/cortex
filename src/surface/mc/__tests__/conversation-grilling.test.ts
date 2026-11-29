@@ -43,7 +43,7 @@ test("the guarded route keeps untrusted node context separate from principal inp
     if (status.state !== "ready") throw new Error(status.reason);
     await status.host.attachSources(conversationSources({ db, desk: () => DESK, runGraph: async () => { writes++; throw new Error("No graph writes at start"); }, grillingReads: {
       fetch: async (_url, init) => { requests.push(init.method ?? "GET"); return Response.json(STATE); },
-      task: async () => ({ kind: "open", title: TITLE, question: "Redis or SQLite?", body: BODY, url: NODE_URL }),
+      task: async () => ({ kind: "open", labels: [], node: null, title: TITLE, question: "Redis or SQLite?", body: BODY, url: NODE_URL }),
     } }));
     return status;
   };
@@ -113,11 +113,11 @@ test("the guarded route keeps untrusted node context separate from principal inp
 });
 
 test("grilling sources refuse absent, closed or unreadable nodes and preserve local policy", async () => {
-  const task = async (): Promise<WaitingTask> => ({ kind: "open", title: TITLE, body: BODY, question: null, url: NODE_URL });
+  const task = async (): Promise<WaitingTask> => ({ kind: "open", labels: [], node: null, title: TITLE, body: BODY, question: null, url: NODE_URL });
   const fetch = async () => Response.json(STATE);
   expect(await grillingSource(undefined, SOURCE, { fetch, task })).toMatchObject({ state: "unavailable", reason: "unauthorized" });
   expect(await grillingSource(DESK, { ...SOURCE, id: "example/app#999" }, { fetch, task })).toMatchObject({ state: "unavailable" });
-  expect(await grillingSource(DESK, SOURCE, { fetch, task: async () => ({ kind: "closed", title: TITLE, body: BODY, question: null, url: NODE_URL }) })).toMatchObject({ state: "unavailable" });
+  expect(await grillingSource(DESK, SOURCE, { fetch, task: async () => ({ kind: "closed", labels: [], node: null, title: TITLE, body: BODY, question: null, url: NODE_URL }) })).toMatchObject({ state: "unavailable" });
   expect(await grillingSource(DESK, SOURCE, { fetch, task: async () => ({ kind: "unavailable", reason: "Source status could not be checked." }) })).toEqual({ state: "unavailable", reason: "unreadable" });
   expect(await grillingSource(DESK, SOURCE, { fetch: async () => { throw new Error("Ranger offline"); }, task })).toEqual({ state: "unavailable", reason: "unreadable" });
   expect(await grillingSource(DESK, SOURCE, { fetch, task: async () => { throw new Error("Forge offline"); } })).toEqual({ state: "unavailable", reason: "unreadable" });

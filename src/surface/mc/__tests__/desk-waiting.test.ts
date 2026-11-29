@@ -4,13 +4,14 @@ import { initDatabase } from "../db/init";
 import { composeDesk, type ComposeDeps, type DeskOptions } from "../desk/compose";
 import { WaitingTasks, questionSummary, readWaitingTask, type WaitingTask } from "../desk/sources/waiting";
 import { writeVigilSubject } from "../../../vigil/db";
+import { rankItems } from "../desk/rank";
 import { actionText } from "../desk/wording";
 
 const NOW = Date.parse("2026-11-01T06:00:00Z");
 const DESK: DeskOptions = { enabled: true, displayName: "Ada", topN: 5, rangerUrl: "", areas: [], sources: [] };
 
 const source = (state: "open" | "closed", title: string, question: string | null = null) => ({
-  kind: state, title, question, url: "https://github.com/example/game/issues/12",
+  kind: state, title, question, labels: [], node: null, url: "https://github.com/example/game/issues/12",
 });
 
 describe("waiting-task source projection", () => {
@@ -67,7 +68,7 @@ describe("waiting-task source projection", () => {
     expect(open.items[0]?.title).toBe('"Actual source title" needs you.');
     const noReport = async () => Response.json({ current: [], maps: [], needsYou: [{ key: "example/game#1", repo: "example/game", nodeId: "12", title: "Old title", status: "blocked", reason: { class: "blocked" } }] });
     const missing = await composeDesk(db, desk, { enabled: true }, { now: NOW, fetchImpl: noReport, waitingTasks: { read: async () => new Map([["example/game#12", source("open", "Actual source title")]]) } });
-    expect(missing.items[0]?.why).toContain("The question is unavailable. Open the source");
+    expect(missing.items[0]?.why).toBe("Open the issue to see what it needs. In game.");
     const closed = await composeDesk(db, desk, { enabled: true }, { now: NOW, fetchImpl, waitingTasks: { read: async () => new Map([["example/game#12", source("closed", "Choose a hull")]]) } });
     expect(closed.items).toHaveLength(1);
     expect(closed.items[0]?.source).toBe("vigil");
@@ -107,7 +108,7 @@ describe("waiting-task source projection", () => {
       ["example/game#13", { kind: "unavailable", reason: "Source status could not be checked." }],
     ]) } });
     expect(view.items).toHaveLength(2);
-    expect(view.items.find(i => i.title.includes("Choose a hull"))?.why).toContain("The question is unavailable. Open the source");
+    expect(view.items.find(i => i.title.includes("Choose a hull"))?.why).toBe("Open the issue to see what it needs. In game.");
     expect(view.items.find(i => i.title.includes("unavailable"))?.why).toContain("Source status could not be checked.");
     expect(view.agents.waiting).toBe(2);
   });
@@ -197,5 +198,79 @@ describe("waiting source reads", () => {
     state.now += 1;
     await reader.warm(["example/game#12"]);
     expect(state.calls).toBe(3);
+  });
+});
+
+const REF = "example/game#12";
+const ESCALATION: Parameters<typeof rankItems>[0]["subjects"][number] = {
+  subjectKey: `state:escalation:default:${REF}`, kind: "state", vocab: "escalation", ref: REF,
+  goalId: null, goalWording: null, value: "needs-principal", healthy: false,
+  lastResultRef: null, lastRunId: "run-1", lastEndedAt: NOW, expectedBy: null,
+};
+
+const issueTask = (body: string | null, labels: string[] = []) => readWaitingTask(REF, async () => ({
+  type: "issue", state: "open", title: "Choose a hull", labels, body,
+  html_url: "https://github.com/example/game/issues/12",
+}));
+const nodeBlock = (node: unknown) => `<!-- soma:work-graph-node\n${JSON.stringify(node)}\n-->`;
+const escalationCard = (task: WaitingTask) => rankItems({
+  now: NOW, subjects: [ESCALATION], ranger: null, areas: [], waitingTasks: new Map([[REF, task]]),
+})[0];
+
+describe("waiting cards name the next act", () => {
+  it.each([
+    ["decision", '"Choose a hull" waits for your go-ahead.', "Approve it so agents can start, or look first to see the plan.", "ranger.approval-needed"],
+    ["grilling", 'An agent wants to settle a question with you: "Choose a hull"', "Talk it through with the agent to settle it.", "ranger.discussion-needed"],
+  ] as const)("preserves the %s rule title with and without a question", (kind, title, next, code) => {
+    for (const question of [null, "Should we use the ring hull?"]) {
+      const task = source("open", "Issue title differs", question);
+      const cards = rankItems({
+        now: NOW, subjects: [], areas: [], conversations: true,
+        ranger: { current: [], needsYou: [], maps: [{ key: "map", repo: "example/game", [kind === "decision" ? "decisions" : "grillings"]: [{ id: "12", title: "Choose a hull" }] }] },
+        waitingTasks: new Map([[REF, task]]),
+      });
+      expect(cards[0]?.title).toBe(title);
+      expect(cards[0]?.why).toBe(`${question ?? next} In game.`);
+      expect(cards[0]?.whyPhrase?.code).toBe(question ? "ranger.question" : code);
+    }
+  });
+
+  it.each([
+    ["needs eye overrides grilling and autonomy", { kind: "grilling", autonomy: "approve", checkpointId: "hull-check" }, ["ranger:needs-eye"], "Your eye is the check: look at the result and approve the close."],
+    ["approval with checkpoint", { kind: "build", autonomy: "approve", checkpointId: "hull-check" }, [], "Check the result against hull-check and approve the close."],
+    ["approval without checkpoint", { autonomy: "approve" }, [], "Check the result and approve the close."],
+    ["grilling overrides autonomy", { kind: "grilling", autonomy: "approve" }, [], "Talk it through with the agent to settle it."],
+    ["decision overrides autonomy", { kind: "decision", autonomy: "propose" }, [], "Approve it so agents can start, or look first to see the plan."],
+    ["proposal", { autonomy: "propose" }, [], "Read the agent's proposal on the issue and accept or refuse it."],
+    ["unknown autonomy", { autonomy: "surprise" }, [], "Open the issue to see what it needs."],
+  ] as const)("explains escalation: %s", async (_name, node, labels, next) => {
+    const task = await issueTask(nodeBlock(node), [...labels]);
+    expect(task).toMatchObject({ labels: [...labels], node });
+    const card = escalationCard(task);
+    expect(card?.why).toBe(`${next} In game.`);
+    expect(card?.whyPhrase?.code).toBe("ranger.question");
+    expect(card?.actions.map(actionText)).toEqual(["Look first", "Not now"]);
+    expect(card?.actions[0]).toEqual({ id: "detail", role: "primary", wired: true });
+    expect(card?.detail.links).toEqual([{ kind: "issue", url: "https://github.com/example/game/issues/12" }]);
+    expect(card?.detail.summary).toBe(`${next} Answer on the issue.`);
+  });
+
+  it("uses an explicit question before labels, kind and autonomy", async () => {
+    const task = await issueTask(`## Question\n\nShould we use the ring hull?\n\n${nodeBlock({ kind: "grilling", autonomy: "approve" })}`, ["ranger:needs-eye"]);
+    expect(escalationCard(task)?.why).toBe("Should we use the ring hull? In game.");
+  });
+
+  it.each([null, "No metadata", "<!-- soma:work-graph-node {broken} -->", "<!-- soma:work-graph-node {", nodeBlock(null), nodeBlock([]), nodeBlock({ autonomy: 42 })])("falls back safely for missing or invalid metadata: %s", async body => {
+    const task = await issueTask(body);
+    expect(task).toMatchObject({ labels: [], node: null });
+    expect(escalationCard(task)?.why).toBe("Open the issue to see what it needs. In game.");
+  });
+
+  it("uses needs-eye even without typed metadata", async () => {
+    expect(escalationCard(await issueTask(null, ["ranger:needs-eye"]))?.why).toBe("Your eye is the check: look at the result and approve the close. In game.");
+  });
+
+  it("keeps the source status before the fallback act", () => {
+    expect(escalationCard(UNAVAILABLE)?.why).toBe("Source status could not be checked. Open the issue to see what it needs. In game.");
   });
 });

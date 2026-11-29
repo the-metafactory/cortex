@@ -406,7 +406,7 @@ describe("My day lane and day contract", () => {
   it("moves the displayed waiting-task snapshot through the actual GET and POST handlers", async () => {
     const endedAt = new Date().toISOString();
     const remote = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ current: [], maps: [], needsYou: [{ key: "fixture", repo: "example/app", nodeId: "12", title: "Old Ranger title", status: "failed", endedAt, url: "https://example.test/12" }] }) });
-    const waiting = new Map<string, WaitingTask>([["example/app#12", { kind: "open", title: "Current waiting-task title", question: "Which path should we take?", url: "https://example.test/12" }]]);
+    const waiting = new Map<string, WaitingTask>([["example/app#12", { kind: "open", labels: [], node: null, title: "Current waiting-task title", question: "Which path should we take?", url: "https://example.test/12" }]]);
     const runtime = { options: { ...desk, rangerUrl: `http://127.0.0.1:${remote.port}` }, ledger: new HandledLedger(), waitingTasks: { read: async () => waiting } };
     try {
       const response = await handleGetDesk(db, runtime, undefined);
