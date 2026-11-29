@@ -48,7 +48,7 @@ export interface ConversationEntry {
   kind: string;
   role?: "user" | "assistant" | "tool" | "system";
   text?: string;
-  data?: unknown;
+  data?: unknown; // glossary-ignore: data
   at?: number;
   error?: string;
   model?: string;

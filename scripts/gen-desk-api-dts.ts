@@ -2,7 +2,7 @@
 import { runSdkDts } from "./lib/sdk-dts";
 
 const HEADER = `// ============================================================================
-// glossary-ignore: host, run, message, body
+// glossary-ignore: host, run, message, body, data
 // GENERATED FILE — DO NOT EDIT BY HAND.
 //
 // Types-only artifact for the Desk API. An external UI resolves it via

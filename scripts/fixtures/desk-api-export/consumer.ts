@@ -21,6 +21,6 @@ export function conversationLabel(response: DeskApiRouteTypes["GET /api/conversa
   return `${conversation.title}:${entries}:${response.discord.available}`;
 }
 
-export function askBody(startId: string, text: string, area?: string): DeskApiRouteTypes["POST /api/conversations/asks"]["request"] {
+export function askPayload(startId: string, text: string, area?: string): DeskApiRouteTypes["POST /api/conversations/asks"]["request"] {
   return area ? { startId, text, area } : { startId, text };
 }

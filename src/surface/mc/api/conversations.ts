@@ -1,6 +1,7 @@
 import { sseResponse } from "./sse";
 import { z } from "zod";
-import type { DeskApiRouteTypes, TypedResponse } from "../../../desk-api";
+import type { DeskApiRouteKey, DeskApiRouteTypes, TypedResponse } from "../../../desk-api";
+import type { DeclaredReply } from "../../../desk-api/route-types";
 import type { ConversationResponse, ConversationResponseUpdate } from "../../../conversations/types";
 import { ConfirmSchema, creationFor, ProposeSchema, ReviseSchema, type Actor } from "../../../conversations/creation";
 import type { CodexAuth } from "../../../conversations/codex-auth";
@@ -14,8 +15,8 @@ import { DEFAULT_LOCAL_PRINCIPAL } from "./networks-admission";
 export type ConversationAccess = (() => HostStatus | null) & { discord?: () => DiscordConversations | null; codexAuth?: () => CodexAuth | null };
 
 export const reply = (status: number, body: object): Response => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
-const answer = <K extends keyof DeskApiRouteTypes>(_route: K) => <Body extends DeskApiRouteTypes[K]["response"]>(status: number, body: Body & Record<Exclude<keyof Body, keyof DeskApiRouteTypes[K]["response"]>, never>): TypedResponse<DeskApiRouteTypes[K]["response"]> =>
-  Response.json(body, { status, headers: { "Cache-Control": "no-store" } }) as TypedResponse<DeskApiRouteTypes[K]["response"]>;
+const answer = <K extends DeskApiRouteKey>(_route: K) => <Body extends DeskApiRouteTypes[K]["response"]>(status: number, body: Body & DeclaredReply<K, Body>): TypedResponse<DeskApiRouteTypes[K]["response"]> =>
+  reply(status, body) as TypedResponse<DeskApiRouteTypes[K]["response"]>;
 export const fail = (status: number, error: string): Response => reply(status, { ok: false, error });
 const NO_SOURCES = (): Response => fail(503, "Conversation sources are not set up on this stack.");
 const NO_DISCORD = "Discord threads are not set up for conversations on this stack.";

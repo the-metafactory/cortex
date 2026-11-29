@@ -7,6 +7,23 @@ export interface TypedResponse<Body> extends Response {
   readonly [BODY]: Body;
 }
 
+type PublishedKeys<Published> = Published extends unknown ? keyof Published : never;
+type PublishedValue<Published, K extends PropertyKey> = Published extends unknown ? (K extends keyof Published ? Published[K] : never) : never;
+type PublishedElement<Published> = Published extends readonly (infer Element)[] ? Element : never;
+
+type Undeclared<Value, Published> =
+  Value extends readonly unknown[]
+    ? Undeclared<Value[number], PublishedElement<Published>>
+    : Value extends object
+      ? { [K in keyof Value]-?: K extends PublishedKeys<Published> ? Undeclared<Value[K], PublishedValue<Published, K>> : K }[keyof Value]
+      : never;
+
+/** `Body` when the route's published reply declares every field it carries at any depth, `never` when it does not. */
+export type DeclaredReply<K extends DeskApiRouteKey, Body> =
+  Body extends DeskApiRouteTypes[K]["response"]
+    ? [Undeclared<Body, DeskApiRouteTypes[K]["response"]>] extends [never] ? Body : never
+    : never;
+
 export interface DeskDisabled {
   enabled: false;
 }

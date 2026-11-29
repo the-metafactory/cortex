@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Expect, SameShape } from "../../common/types/same-shape";
 import type * as Server from "../../conversations/types";
 import type * as Published from "../index";
+import type { DeclaredReply } from "../route-types";
 
 type Body<K extends keyof Published.DeskApiRouteTypes> = Published.DeskApiRouteTypes[K]["response"];
 type Request<K extends keyof Published.DeskApiRouteTypes> = Published.DeskApiRouteTypes[K] extends { request: infer R } ? R : never;
@@ -34,6 +35,25 @@ type _Overview = Expect<SameShape<Body<"GET /api/conversations/overview">, Serve
 type _PatchRequest = Expect<SameShape<Request<"PATCH /api/conversations/{id}">, Server.Organize>>;
 type _PatchResponse = Expect<SameShape<Body<"PATCH /api/conversations/{id}">, { ok: true; conversation: Server.ConversationMeta }>>;
 type _Stream = Expect<SameShape<Body<"GET /api/conversations/{id}/stream">, Server.ConversationResponseUpdate>>;
+
+type Accepted<K extends keyof Published.DeskApiRouteTypes, Value> = [DeclaredReply<K, Value>] extends [never] ? false : true;
+type Rejected<K extends keyof Published.DeskApiRouteTypes, Value> = Accepted<K, Value> extends true ? false : true;
+
+interface DetailBody<Discord> {
+  ok: true;
+  conversation: Server.ConversationMeta;
+  models: Server.ModelChoices;
+  sources: Server.SourceView[];
+  draft: string;
+  pending: Server.SubmissionView[];
+  studio: Server.ConversationDetail["studio"];
+  discord: Discord;
+}
+
+type _DetailAccepted = Expect<Accepted<"GET /api/conversations/{id}", DetailBody<{ available: false; reason: string }>>>;
+type _DetailNestedExtraRejected = Expect<Rejected<"GET /api/conversations/{id}", DetailBody<{ available: false; reason: string; extra: true }>>>;
+type _DetailEntryExtraRejected = Expect<Rejected<"POST /api/conversations/{id}/inputs", { ok: true; duplicate: false; submission: { inputId: string; submission: string; status: "queued"; extra: true } }>>;
+type _DetailTopExtraRejected = Expect<Rejected<"GET /api/conversations/{id}", DetailBody<NonNullable<Server.ConversationDetail["discord"]>> & { extra: true }>>;
 
 const PUBLISHED = [
   "ConversationMeta", "ConversationDetail", "ConversationEntry", "SubmissionView", "SourceView", "ObjectRef", "ModelChoices", "CloudChoice",
