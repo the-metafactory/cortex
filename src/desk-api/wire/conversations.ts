@@ -43,12 +43,13 @@ export interface SubmissionView {
   answer?: string;
 }
 
+/** glossary-ignore: data */
 export interface ConversationEntry {
   id: string;
   kind: string;
   role?: "user" | "assistant" | "tool" | "system";
   text?: string;
-  data?: unknown; // glossary-ignore: data
+  data?: unknown;
   at?: number;
   error?: string;
   model?: string;

@@ -1,5 +1,5 @@
 // ============================================================================
-// glossary-ignore: host, run, message, body, data
+// glossary-ignore: host, run, message, body
 // GENERATED FILE — DO NOT EDIT BY HAND.
 //
 // Types-only artifact for the Desk API. An external UI resolves it via
@@ -2415,6 +2415,7 @@ export interface SubmissionView {
 	reason?: string;
 	answer?: string;
 }
+/** glossary-ignore: data */
 export interface ConversationEntry {
 	id: string;
 	kind: string;

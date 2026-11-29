@@ -39,21 +39,16 @@ type _Stream = Expect<SameShape<Body<"GET /api/conversations/{id}/stream">, Serv
 type Accepted<K extends keyof Published.DeskApiRouteTypes, Value> = [DeclaredReply<K, Value>] extends [never] ? false : true;
 type Rejected<K extends keyof Published.DeskApiRouteTypes, Value> = Accepted<K, Value> extends true ? false : true;
 
-interface DetailBody<Discord> {
-  ok: true;
-  conversation: Server.ConversationMeta;
-  models: Server.ModelChoices;
-  sources: Server.SourceView[];
-  draft: string;
-  pending: Server.SubmissionView[];
-  studio: Server.ConversationDetail["studio"];
-  discord: Discord;
-}
+type DetailBody<Discord> = Omit<Body<"GET /api/conversations/{id}">, "discord"> & { discord: Discord };
+type DetailSources<Sources> = Omit<DetailBody<{ available: false }>, "sources"> & { sources: Sources };
 
 type _DetailAccepted = Expect<Accepted<"GET /api/conversations/{id}", DetailBody<{ available: false; reason: string }>>>;
 type _DetailNestedExtraRejected = Expect<Rejected<"GET /api/conversations/{id}", DetailBody<{ available: false; reason: string; extra: true }>>>;
 type _DetailEntryExtraRejected = Expect<Rejected<"POST /api/conversations/{id}/inputs", { ok: true; duplicate: false; submission: { inputId: string; submission: string; status: "queued"; extra: true } }>>;
 type _DetailTopExtraRejected = Expect<Rejected<"GET /api/conversations/{id}", DetailBody<NonNullable<Server.ConversationDetail["discord"]>> & { extra: true }>>;
+type _DetailSourceUnavailableAccepted = Expect<Accepted<"GET /api/conversations/{id}", DetailSources<{ ref: Server.ObjectRef; state: "unavailable"; reason: "unauthorized" }[]>>>;
+type _DetailSourceUnavailableContextRejected = Expect<Rejected<"GET /api/conversations/{id}", DetailSources<{ ref: Server.ObjectRef; state: "unavailable"; reason: "unauthorized"; context: string }[]>>>;
+type _EntryObjectDataAccepted = Expect<Accepted<"GET /api/conversations/{id}/entries", { ok: true; entries: { id: string; kind: string; data: { count: number } }[] }>>;
 
 const PUBLISHED = [
   "ConversationMeta", "ConversationDetail", "ConversationEntry", "SubmissionView", "SourceView", "ObjectRef", "ModelChoices", "CloudChoice",

@@ -11,11 +11,20 @@ type PublishedKeys<Published> = Published extends unknown ? keyof Published : ne
 type PublishedValue<Published, K extends PropertyKey> = Published extends unknown ? (K extends keyof Published ? Published[K] : never) : never;
 type PublishedElement<Published> = Published extends readonly (infer Element)[] ? Element : never;
 
-type Undeclared<Value, Published> =
+type CoveringMembers<Value, Published> = Published extends unknown ? (Value extends Published ? Published : never) : never;
+
+type UndeclaredFields<Value, Published> =
   Value extends readonly unknown[]
     ? Undeclared<Value[number], PublishedElement<Published>>
     : Value extends object
       ? { [K in keyof Value]-?: K extends PublishedKeys<Published> ? Undeclared<Value[K], PublishedValue<Published, K>> : K }[keyof Value]
+      : never;
+
+type Undeclared<Value, Published> =
+  unknown extends Published
+    ? never
+    : Value extends unknown
+      ? UndeclaredFields<Value, [CoveringMembers<Value, Published>] extends [never] ? Published : CoveringMembers<Value, Published>>
       : never;
 
 /** `Body` when the route's published reply declares every field it carries at any depth, `never` when it does not. */
