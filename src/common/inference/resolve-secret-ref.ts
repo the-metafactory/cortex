@@ -1,4 +1,4 @@
-import { lookupKeychainItem, type SurfaceSecretStoreOptions } from "../config/surface-secret-store";
+import { lookupKeychainItem, lookupKeychainItemAsync, type SurfaceSecretStoreOptions } from "../config/surface-secret-store";
 import { KEYCHAIN_MACOS_ONLY_MESSAGE, secretRefEnvVar, secretRefKeychainName } from "./secret-ref";
 
 /**
@@ -34,6 +34,11 @@ function resolveKeychainRef(name: string, options: ResolveSecretRefOptions): str
     throw new SecretRefResolutionError(name, `inference: ${ref} — ${KEYCHAIN_MACOS_ONLY_MESSAGE}.`);
   }
   const lookup = lookupKeychainItem(name, "cortex", options);
+  return resolvedKeychainValue(name, lookup);
+}
+
+function resolvedKeychainValue(name: string, lookup: ReturnType<typeof lookupKeychainItem>): string {
+  const ref = `keychain:${name}`;
   if (lookup.kind === "found" && lookup.value.trim() !== "") return lookup.value;
   const service = `ai.meta-factory.cortex.cortex.${name}`;
   const reason = lookup.kind === "failed" ? "the Keychain read failed" : "no such Keychain item exists";
@@ -72,4 +77,16 @@ export function resolveSecretRef(
     throw new SecretRefResolutionError(envVar);
   }
   return value;
+}
+
+export async function resolveSecretRefAsync(
+  ref: string,
+  env: Record<string, string | undefined> = process.env,
+  options: Omit<ResolveSecretRefOptions, "security"> & Parameters<typeof lookupKeychainItemAsync>[2] = {},
+): Promise<string> {
+  const name = secretRefKeychainName(ref);
+  if (name === undefined || (options.platform ?? process.platform) !== "darwin") {
+    return resolveSecretRef(ref, env, { platform: options.platform });
+  }
+  return resolvedKeychainValue(name, await lookupKeychainItemAsync(name, "cortex", options));
 }

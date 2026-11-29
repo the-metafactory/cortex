@@ -86,7 +86,7 @@ describe("Cortex's classification messages", () => {
   it("keeps the endpoint's messages and completion request unchanged", async () => {
     const posts: FetchCall[] = [];
     await new MailClassifier(ENDPOINT, chatClassifier(ENDPOINT, fakeFetch(posts)), quiet).kick(db, richInput());
-    expect(posts).toEqual([{ url: "https://classifier.example/v1/chat/completions", body: { model: "fixture", messages: buildMessages(expectedRequest()), temperature: 0, max_tokens: 600 } }]);
+    expect(posts).toEqual([{ url: "https://classifier.example/v1/chat/completions", body: { model: "fixture", messages: buildMessages(expectedRequest()), max_tokens: 600 } }]);
     expect(readClassifications(db, ["review"]).get("review")).toEqual(ANSWER);
   });
 

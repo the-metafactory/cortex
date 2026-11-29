@@ -273,5 +273,7 @@ describe("resolveSecretRef — keychain: references", () => {
     const parsed = SecretRefSchema.safeParse("keychain:ANTHROPIC_API_KEY");
     expect(parsed.success).toBe(process.platform === "darwin");
     expect(SecretRefSchema.safeParse("keychain:").success).toBe(false);
+    expect(SecretRefSchema.safeParse("keychain:example-provider").success).toBe(process.platform === "darwin");
+    expect(SecretRefSchema.safeParse("keychain:../other").success).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import { HOST_NAME_RE } from "../host-name";
+import { secretRefKeychainName } from "../inference/secret-ref";
 import { DEFAULT_ASSISTANT_NAME } from "./assistant-name";
 import { UiSchema } from "../config/ui-directory";
 import { DEFAULT_RESULT_BASE_URL } from "../result-base-url";
@@ -424,13 +425,18 @@ const linkTemplate = (name: string) =>
     .refine((t) => !UNSAFE_SCHEMES.test(t), `mc.desk.mail.links.${name} may not use a javascript, data, vbscript or file URL`)
     .refine((t) => t.includes("{ref}"), `mc.desk.mail.links.${name} must contain {ref}`);
 
+const deskApiKeyEnv = z.string().refine(
+  (value) => /^[A-Za-z_]\w*$/.test(value) || (secretRefKeychainName(value) !== undefined && process.platform === "darwin"),
+  "must be an environment variable name or keychain:NAME (macOS only)",
+).optional();
+
 const modelFields = (path: string) => ({
   baseUrl: z.url().refine((u) => u.startsWith("https://") || isLoopbackSideband(u), `${path}.baseUrl must use https unless it is a loopback address`).optional(),
   model: z.string().min(1).optional(),
   command: z.array(z.string().min(1)).min(1).optional(),
   commandFormat: z.enum(["prompt", "messages"]).optional(),
   sourcePolicy: z.enum(AREA_POLICIES).optional(),
-  apiKeyEnv: z.string().regex(/^[A-Za-z_]\w*$/).optional(),
+  apiKeyEnv: deskApiKeyEnv,
   apiKeyFile: z.string().min(1).optional(),
   caFile: z.string().min(1).optional(),
   timeoutSeconds: z.number().int().min(1).max(120).default(30),
@@ -439,7 +445,7 @@ const modelFields = (path: string) => ({
 const endpointSchema = (path: string, timeoutSeconds: number) => z.object({
   baseUrl: z.url().refine((u) => u.startsWith("https://") || isLoopbackSideband(u), `${path}.baseUrl must use https unless it is a loopback address`),
   model: z.string().min(1),
-  apiKeyEnv: z.string().regex(/^[A-Za-z_]\w*$/).optional(),
+  apiKeyEnv: deskApiKeyEnv,
   apiKeyFile: z.string().min(1).optional(),
   caFile: z.string().min(1).optional(),
   timeoutSeconds: z.number().int().min(1).max(120).default(timeoutSeconds),
@@ -449,7 +455,7 @@ function jsonModelSchema(path: string, timeoutSeconds: number) {
   const command = z.object({
     command: z.array(z.string().min(1)).min(1),
     sourcePolicy: z.enum(AREA_POLICIES).optional(),
-    apiKeyEnv: z.string().regex(/^[A-Za-z_]\w*$/).optional(),
+    apiKeyEnv: deskApiKeyEnv,
     apiKeyFile: z.string().min(1).optional(),
     timeoutSeconds: z.number().int().min(1).max(180).default(timeoutSeconds),
     baseUrl: z.never().optional(),

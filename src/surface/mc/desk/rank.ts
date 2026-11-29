@@ -11,7 +11,7 @@ import { isUnimportant, isVip } from "./vips";
 import { deadlineLine, deadlineToday } from "./deadline";
 import { eventKey, UNIMPORTANT_REASON, upcomingMeetings, type ClassifierEvent, type MailCategory, type MailClassification } from "./classify";
 import { assistantNameOf } from "./assistant-name";
-import type { AreaPolicy, DeskAction, DeskArea, DeskFoldedGroup, DeskItem, DeskItemKind, DeskLink } from "./types";
+import type { AreaPolicy, DeskAction, DeskArea, DeskItem, DeskItemKind, DeskLink } from "./types";
 import { evidenceView, replySubject, suggestionLine, type EvidenceLinks } from "./mail-triage";
 import { ACTION_LABEL, precedentLine } from "./mail-similar";
 import { suspicionLine, suspicionOf, waivedSuspicion, type SuspicionContext } from "./mail-suspicion";
@@ -356,16 +356,6 @@ function questionPhrase(reason: string | null | undefined, repo: string): Pick<D
   return { whyPhrase: { code: "ranger.question", params: { repo: repoName(repo), questionAvailable: reason != null } }, ...(reason != null ? { whyContent: { reason } } : {}) };
 }
 
-export function fold(rest: DeskItem[]): DeskFoldedGroup[] {
-  const groups = new Map<DeskItemKind, DeskFoldedGroup>();
-  for (const item of rest) {
-    const g = groups.get(item.kind) ?? { kind: item.kind, count: 0, example: item.title };
-    g.count += 1;
-    groups.set(item.kind, g);
-  }
-  return [...groups.values()].sort((a, b) => b.count - a.count);
-}
-
 export interface MailInput {
   now: number;
   mail: (SourceMail & { area: string | null; sourceId: string })[];
@@ -672,27 +662,4 @@ function suspiciousItem(m: MailInput["mail"][number], reasons: ReturnType<typeof
 function escalationUrl(ref: string): string | undefined {
   const parts = /^(?:github:github\.com\/)?([\w.-]+\/[\w.-]+)#([1-9]\d*)$/.exec(ref);
   return parts ? `https://github.com/${parts[1]}/issues/${parts[2]}` : undefined;
-}
-
-export interface RangerAttentionGroup {
-  key: string;
-  label: string;
-  items: DeskItem[];
-}
-
-export function rangerAttention(items: DeskItem[], limit: number): { visible: DeskItem[]; groups: RangerAttentionGroup[] } {
-  const visible: DeskItem[] = [];
-  const groups = new Map<string, RangerAttentionGroup>();
-  let count = 0;
-  for (const item of items) {
-    if (item.source !== "ranger" || (item.kind !== "decision" && item.kind !== "grilling") || count++ < limit) {
-      visible.push(item);
-      continue;
-    }
-    const key = item.rangerMap?.key ?? item.detail.refs[1] ?? item.source;
-    const group = groups.get(key) ?? { key, label: item.rangerMap?.label ?? key, items: [] };
-    group.items.push(item);
-    groups.set(key, group);
-  }
-  return { visible, groups: [...groups.values()] };
 }

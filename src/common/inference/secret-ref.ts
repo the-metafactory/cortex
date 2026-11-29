@@ -34,7 +34,7 @@ import { z } from "zod/v4";
  */
 export const SECRET_REF_PATTERN = /^env:([A-Za-z_][A-Za-z0-9_]*)$/;
 
-const KEYCHAIN_REF_PATTERN = /^keychain:([A-Z0-9_]+)$/;
+const KEYCHAIN_REF_PATTERN = /^keychain:([A-Za-z0-9_-]+)$/;
 
 export const KEYCHAIN_MACOS_ONLY_MESSAGE =
   "`keychain:` secret references are macOS-only; use `env:NAME` on this host";

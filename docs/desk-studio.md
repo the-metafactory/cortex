@@ -301,7 +301,7 @@ filer:
     model: local-capture-model
 ```
 
-The endpoint fields match the mail classifier's endpoint form: `baseUrl`, `model`, optional `apiKeyEnv` or `apiKeyFile`, optional `caFile`, and `timeoutSeconds`. The `local` block accepts the same fields. The filer sends only the capture and each active thread's slug, question, and stand. If any active thread has a local policy, it uses `local` exclusively. A missing local endpoint never falls back to the other endpoint.
+The endpoint fields match the mail classifier's endpoint form: `baseUrl`, `model`, optional `apiKeyEnv` or `apiKeyFile`, optional `caFile`, and `timeoutSeconds`. `apiKeyEnv` accepts an environment variable name or a `keychain:NAME` reference on macOS. See [Desk model credentials](desk/configuration.md#mail). The `local` block accepts the same fields. The filer sends only the capture and each active thread's slug, question, and stand. If any active thread has a local policy, it uses `local` exclusively. A missing local endpoint never falls back to the other endpoint. <!-- glossary-ignore: thread -->
 
 The model returns `{ "thread": "slug or null", "match": true, "reason": "one sentence" }`. A clear match appends one Material bullet and a Log entry. No match, an unknown slug, a missing endpoint, or a model failure saves `inbox/capture-<id>.md`. A valid thread suggestion with `match: false` becomes the inbox file's `target`.
 

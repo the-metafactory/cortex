@@ -1,4 +1,4 @@
-import { rangerAttention } from "../../desk/rank";
+import { rangerAttention } from "../../desk/attention";
 import { DestinationPicker } from "./desk-destination-picker";
 import { scrollBelowDesk } from "../lib/desk-scroll";
 import type { OutlineNode } from "../../../../balance";

@@ -1,3 +1,4 @@
+import { RULING_FALLBACK } from "./wording";
 import { z } from "zod";
 import type { Database } from "bun:sqlite";
 import { fetchIssueOrPr, isGitHubFetchError } from "../adapters/github/fetch";
@@ -176,7 +177,6 @@ export function ruleCommand(somaBin: string, entry: Pick<RulingEntry, "repo" | "
 const MAX_SENTENCE = 300;
 const MAX_CHOICE_LABEL = 60;
 const MAX_CHOICE_CONSEQUENCE = 200;
-export const RULING_FALLBACK = "The Desk cannot explain this question; the report below has the details.";
 export const RULING_NO_MODEL = "No ruling explainer is configured.";
 export const RULING_BODY_UNREADABLE = "The issue body could not be read for an explanation.";
 export const RULING_NOT_GROUNDED = "The explainer did not return an explanation grounded in the issue body.";
