@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { initDatabase } from "../db/init";
 import { composeDesk, type ComposeDeps, type DeskOptions } from "../desk/compose";
-import { WaitingTasks, questionSummary, readWaitingTask, type WaitingTask } from "../desk/sources/waiting";
+import { WaitingTasks, firstSentence, questionSummary, readWaitingTask, type WaitingTask } from "../desk/sources/waiting";
 import { writeVigilSubject } from "../../../vigil/db";
 import { rankItems } from "../desk/rank";
 import { actionText } from "../desk/wording";
@@ -217,6 +217,54 @@ const escalationCard = (task: WaitingTask) => rankItems({
   now: NOW, subjects: [ESCALATION], ranger: null, areas: [], waitingTasks: new Map([[REF, task]]),
 })[0];
 
+describe("waiting card first sentences", () => {
+  it.each([".", "?", "!"])("stops at %s followed by a space or the end", end => {
+    const sentence = `Choose the hull${end}`;
+    for (const paragraph of [sentence, `${sentence} Then choose the scanner.`, `${sentence}\nThen choose the scanner.`]) {
+      expect(firstSentence(paragraph)).toEqual({ text: sentence, truncated: false });
+    }
+  });
+
+  it("keeps punctuation inside words and permits an abbreviation to end the sentence", () => {
+    expect(firstSentence("Should example.test use v1.2? Next question.")).toEqual({ text: "Should example.test use v1.2?", truncated: false });
+    expect(firstSentence("Use e.g. a ring hull.")).toEqual({ text: "Use e.g.", truncated: false });
+    expect(firstSentence("Keep the hull unchanged")).toEqual({ text: "Keep the hull unchanged", truncated: false });
+  });
+
+  it("keeps 160 characters and truncates longer sentences at the last word boundary", () => {
+    const prefix = "Choose ".repeat(22).trimEnd();
+    const sentence = `${prefix} hull?`;
+    expect(sentence).toHaveLength(159);
+    expect(firstSentence(`${sentence}!`)).toEqual({ text: `${sentence}!`, truncated: false });
+    expect(firstSentence(`${prefix} longer hull? More background.`)).toEqual({ text: `${prefix}…`, truncated: true });
+    expect(firstSentence(`${sentence} More background without punctuation`)).toEqual({ text: sentence, truncated: false });
+    expect(firstSentence(`${prefix} hull with no sentence end`)).toEqual({ text: `${prefix} hull…`, truncated: true });
+    expect(firstSentence("x".repeat(161))).toEqual({ text: `${"x".repeat(159)}…`, truncated: true });
+  });
+
+  it.each(["decision", "grilling", "escalation"] as const)("shortens the %s why and keeps the whole source question in Look", kind => {
+    const sample = "What does a pilot live through between the hit that kills them and the dock they wake up in?";
+    const paragraphs = [
+      `${sample} Choose the sequence before work continues. Keep PILOT_WAKE unchanged.`,
+      `${"Choose ".repeat(30)}the hull? This background stays in Look.`,
+      "Choose ".repeat(60),
+    ];
+    const ref = "example/seelite#12";
+    for (const paragraph of paragraphs) {
+      const question = questionSummary(`## Question\n\n${paragraph}`);
+      const card = rankItems({
+        now: NOW, areas: [], conversations: true,
+        subjects: kind === "escalation" ? [{ ...ESCALATION, ref }] : [],
+        ranger: kind === "escalation" ? null : { current: [], needsYou: [], maps: [{ key: "map", repo: "example/seelite", [kind === "decision" ? "decisions" : "grillings"]: [{ id: "12", title: "Choose the sequence" }] }] },
+        waitingTasks: new Map([[ref, source("open", "Choose the sequence", question)]]),
+      })[0]!;
+      expect(card.why).toBe(paragraph.startsWith(sample) ? `${sample} In seelite.` : `${"Choose ".repeat(22).trimEnd()}…`);
+      expect(card.detail.summary).toContain(question!);
+      if (kind !== "escalation") expect(card.detail.summary).toBe(question!);
+    }
+  });
+});
+
 describe("waiting cards name the next act", () => {
   it.each([
     ["decision", '"Choose a hull" waits for your go-ahead.', "Approve it so agents can start, or look first to see the plan.", "ranger.approval-needed"],
@@ -270,7 +318,8 @@ describe("waiting cards name the next act", () => {
     expect(escalationCard(await issueTask(null, ["ranger:needs-eye"]))?.why).toBe("Your eye is the check: look at the result and approve the close. In game.");
   });
 
-  it("keeps the source status before the fallback act", () => {
-    expect(escalationCard(UNAVAILABLE)?.why).toBe("Source status could not be checked. Open the issue to see what it needs. In game.");
+  it("keeps the source status in the why and the fallback act in Look", () => {
+    expect(escalationCard(UNAVAILABLE)?.why).toBe("Source status could not be checked. In game.");
+    expect(escalationCard(UNAVAILABLE)?.detail.summary).toContain("Source status could not be checked. Open the issue to see what it needs.");
   });
 });

@@ -9,7 +9,7 @@ import { HandledLedger } from "../desk/actions";
 import { composeDesk, type DeskOptions, type DeskRuntime } from "../desk/compose";
 import { graphNodeWriter } from "../desk/graph-conversation-writer";
 import { briefing, selectItems } from "../desk/present";
-import { RulingLedger } from "../desk/ruling";
+import { RULING_NO_MODEL, RulingLedger } from "../desk/ruling";
 import { SourceCache } from "../desk/sources/command";
 import { readThinking } from "../desk/studio/thinking";
 import { seedDeskEscalation } from "./fixtures/vigil-escalation";
@@ -70,7 +70,7 @@ describe("the Desk without Ranger or Soma", () => {
   it("keeps independent Vigil escalations visible and explains why their Soma ruling is unavailable", async () => {
     const subjectKey = seedDeskEscalation(db, NOW);
     const view = await composeDesk(db, options, { enabled: true }, { now: NOW });
-    expect(view.sources).toEqual([{ id: "vigil", ok: true }]);
+    expect(view.sources).toEqual([{ id: "vigil", ok: true }, { id: "ruling-explainer", ok: false, error: RULING_NO_MODEL }]);
     expect(view.items).toHaveLength(1);
     const card = view.items[0]!;
     expect(card.key).toBe(`vigil:${subjectKey}`);

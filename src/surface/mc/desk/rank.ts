@@ -1,4 +1,4 @@
-import { canonicalTaskRef, QUESTION_UNAVAILABLE, TASK_UNAVAILABLE, type WaitingTask } from "./sources/waiting";
+import { canonicalTaskRef, firstSentence, QUESTION_UNAVAILABLE, TASK_UNAVAILABLE, type WaitingTask } from "./sources/waiting";
 import { DEFAULT_YES_FILTER } from "./studio/view";
 import type { VigilSubjectView } from "../../../vigil/subjects-view";
 import type { SourceEvent, SourceMail } from "./sources/command";
@@ -37,7 +37,6 @@ export interface RankInput {
   hidden?: ReadonlySet<string>;
   goalActions?: GoalActionsInput;
   explanations?: ReadonlyMap<string, RulingExplanation>;
-  explanationProblems?: ReadonlyMap<string, string>;
   escalationRulings?: ReadonlyMap<string, string | null>;
 }
 
@@ -123,9 +122,9 @@ export function rankItems(input: RankInput): DeskItem[] {
     const enriched = task?.kind === "open" ? {
       ...item,
       title: ruleCard ? item.title : `"${task.title}" needs you.`,
-      why: `${nextAct(task, item.kind, question)} In ${repoName(repo)}.`,
+      why: questionWhy(nextAct(task, item.kind, question), repo),
       ...(question || !ruleCard ? questionPhrase(question, repo) : {}),
-      detail: { ...item.detail, links: issueLinks(task.url) },
+      detail: { ...item.detail, summary: question ?? item.detail.summary, links: issueLinks(task.url) },
     } : item;
     const unavailable = item.kind === "grilling" && !input.conversations;
     const why = unavailable ? "Conversations are not set up on this stack." : enriched.why;
@@ -268,7 +267,7 @@ function goalExtras(goals: GoalActionsInput | undefined, goalId: string): Pick<D
   return { goal: goalId, ...(goals?.checking.has(goalId) ? { checking: true } : {}) };
 }
 
-function vigilItems({ now, subjects, areas, goalActions, waitingTasks, explanations, explanationProblems, escalationRulings }: RankInput, titles: Titles, listed: (key: string) => boolean, add: Add): void {
+function vigilItems({ now, subjects, areas, goalActions, waitingTasks, explanations, escalationRulings }: RankInput, titles: Titles, listed: (key: string) => boolean, add: Add): void {
   const goalWording = new Map<string, string | null>();
   for (const s of subjects) if (s.goalId) goalWording.set(s.goalId, s.goalWording ?? goalWording.get(s.goalId) ?? null);
   const canCheck = (goalId: string): boolean => goalActions?.check.has(goalId) ?? false;
@@ -317,11 +316,11 @@ function vigilItems({ now, subjects, areas, goalActions, waitingTasks, explanati
       const key = `vigil:${s.subjectKey}`;
       const explanation = explanations?.get(key);
       const answerOnIssue = task.kind === "closed" ? "This issue is closed. Answer on the issue." : escalationRulings?.get(key) ?? (escalationRulings?.has(key) ? null : "Answer on the issue.");
-      const summary = [question, explanationProblems?.get(key), answerOnIssue ?? "Answer from this card; your ruling is recorded on the graph node."].filter(Boolean).join(" ");
+      const summary = [question, answerOnIssue ?? "Answer from this card; your ruling is recorded on the graph node."].join(" ");
       add({
         key, kind: "escalation", source: "vigil", area: areaFor(areas, repo, null), urgency: "waiting",
         title: known ? `"${known.title}" ${task.kind === "closed" ? "is closed" : "needs you"}.` : `Task details are unavailable in ${repoName(repo)}.`,
-        why: `${question} In ${repoName(repo)}.`,
+        why: questionWhy(question, repo),
         ...questionPhrase(task.kind === "unavailable" ? null : task.question, repo),
         ...(task.kind === "unavailable" ? { whyContent: { sourceStatusReason: task.reason } } : {}),
         score: s.value === "needs-principal" ? 50 : 35,
@@ -331,6 +330,11 @@ function vigilItems({ now, subjects, areas, goalActions, waitingTasks, explanati
       });
     }
   }
+}
+
+function questionWhy(question: string, repo: string): string {
+  const sentence = firstSentence(question);
+  return sentence.truncated ? sentence.text : `${sentence.text} In ${repoName(repo)}.`;
 }
 
 function nextAct(task: WaitingTask, kind: DeskItemKind, question?: string | null): string {

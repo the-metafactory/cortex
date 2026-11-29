@@ -367,6 +367,8 @@ export async function composeDesk(
     if (!permitted(entry.repo)) explanationProblems.set(entry.itemKey, RULING_POLICY_REFUSED);
     else if (!deps.rulingExplain) explanationProblems.set(entry.itemKey, RULING_NO_MODEL);
   }
+  const explanationProblem = explanationProblems.values().next().value;
+  if (explanationProblem !== undefined) sources.push({ id: "ruling-explainer", ok: false, error: explanationProblem });
   const escalationTargets = deps.escalationRulings?.read(escalations.filter(entry => entry.status !== "closed").map(entry => `${entry.repo}#${entry.nodeId}`));
   const escalationRulings = new Map<string, string | null>();
   for (const entry of escalations) {
@@ -375,7 +377,7 @@ export async function composeDesk(
     if (escalationTargets?.has(ref)) refusal = escalationTargets.get(ref) ?? null;
     escalationRulings.set(entry.itemKey, refusal);
   }
-  const ranked = rankItems({ now, subjects, ranger, waitingTasks, areas: desk.areas, conversations: deps.conversations, rangerActions, rulingActions, hidden: filtered?.hidden, goalActions, explanations, explanationProblems, escalationRulings })
+  const ranked = rankItems({ now, subjects, ranger, waitingTasks, areas: desk.areas, conversations: deps.conversations, rangerActions, rulingActions, hidden: filtered?.hidden, goalActions, explanations, escalationRulings })
     .filter((item) => goalListed(goalStatuses, item.goal));
   const rulesConfig = desk.mailRules ?? DEFAULT_MAIL_RULES;
   const rulesRead = readMailRules(db);

@@ -42,6 +42,15 @@ function conciseQuestion(paragraph: string): string {
   return text.length <= 300 ? text : `${text.slice(0, 297).replace(/\s+\S*$/, "")}…`;
 }
 
+export function firstSentence(paragraph: string): { text: string; truncated: boolean } {
+  const end = /[.?!](?=\s|$)/.exec(paragraph);
+  const sentence = (end ? paragraph.slice(0, end.index + 1) : paragraph).trim();
+  if (sentence.length <= 160) return { text: sentence, truncated: false };
+  const cut = sentence.slice(0, 160);
+  const boundary = /\s+\S*$/.exec(cut);
+  return { text: `${boundary ? cut.slice(0, boundary.index) : cut.slice(0, 159)}…`, truncated: true };
+}
+
 function waitingNodeOrNull(body: string | null): z.infer<typeof WaitingNode> | null {
   const block = body?.match(/<!-- soma:work-graph-node\s+([\s\S]*?)-->/)?.[1];
   if (!block) return null;
