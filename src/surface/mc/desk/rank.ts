@@ -310,16 +310,17 @@ function vigilItems({ now, subjects, areas, goalActions, waitingTasks, explanati
       if (listed(rangerItemKey(ref)) || seenEscalations.has(ref)) continue;
       seenEscalations.add(ref);
       const task = waitingTasks?.get(ref) ?? TASK_UNAVAILABLE;
+      if (task.kind === "closed") continue;
       const known = task.kind !== "unavailable" ? task : titles.get(ref);
       const question = nextAct(task, "escalation");
       const repo = ref.split("#")[0] ?? ref;
       const key = `vigil:${s.subjectKey}`;
       const explanation = explanations?.get(key);
-      const answerOnIssue = task.kind === "closed" ? "This issue is closed. Answer on the issue." : escalationRulings?.get(key) ?? (escalationRulings?.has(key) ? null : "Answer on the issue.");
+      const answerOnIssue = escalationRulings?.get(key) ?? (escalationRulings?.has(key) ? null : "Answer on the issue.");
       const summary = [question, answerOnIssue ?? "Answer from this card; your ruling is recorded on the graph node."].join(" ");
       add({
         key, kind: "escalation", source: "vigil", area: areaFor(areas, repo, null), urgency: "waiting",
-        title: known ? `"${known.title}" ${task.kind === "closed" ? "is closed" : "needs you"}.` : `Task details are unavailable in ${repoName(repo)}.`,
+        title: known ? `"${known.title}" needs you.` : `Task details are unavailable in ${repoName(repo)}.`,
         why: questionWhy(question, repo),
         ...questionPhrase(task.kind === "unavailable" ? null : task.question, repo),
         ...(task.kind === "unavailable" ? { whyContent: { sourceStatusReason: task.reason } } : {}),

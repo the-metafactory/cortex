@@ -34,6 +34,7 @@ export function escalationEntries(subjects: VigilSubjectView[], tasks: ReadonlyM
     const target = escalationTarget(subject.ref);
     if (!target) return [];
     const task = tasks.get(`${target.repo}#${target.nodeId}`);
+    if (task?.kind === "closed") return [];
     return [{ ...target, itemKey: `vigil:${subject.subjectKey}`, title: task && task.kind !== "unavailable" ? task.title : subject.ref, status: task?.kind ?? "unavailable", reason: { class: "escalation", detail: task && task.kind !== "unavailable" ? task.question ?? "" : "" } }];
   });
 }

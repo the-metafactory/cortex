@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { getVigilSubject, writeVigilSubject } from "../../../vigil/db";
@@ -43,6 +43,25 @@ describe("Vigil escalation explanations and answers", () => {
   };
   const runtime = () => ({ options: DESK, ledger: new HandledLedger(), rulings: new RulingLedger() });
   const deps = (soma: RangerRunner) => ({ soma, readSubject: (key: string) => getVigilSubject(db, key), ranger: async () => { throw new Error("Escalations must not call Ranger"); }, fetchImpl: async () => { throw new Error("Escalations must not read Ranger"); } });
+
+  it.each(["needs-principal", "overdue"])("excludes closed %s escalations from both ruling readers", async value => {
+    db.run("UPDATE vigil_subjects SET value = ? WHERE subject_key = ?", [value, SUBJECT]);
+    const tasks = new Map<string, WaitingTask>([[REF, { kind: "closed", labels: [], node: null, title: "Completed export", question: null, body: BODY, url: "https://github.com/example/app/issues/12" }]]);
+    const rulingExplain = new RulingExplainLoop(async () => EXPLANATION, async () => BODY);
+    const escalationRulings = new EscalationRulings(DESK.somaBin!, async () => node());
+    const explained = spyOn(rulingExplain, "read");
+    const targets = spyOn(escalationRulings, "read");
+    const view = await composeDesk(db, DESK, { enabled: true }, {
+      now: NOW,
+      waitingTasks: { read: async () => tasks },
+      rulingExplain,
+      escalationRulings,
+    });
+    expect(escalationEntries(await listVigilSubjects(db), tasks)).toEqual([]);
+    expect(explained.mock.calls).toEqual([[[]]]);
+    expect(targets.mock.calls).toEqual([[[]]]);
+    expect(view.items.some(item => item.key === KEY)).toBe(false);
+  });
 
   it("reads the escalated issue body through the shared explainer and offers choices with a graph answer action", async () => {
     const reads: string[][] = [];

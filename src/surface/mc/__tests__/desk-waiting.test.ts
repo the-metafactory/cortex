@@ -42,14 +42,14 @@ describe("waiting-task source projection", () => {
     expect(view.agents.waiting).toBe(2);
   });
 
-  it("retains one link-only escalation for each closed issue without mutating observations", async () => {
+  it.each(["needs-principal", "overdue"])("omits closed %s escalations without mutating observations", async value => {
     const refs = ["example/film#12", "example/game#1033", "example/game#1081"];
     for (const ref of refs) { seed(ref); seed(ref, "second"); }
+    db.run("UPDATE vigil_subjects SET value = ?", [value]);
     const before = db.query("SELECT * FROM vigil_subjects ORDER BY subject_key").all();
     const view = await compose({ waitingTasks: { read: async () => new Map(refs.map(ref => [ref, source("closed", "Completed task")])) } });
-    expect(view.items).toHaveLength(3);
-    expect(view.items.every(item => item.title.includes("is closed") && item.detail.summary.includes("Answer on the issue.") && item.actions.every(action => action.id !== "ranger.rule"))).toBe(true);
-    expect(view.agents.waiting).toBe(3);
+    expect(view.items).toEqual([]);
+    expect(view.agents.waiting).toBe(0);
     expect(db.query("SELECT * FROM vigil_subjects ORDER BY subject_key").all()).toEqual(before);
   });
 
@@ -70,10 +70,8 @@ describe("waiting-task source projection", () => {
     const missing = await composeDesk(db, desk, { enabled: true }, { now: NOW, fetchImpl: noReport, waitingTasks: { read: async () => new Map([["example/game#12", source("open", "Actual source title")]]) } });
     expect(missing.items[0]?.why).toBe("Open the issue to see what it needs. In game.");
     const closed = await composeDesk(db, desk, { enabled: true }, { now: NOW, fetchImpl, waitingTasks: { read: async () => new Map([["example/game#12", source("closed", "Choose a hull")]]) } });
-    expect(closed.items).toHaveLength(1);
-    expect(closed.items[0]?.source).toBe("vigil");
-    expect(closed.items[0]?.detail.summary).toContain("This issue is closed. Answer on the issue.");
-    expect(closed.agents.waiting).toBe(1);
+    expect(closed.items).toEqual([]);
+    expect(closed.agents.waiting).toBe(0);
   });
 
   it("reads and suppresses Ranger-only tasks across blocked, decision and grilling sources", async () => {
@@ -87,6 +85,17 @@ describe("waiting-task source projection", () => {
     expect(view.agents.waiting).toBe(0);
   });
 
+  it("omits closed tasks from both Ranger maps and Vigil", async () => {
+    seed("github:github.com/example/game#12");
+    const view = await composeDesk(db, { ...DESK, rangerUrl: "http://127.0.0.1:7311" }, { enabled: true }, {
+      now: NOW,
+      fetchImpl: async () => Response.json({ current: [], needsYou: [], maps: [{ key: "example/game#1", repo: "example/game", decisions: [{ id: "12", title: "Completed decision" }] }] }),
+      waitingTasks: { read: async () => new Map([["example/game#12", source("closed", "Completed decision")]]) },
+    });
+    expect(view.items).toEqual([]);
+    expect(view.agents.waiting).toBe(0);
+  });
+
   it("serves the Desk while source checks are pending and reconciles after the refresh", async () => {
     seed("example/game#12");
     let finish: (value: WaitingTask) => void = () => { throw new Error("Reader has not started"); };
@@ -96,9 +105,7 @@ describe("waiting-task source projection", () => {
     finish(source("closed","Completed task"));
     await waitingTasks.warm(["example/game#12"]);
     const refreshed = (await compose({waitingTasks})).items;
-    expect(refreshed).toHaveLength(1);
-    expect(refreshed[0]?.title).toContain("is closed");
-    expect(refreshed[0]?.detail.summary).toContain("Answer on the issue.");
+    expect(refreshed).toEqual([]);
   });
 
   it("keeps open requests once and explicitly states missing questions and unavailable status", async () => {
@@ -266,6 +273,13 @@ describe("waiting card first sentences", () => {
 });
 
 describe("waiting cards name the next act", () => {
+  it.each(["needs-principal", "overdue"])("omits closed %s escalations when ranking directly", value => {
+    expect(rankItems({
+      now: NOW, subjects: [{ ...ESCALATION, value }], ranger: null, areas: [],
+      waitingTasks: new Map([[REF, source("closed", "Completed task")]]),
+    })).toEqual([]);
+  });
+
   it.each([
     ["decision", '"Choose a hull" waits for your go-ahead.', "Approve it so agents can start, or look first to see the plan.", "ranger.approval-needed"],
     ["grilling", 'An agent wants to settle a question with you: "Choose a hull"', "Talk it through with the agent to settle it.", "ranger.discussion-needed"],
