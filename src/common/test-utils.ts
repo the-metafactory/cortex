@@ -30,7 +30,6 @@ const hasClaude: boolean = which("claude");
  */
 export const testClaude = test.skipIf(!hasClaude);
 
-export { LIVE_CLAUDE_ENV };
 
 /**
  * `hasClaude` plus an explicit opt-in. Suites that make real model round-trips
