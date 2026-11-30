@@ -51,7 +51,7 @@ import {
   resetSandboxCapabilityProbeForTests,
   type SandboxDenialEvent,
 } from "../session-sandbox";
-import { describeWithSandboxExec, hasClaude, testClaude } from "../../common/test-utils";
+import { describeWithSandboxExec, hasLiveClaude, testLiveClaude } from "../../common/test-utils";
 
 const isDarwin = process.platform === "darwin";
 
@@ -586,7 +586,7 @@ describeWithSandboxExec("MacosSbplSandbox — posture gating (guarded vs strict)
 // file's module doc for why that bar differs from v1 guarded's.
 // -----------------------------------------------------------------------------
 
-(hasClaude ? describeWithSandboxExec : describe.skip)(
+(hasLiveClaude ? describeWithSandboxExec : describe.skip)(
   "EBH-2409-part-2 acceptance — real CCSession end-to-end under posture: 'strict' (macos-sbpl)",
   () => {
     let workDir: string;
@@ -603,7 +603,7 @@ describeWithSandboxExec("MacosSbplSandbox — posture gating (guarded vs strict)
       rmSync(workDir, { recursive: true, force: true });
     });
 
-    testClaude(
+    testLiveClaude(
       "fresh session + --resume of it BOTH complete successfully under strict",
       async () => {
         const denials: SandboxDenialEvent[] = [];

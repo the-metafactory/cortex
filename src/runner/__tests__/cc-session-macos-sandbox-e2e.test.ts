@@ -40,9 +40,9 @@ import {
   resetSandboxCapabilityProbeForTests,
   type SandboxDenialEvent,
 } from "../session-sandbox";
-import { describeWithSandboxExec, hasClaude, testClaude } from "../../common/test-utils";
+import { describeWithSandboxExec, hasLiveClaude, testLiveClaude } from "../../common/test-utils";
 
-(hasClaude ? describeWithSandboxExec : describe.skip)(
+(hasLiveClaude ? describeWithSandboxExec : describe.skip)(
   "EBH-3a acceptance — real CCSession end-to-end under mode: 'audit' (macos-sbpl)",
   () => {
     beforeEach(async () => {
@@ -59,7 +59,7 @@ import { describeWithSandboxExec, hasClaude, testClaude } from "../../common/tes
       resetSandboxCapabilityProbeForTests();
     });
 
-    testClaude(
+    testLiveClaude(
       "fresh session + --resume of it BOTH complete successfully with ZERO sandbox-denial events",
       async () => {
         const denials: SandboxDenialEvent[] = [];
