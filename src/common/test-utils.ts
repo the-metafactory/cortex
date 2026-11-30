@@ -9,12 +9,13 @@ import { describe, test } from "bun:test";
 import { mkdtempSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { LIVE_CLAUDE_ENV } from "./live-claude-env";
 
 function which(bin: string): boolean {
   return Bun.which(bin) !== null;
 }
 
-export const hasClaude: boolean = which("claude");
+const hasClaude: boolean = which("claude");
 
 /**
  * Drop-in replacement for `test(...)` that auto-skips when the `claude`
@@ -28,6 +29,17 @@ export const hasClaude: boolean = which("claude");
  * when CLAUDE_BIN is unset even on a machine that has `claude` on $PATH.
  */
 export const testClaude = test.skipIf(!hasClaude);
+
+
+/**
+ * `hasClaude` plus an explicit opt-in. Suites that make real model round-trips
+ * (two sequential `claude` calls under a 45s cap each) depend on API latency
+ * and machine load, so they stay out of the gating `bun run check`. Run them
+ * with `bun run test:live-claude`.
+ */
+export const hasLiveClaude: boolean = hasClaude && process.env[LIVE_CLAUDE_ENV] === "1";
+
+export const testLiveClaude = test.skipIf(!hasLiveClaude);
 
 /**
  * Whether `sandbox-exec` can apply a profile in this process, and why not.
