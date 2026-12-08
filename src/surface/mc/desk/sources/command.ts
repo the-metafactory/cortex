@@ -193,6 +193,18 @@ export const SourceSentSchema = z.object({
   replies: lenientList(z.object({ id: messageId, from: MailAddressSchema, at: isoDate }), MAX_REPLIES),
 });
 
+/** A todo a source lists (cortex#3878). A successful run is the source's complete open list; Cortex keeps each as a Balance row. */
+export const SourceTodoSchema = z.object({
+  kind: z.literal("todo"),
+  id: z.string().min(1).max(512),
+  title: z.string().min(1).max(500),
+  url: safeLink.optional(),
+  note: z.string().max(4000).optional(),
+  dueDate: z.iso.date().optional(),
+  createdAt: isoDate.optional(),
+});
+
+export type SourceTodo = z.infer<typeof SourceTodoSchema>;
 export type SourceEvent = z.infer<typeof SourceEventSchema>;
 export type SourceMail = z.infer<typeof SourceMailSchema>;
 export type SourceSent = z.infer<typeof SourceSentSchema>;
@@ -213,6 +225,7 @@ export interface DeskSourceConfig {
   id: string;
   command: string[];
   area?: string;
+  group?: string;
   everySeconds: number;
   timeoutSeconds: number;
 }
@@ -226,6 +239,8 @@ export interface SourceReading {
   mail: SourceMail[];
   sent?: SourceSent[];
   junk?: SourceMail[];
+  todos?: SourceTodo[];
+  todosComplete?: boolean;
   readAt: number;
   junkReadAt?: number;
   error: string | null;
@@ -240,6 +255,8 @@ export interface ParsedSource {
   mail: SourceMail[];
   sent: SourceSent[];
   junk?: SourceMail[];
+  todos?: SourceTodo[];
+  todosComplete?: boolean;
   dropped: number;
   problems: string[];
 }
@@ -312,15 +329,22 @@ export function parseSourceOutput(stdout: string, now: number = Date.now()): Par
   if (capabilities?.includes("calendar") && !Array.isArray(events)) problems.push("events: a calendar source must provide its event array");
   if (capabilities && !capabilities.includes("calendar") && events !== undefined) problems.push("events: an attention-only source cannot provide calendar output");
   if (calendarCoverage && !capabilities?.includes("calendar")) problems.push("calendarCoverage: requires the calendar capability");
-  const isSent = (entry: unknown): boolean => typeof entry === "object" && entry !== null && "kind" in entry && entry.kind === "sent";
+  const ofKind = (kind: string) => (entry: unknown): boolean => typeof entry === "object" && entry !== null && "kind" in entry && entry.kind === kind;
+  const isSent = ofKind("sent");
+  const isTodo = ofKind("todo");
   const listed = Array.isArray(items) ? items : undefined;
-  const mail = listed ? keep("items", listed.filter((e) => !isSent(e)), SourceMailSchema) : keep("items", items, SourceMailSchema);
+  const mail = listed ? keep("items", listed.filter((e) => !isSent(e) && !isTodo(e)), SourceMailSchema) : keep("items", items, SourceMailSchema);
   const sent = listed ? keep("sent items", listed.filter(isSent), SourceSentSchema) : [];
+  const droppedBeforeTodos = dropped;
+  const todos = listed ? keep("todo items", listed.filter(isTodo), SourceTodoSchema) : [];
+  const todosComplete = (listed !== undefined || items === undefined) && dropped === droppedBeforeTodos;
   const junkField = { junk: reported.junk };
   const reportedJunk = keepField(junkField, SourceMailSchema);
   const junkIds = new Set(reportedJunk?.map(m => junkIdentity(m.account, m.id)));
-  return { events: oneEntryPerOccurrence(keep("events", events, SourceEventSchema)), mail: mail.filter(m => !junkIds.has(junkIdentity(m.account, m.id))), sent, junk: reportedJunk ? recentJunk(reportedJunk, now) : undefined, dropped, problems, ...(capabilities ? { capabilities } : {}), ...(calendarCoverage ? { calendarCoverage } : {}) };
+  return { events: oneEntryPerOccurrence(keep("events", events, SourceEventSchema)), mail: mail.filter(m => !junkIds.has(junkIdentity(m.account, m.id))), sent, todos, todosComplete, junk: reportedJunk ? recentJunk(reportedJunk, now) : undefined, dropped, problems, ...(capabilities ? { capabilities } : {}), ...(calendarCoverage ? { calendarCoverage } : {}) };
 }
+
+export const TODO_AREA_MISSING = "prints todo items but names no area; set area on this source in mc.desk.sources";
 
 export type CommandRunner = (argv: string[], timeoutMs: number) => Promise<string>;
 
@@ -362,7 +386,10 @@ export class SourceCache {
 
   private refresh(source: DeskSourceConfig, now: number, cached: SourceReading | undefined): Promise<SourceReading> {
     const next = this.run(source.command, source.timeoutSeconds * 1000)
-      .then((stdout): SourceResult => ({ ...parseSourceOutput(stdout, now), error: null }))
+      .then((stdout): SourceResult => {
+        const parsed = parseSourceOutput(stdout, now);
+        return { ...parsed, error: parsed.todos?.length && !source.area ? TODO_AREA_MISSING : null };
+      })
       .catch((err: unknown): SourceResult => ({ events: cached?.events ?? [], mail: cached?.mail ?? [], sent: cached?.sent ?? [], junk: recentJunk(cached?.junk ?? [], now), dropped: 0, problems: [], ...(cached?.capabilities ? { capabilities: cached.capabilities } : {}), error: err instanceof Error ? err.message : String(err) }))
       .then((r): SourceReading => {
         const reading = { id: source.id, area: source.area ?? null, readAt: now, ...r, junkReadAt: r.error === null ? now : cached?.junkReadAt ?? cached?.readAt };

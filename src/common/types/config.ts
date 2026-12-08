@@ -612,6 +612,7 @@ export const DeskSchema = z.object({
         id: z.string().min(1),
         command: z.array(z.string().min(1)).min(1),
         area: z.string().optional(),
+        group: z.string().trim().min(1).max(200).optional(),
         everySeconds: z.number().int().min(30).max(86_400).default(300),
         timeoutSeconds: z.number().int().min(1).max(300).default(30),
       }),

@@ -80,7 +80,8 @@ Each entry in `sources` has these fields:
 |---|---|---|
 | `id` | required | Nonempty, stable name for this source. Use a different id for each source. |
 | `command` | required | Nonempty argument array. Every argument is a nonempty string. |
-| `area` | absent | Area id attached to every entry from this source. |
+| `area` | absent | Area id attached to every entry from this source. A source that prints `todo` items needs it: its todos become Balance rows in this area. |
+| `group` | `From <id>` | Title of the Balance group that holds this source's todo rows, such as `From Tana`. |
 | `everySeconds` | `300` | Integer from 30 to 86400. Minimum interval between reads. |
 | `timeoutSeconds` | `30` | Integer from 1 to 300. Command timeout. |
 
