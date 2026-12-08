@@ -345,6 +345,13 @@ export function parseSourceOutput(stdout: string, now: number = Date.now()): Par
 }
 
 export const TODO_AREA_MISSING = "prints todo items but names no area; set area on this source in mc.desk.sources";
+export const TODO_AREA_UNKNOWN = "prints todo items for an area the Desk does not configure; set area on this source to an id in mc.desk.areas";
+
+/** Marks a reading whose todos name an area the Desk does not configure as misconfigured. */
+export function withConfiguredTodoArea(reading: SourceReading, areaIds: readonly string[]): SourceReading {
+  if (reading.error !== null || !reading.todos?.length || !reading.area || areaIds.includes(reading.area)) return reading;
+  return { ...reading, error: TODO_AREA_UNKNOWN };
+}
 
 export type CommandRunner = (argv: string[], timeoutMs: number) => Promise<string>;
 

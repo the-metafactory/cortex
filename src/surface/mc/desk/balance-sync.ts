@@ -40,6 +40,11 @@ export function configuredState(state: AppState, desk: DeskOptions): AppState {
   const ids = new Set(desk.areas.map(a => `area:${a.id}`));
   return { ...state, outline: { ...state.outline, children: state.outline.children.filter(n => ids.has(n.id)) } };
 }
+function forgetRemoved(state: AppState, meta: MyDayMeta, removed: ReadonlySet<string>): void {
+  if (removed.size === 0) return;
+  if (state.dayState) state.dayState.confirmed = state.dayState.confirmed.filter(id => !removed.has(id));
+  if (meta.draft) meta.draft.ids = meta.draft.ids.filter(id => !removed.has(id));
+}
 export function syncBalance(db: Database, desk: DeskOptions, now: number, studio?: StudioProjection, readings?: readonly SourceReading[]): void {
   db.transaction(() => {
     const date = localDay(now);
@@ -56,7 +61,7 @@ export function syncBalance(db: Database, desk: DeskOptions, now: number, studio
       else state.outline.children.push(areaNode(area, date));
     }
     if (studio) projectStudio(state, meta, studio, date);
-    if (readings) syncSourceTodos(state, desk, readings, date);
+    if (readings) forgetRemoved(state, meta, syncSourceTodos(state, desk, readings, date));
     const completedToday = new Set(state.log.filter(event => event.date === date).map(event => event.taskId));
     for (const task of collectLeaves(state.outline)) if (!completedToday.has(task.id)) applyRecurrence(task, date);
     retireStaleDraft(meta, date);

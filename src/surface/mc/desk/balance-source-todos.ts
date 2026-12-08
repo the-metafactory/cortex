@@ -22,9 +22,15 @@ function takeTodo(row: OutlineNode, todo: SourceTodo, source: string, syncedAt: 
   row.external = { source, ...(todo.url ? { url: todo.url } : {}), syncedAt };
 }
 
-function removeRow(state: AppState, row: OutlineNode): void {
+function subtreeIds(node: OutlineNode): string[] {
+  return [node.id, ...node.children.flatMap(subtreeIds)];
+}
+
+function removeRow(state: AppState, row: OutlineNode, removed: Set<string>): void {
   const parent = findParent(state.outline, row.id);
-  if (parent) parent.children = parent.children.filter(child => child !== row);
+  if (!parent) return;
+  parent.children = parent.children.filter(child => child !== row);
+  for (const id of subtreeIds(row)) removed.add(id);
 }
 
 function sourceGroup(state: AppState, area: OutlineNode, source: string, date: string): OutlineNode {
@@ -35,7 +41,7 @@ function sourceGroup(state: AppState, area: OutlineNode, source: string, date: s
   return group;
 }
 
-function syncReading(state: AppState, desk: DeskOptions, reading: SourceReading, date: string): void {
+function syncReading(state: AppState, desk: DeskOptions, reading: SourceReading, date: string, removed: Set<string>): void {
   if (reading.error !== null || !reading.todos || !reading.area) return;
   const area = state.outline.children.find(node => node.id === `area:${reading.area}`);
   if (!area) return;
@@ -50,7 +56,7 @@ function syncReading(state: AppState, desk: DeskOptions, reading: SourceReading,
     const todo = listed.get(row.id);
     listed.delete(row.id);
     if (!todo) {
-      if (complete) removeRow(state, row);
+      if (complete) removeRow(state, row, removed);
       continue;
     }
     takeTodo(row, todo, reading.id, syncedAt);
@@ -66,7 +72,9 @@ function syncReading(state: AppState, desk: DeskOptions, reading: SourceReading,
   else group.done = true;
 }
 
-/** Keeps each source's `todo` items as Balance rows; a run applies once, and only a complete run removes or reopens rows. */
-export function syncSourceTodos(state: AppState, desk: DeskOptions, readings: readonly SourceReading[], date: string): void {
-  for (const reading of readings) syncReading(state, desk, reading, date);
+/** Keeps each source's `todo` items as Balance rows; a run applies once, and only a complete run removes or reopens rows. Returns the ids of removed rows and their subtasks. */
+export function syncSourceTodos(state: AppState, desk: DeskOptions, readings: readonly SourceReading[], date: string): Set<string> {
+  const removed = new Set<string>();
+  for (const reading of readings) syncReading(state, desk, reading, date, removed);
+  return removed;
 }

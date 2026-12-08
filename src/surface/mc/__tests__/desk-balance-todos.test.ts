@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { balanceSyncFixture, SYNC_NOW } from "./fixtures/desk-balance-sync-fixture";
 import { findNode, findParent, type OutlineNode } from "../../../balance";
 import { loadBalanceState, saveBalanceState } from "../desk/balance-store";
-import { syncBalance } from "../desk/balance-sync";
+import { loadMeta, saveMeta, syncBalance } from "../desk/balance-sync";
 import { completeOutlineLeaf } from "../desk/balance-outline";
 import { composeDesk, type DeskOptions } from "../desk/compose";
 import { readMyDay } from "../desk/my-day";
-import { SourceCache, type CommandRunner, type DeskSourceConfig } from "../desk/sources/command";
+import { SourceCache, TODO_AREA_UNKNOWN, type CommandRunner, type DeskSourceConfig } from "../desk/sources/command";
 
 const URL_N1 = "https://app.tana.inc?nodeid=n1";
 const todo = (over: Record<string, unknown> = {}) => ({ kind: "todo", id: "n1", title: "Call the garage", url: URL_N1, dueDate: "2026-12-10", ...over });
@@ -98,6 +98,23 @@ describe("Desk todo items kept as Balance rows", () => {
     expect(state().log).toEqual([]);
   });
 
+  test("a removed row and its subtasks leave the confirmed day and the My day draft", async () => {
+    await refresh();
+    change((node, all) => {
+      node.children.push({ id: "sub", title: "Find the number", weight: 50, ordering: "parallel", children: [], effort: 1 });
+      all.dayState = { date: "2026-11-01", confirmed: ["ext:tana:n1", "sub", "kept"], closed: false };
+    });
+    const meta = loadMeta(stack.db);
+    meta.draft = { date: "2026-11-01", ids: ["ext:tana:n1", "sub", "kept"], origin: "person" };
+    saveMeta(stack.db, meta);
+    outputs.tana = () => printed([]);
+    await refresh();
+    expect(row()).toBeNull();
+    expect(row("sub")).toBeNull();
+    expect(state().dayState?.confirmed).toEqual(["kept"]);
+    expect(loadMeta(stack.db).draft?.ids).toEqual(["kept"]);
+  });
+
   test("a row done in Balance reopens when the next run still lists it, and not before", async () => {
     await refresh();
     const readings = await cache.read(desk.sources, at);
@@ -141,6 +158,16 @@ describe("Desk todo items kept as Balance rows", () => {
     await refresh();
     expect(row("ext:chores:n1")).toBeNull();
     expect(row("ext:tana:n1")?.title).toBe("Call the garage");
+  });
+
+  test("a source whose area is not configured writes no row and is reported as misconfigured", async () => {
+    desk.sources = [source({ id: "tana", area: "garden" })];
+    await refresh();
+    expect(JSON.stringify(state().outline)).not.toContain("ext:tana");
+    const view = await composeDesk(stack.db, desk, undefined, { sourceCache: cache, now: at });
+    expect(view.sources.find(s => s.id === "tana")).toMatchObject({ ok: false, error: TODO_AREA_UNKNOWN });
+    expect(view.systems.some(line => line.includes("tana") && line.includes("misconfigured"))).toBe(true);
+    expect(JSON.stringify(state().outline)).not.toContain("ext:tana");
   });
 
   test("a source that prints todos without an area writes no row and is reported as misconfigured", async () => {
