@@ -193,7 +193,7 @@ export const SourceSentSchema = z.object({
   replies: lenientList(z.object({ id: messageId, from: MailAddressSchema, at: isoDate }), MAX_REPLIES),
 });
 
-/** A todo a source lists (cortex#3878). A successful run is the source's complete open list; Cortex keeps each as a Balance row. */
+/** A todo a source lists (cortex#3878). Each time the command exits 0, the todos it prints are the source's complete open list; Cortex keeps each as a Balance row. */
 export const SourceTodoSchema = z.object({
   kind: z.literal("todo"),
   id: z.string().min(1).max(512),

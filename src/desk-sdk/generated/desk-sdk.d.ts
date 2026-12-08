@@ -299,7 +299,7 @@ export declare const SourceSentSchema: z.ZodObject<{
 		at: string;
 	}[], unknown[]>>>>;
 }, z.core.$strip>;
-/** A todo a source lists (cortex#3878). A successful run is the source's complete open list; Cortex keeps each as a Balance row. */
+/** A todo a source lists (cortex#3878). Each time the command exits 0, the todos it prints are the source's complete open list; Cortex keeps each as a Balance row. */
 export declare const SourceTodoSchema: z.ZodObject<{
 	kind: z.ZodLiteral<"todo">;
 	id: z.ZodString;

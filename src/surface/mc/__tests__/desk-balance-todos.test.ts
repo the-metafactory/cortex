@@ -64,6 +64,15 @@ describe("Desk todo items kept as Balance rows", () => {
     expect(readMyDay(stack.db, desk, at).items.map(item => item.task.id)).toContain("ext:tana:n1");
   });
 
+  test("an area-tagged source that never prints a todo leaves Balance without a group", async () => {
+    desk.sources = [source({ id: "mail", area: "personal" })];
+    outputs.mail = () => printed([{ kind: "mail", id: "m1", from: { address: "ada@example.org" }, subject: "Budget", receivedAt: "2026-11-01T08:00:00Z", unread: true }]);
+    await refresh();
+    await refresh();
+    expect(JSON.stringify(state().outline)).not.toContain("ext-group:");
+    expect(findNode(state().outline, "area:personal")?.children).toEqual([]);
+  });
+
   test("the group title defaults to From and the source id", async () => {
     desk.sources = [source({ id: "tana", area: "personal" })];
     await refresh();

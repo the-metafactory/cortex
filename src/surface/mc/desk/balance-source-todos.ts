@@ -33,9 +33,16 @@ function removeRow(state: AppState, row: OutlineNode, removed: Set<string>): voi
   for (const id of subtreeIds(row)) removed.add(id);
 }
 
-function sourceGroup(state: AppState, area: OutlineNode, source: string, date: string): OutlineNode {
+function outlineIds(node: OutlineNode, ids = new Set<string>()): Set<string> {
+  ids.add(node.id);
+  for (const child of node.children) outlineIds(child, ids);
+  return ids;
+}
+
+function sourceGroup(state: AppState, area: OutlineNode, source: string, hasTodos: boolean, date: string): OutlineNode | null {
   const existing = findNode(state.outline, groupId(source));
   if (existing) return existing;
+  if (!hasTodos) return null;
   const group = stampCreated<OutlineNode>({ id: groupId(source), title: "", weight: 50, ordering: "parallel", children: [] }, date);
   area.children.push(group);
   return group;
@@ -45,7 +52,8 @@ function syncReading(state: AppState, desk: DeskOptions, reading: SourceReading,
   if (reading.error !== null || !reading.todos || !reading.area) return;
   const area = state.outline.children.find(node => node.id === `area:${reading.area}`);
   if (!area) return;
-  const group = sourceGroup(state, area, reading.id, date);
+  const group = sourceGroup(state, area, reading.id, reading.todos.length > 0, date);
+  if (!group) return;
   if (group.external && Date.parse(group.external.syncedAt) >= reading.readAt) return;
   const syncedAt = new Date(reading.readAt).toISOString();
   const complete = reading.todosComplete === true;
@@ -62,8 +70,9 @@ function syncReading(state: AppState, desk: DeskOptions, reading: SourceReading,
     takeTodo(row, todo, reading.id, syncedAt);
     if (row.done && complete) reopenOutlineLeaf(state, row);
   }
+  const taken = outlineIds(state.outline);
   for (const [id, todo] of listed) {
-    if (findNode(state.outline, id)) continue;
+    if (taken.has(id)) continue;
     const row = stampCreated<OutlineNode>({ id, title: todo.title, weight: 50, ordering: "parallel", children: [], effort: 1 }, date);
     takeTodo(row, todo, reading.id, syncedAt);
     group.children.push(row);
@@ -72,7 +81,7 @@ function syncReading(state: AppState, desk: DeskOptions, reading: SourceReading,
   else group.done = true;
 }
 
-/** Keeps each source's `todo` items as Balance rows; a run applies once, and only a complete run removes or reopens rows. Returns the ids of removed rows and their subtasks. */
+/** Keeps each source's `todo` items as Balance rows; each reading applies once, and only a complete reading removes or reopens rows. Returns the ids of removed rows and their subtasks. */
 export function syncSourceTodos(state: AppState, desk: DeskOptions, readings: readonly SourceReading[], date: string): Set<string> {
   const removed = new Set<string>();
   for (const reading of readings) syncReading(state, desk, reading, date, removed);
