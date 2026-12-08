@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CloseAnswer, DESK_ADAPTER_SDK_VERSION, MailLinkSchema, ParserAnswerSchema, ParserFieldSchemas, SourceEventSchema, SourceMailSchema, SourceOutputSchema, WriterAnswer } from "@the-metafactory/cortex/desk-sdk";
+import { CloseAnswer, DESK_ADAPTER_SDK_VERSION, MailLinkSchema, ParserAnswerSchema, ParserFieldSchemas, SourceEventSchema, SourceMailSchema, SourceOutputSchema, SourceTodoSchema, WriterAnswer } from "@the-metafactory/cortex/desk-sdk";
 
 const mail = { kind: "mail", id: "m1", from: { address: "a@example.org" }, subject: "Hi", receivedAt: "2026-11-02T09:00:00Z", unread: true };
 
@@ -20,6 +20,14 @@ describe("desk-sdk command contract", () => {
     expect(MailLinkSchema.safeParse({ text: "x", href: "javascript:alert(1)" }).success).toBe(false);
   });
 
+  test("a todo item needs an id and a title, and its due date is a plain date", () => {
+    const todo = { kind: "todo", id: "n1", title: "Call the garage", url: "https://example.org/n1", dueDate: "2026-12-10" };
+    expect(SourceTodoSchema.safeParse(todo).success).toBe(true);
+    expect(SourceTodoSchema.safeParse({ ...todo, title: "" }).success).toBe(false);
+    expect(SourceTodoSchema.safeParse({ ...todo, dueDate: "2026-12-10T09:00:00Z" }).success).toBe(false);
+    expect(SourceTodoSchema.safeParse({ ...todo, url: "javascript:alert(1)" }).success).toBe(false);
+  });
+
   test("writer, closer and parser answers validate", () => {
     expect(WriterAnswer.safeParse({ id: "1", url: "ftp://x" }).success).toBe(false);
     expect(WriterAnswer.safeParse({ id: "1" }).success).toBe(true);
@@ -29,6 +37,6 @@ describe("desk-sdk command contract", () => {
   });
 
   test("the version is the one this contract shipped in", () => {
-    expect(DESK_ADAPTER_SDK_VERSION).toBe("1.21.0");
+    expect(DESK_ADAPTER_SDK_VERSION).toBe("1.22.0");
   });
 });

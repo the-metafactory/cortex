@@ -93,7 +93,7 @@ An installation covers the currently merged builds across drafts for the configu
 
 ## Source output
 
-A source exits 0 and prints an object with optional `events` and `items` arrays. An empty source can print `{}`. Unknown object fields are ignored. `items` currently accepts mail only. Source adapters do not declare UI actions in their output: Cortex adds actions from the item kind and configured commands.
+A source exits 0 and prints an object with optional `events` and `items` arrays. An empty source can print `{}`. Unknown object fields are ignored. `items` accepts mail and todo entries, told apart by `kind`. Source adapters do not declare UI actions in their output: Cortex adds actions from the item kind and configured commands.
 
 ```json
 {
@@ -153,6 +153,20 @@ Mail fields:
 | `url` | no | Link beginning with `http:`, `https:`, or `message:`. |
 | `account` | no | Account name understood by the mail action commands. Required to trash or draft a reply. |
 
+Todo fields:
+
+| Field | Required | Value |
+|---|---|---|
+| `kind` | yes | The literal `todo`. |
+| `id` | yes | String of 1 to 512 characters, stable across reads and unique within the source. |
+| `title` | yes | String of 1 to 500 characters. |
+| `url` | no | Link beginning with `http:`, `https:`, or `message:`. |
+| `note` | no | String of at most 4000 characters. |
+| `dueDate` | no | Date as `YYYY-MM-DD`. |
+| `createdAt` | no | Date and time string. Use ISO 8601 with a timezone. |
+
+Cortex keeps each todo as a Balance row with the id `ext:<source id>:<todo id>`, under a group in the source's `area` (see [Sources](configuration.md)). Each time the command exits 0, the todos it prints are the source's complete list of open todos. The row takes the todo's title, note and due date from every reading, overwriting a local edit to those fields; its weight, effort and place in the outline stay. A todo missing from a successful reading is removed from Balance without recording a completion; the row and any subtasks under it also leave the confirmed day and the My day draft. A row marked done in Balance that the next reading still lists is open again. A reading that fails, times out, prints output the Desk cannot read, or has a todo entry the validator drops removes and reopens nothing. A source that has never printed a todo gets no group. A source that cannot list every open todo must exit non-zero. A source that prints todos without an `area`, or with an `area` the Desk does not configure, writes no rows and is reported as misconfigured.
+
 The date validator accepts strings that JavaScript's `Date.parse` can read. ISO 8601 with an explicit timezone avoids host-dependent interpretation. The link validator checks the scheme prefix.
 
 The validator drops invalid entries and keeps valid siblings. Diagnostics name the array index and field, such as `events[0].start` or `items[0].unread`. A non-array `events` or `items` value produces an array-level diagnostic. Invalid JSON or a non-object result fails the source read and preserves its previous reading.
@@ -166,7 +180,7 @@ cortex desk check-source docs/desk/examples/source-broken.json
 cat docs/desk/examples/source-mail.json | cortex desk check-source
 ```
 
-The Cortex SDK export `@the-metafactory/cortex/desk-sdk` carries the zod schemas and types these commands are checked with (`SourceOutputSchema`, `SourceMailSchema`, `WriterAnswer`, `ParserAnswerSchema` and the rest).
+The Cortex SDK export `@the-metafactory/cortex/desk-sdk` carries the zod schemas and types these commands are checked with (`SourceOutputSchema`, `SourceMailSchema`, `SourceTodoSchema`, `WriterAnswer`, `ParserAnswerSchema` and the rest).
 
 Valid output exits 0 with the number of accepted events and mail items. Invalid output exits 1 and names the problems on stderr. The broken example names `events[0].start` and `items[0].unread`. A file argument of `-`, or no argument, reads stdin.
 

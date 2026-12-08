@@ -20,7 +20,7 @@ import { listVigilSubjects, type VigilSubjectView } from "../../../vigil/subject
 import { ago, areaFor, goalShort, isRegressedGoalCheck, mailItems, parsedOr, rankItems, repoIsCloud, repoName, type AreaRule, type GoalActionsInput } from "./rank";
 import { readDecisions, type DecisionStore } from "./decisions";
 import { DAY_MS, deskTimeZone, startOfDay } from "./time";
-import { SourceCache, type DeskSourceConfig, type SourceMail, type SourceReading } from "./sources/command";
+import { SourceCache, TODO_AREA_MISSING, TODO_AREA_UNKNOWN, withConfiguredTodoArea, type DeskSourceConfig, type SourceMail, type SourceReading } from "./sources/command";
 import { calendarEvents, type CalendarEvent } from "./calendar-events";
 import { afterMeetingEvents, afterMeetingItems, readMeetingDismissals } from "./meeting-after";
 import { listSenders, listVips } from "./vips";
@@ -238,8 +238,10 @@ export async function composeDesk(
     : Promise.resolve(null);
   const commandRead = (deps.sourceCache ?? new SourceCache()).read(desk.sources, now);
   const statusRead = deps.goalStatuses?.read(desk.goals?.somaBin ?? "", now) ?? Promise.resolve(new Map<string, string>());
-  const [vigilSubjects, rangerResult, readings, goalStatuses, routines] = await Promise.all([vigilRead, rangerRead, commandRead, statusRead, routineRead]);
+  const [vigilSubjects, rangerResult, sourceReadings, goalStatuses, routines] = await Promise.all([vigilRead, rangerRead, commandRead, statusRead, routineRead]);
 
+  const areaIds = desk.areas.map(area => area.id);
+  const readings = sourceReadings.map(reading => withConfiguredTodoArea(reading, areaIds));
   const subjects: VigilSubjectView[] = vigilSubjects ?? [];
   if (vigilSubjects) sources.push({ id: "vigil", ok: true });
   const done = readDone(db, now);
@@ -271,7 +273,7 @@ export async function composeDesk(
   const { myDay, studio } = await withSyncedBalance(db, desk, now, async (source, studio) => {
     const projection = deps.adapterDay ? await deps.adapterDay()?.projection() ?? null : null;
     return { myDay: readMyDay(db, desk, now, source, projection ?? undefined), studio };
-  });
+  }, false, readings);
   loseTaskLinks(db, myDay, now);
   rememberOwnAddresses(db, readings);
   const wakeFacts = snoozeFacts(db, readings, availability);
@@ -733,6 +735,11 @@ function buildAgents(ranger: RangerState | null, items: DeskItem[], now: number,
   return { line, working, waiting };
 }
 
+function sourceProblem(s: DeskView["sources"][number]): string {
+  if (s.error === TODO_AREA_MISSING || s.error === TODO_AREA_UNKNOWN) return `The ${s.id} source is misconfigured: it ${s.error}.`;
+  return s.id.startsWith("adapter:") && s.error ? `${s.id}: ${s.error}` : `The ${s.id} source is unreachable.`;
+}
+
 function buildSystems(db: Database, subjects: VigilSubjectView[], sources: DeskView["sources"], ranger: RangerState | null, now: number): string[] {
   const systems: string[] = [];
   if (sources.length === 0) systems.push("No source is connected, so the Desk cannot see anything yet. Turn on Vigil or set mc.desk.ranger.url.");
@@ -744,7 +751,7 @@ function buildSystems(db: Database, subjects: VigilSubjectView[], sources: DeskV
   ).get()?.n ?? 0;
   if (failedDispatches > 0) systems.push(`${failedDispatches} agent dispatch${failedDispatches === 1 ? "" : "es"} failed to start.`);
   if (ranger?.refreshError) systems.push(`Ranger could not refresh: ${ranger.refreshError}`);
-  for (const s of sources) if (!s.ok) systems.push(s.id.startsWith("adapter:") && s.error ? `${s.id}: ${s.error}` : `The ${s.id} source is unreachable.`);
+  for (const s of sources) if (!s.ok) systems.push(sourceProblem(s));
   return systems;
 }
 

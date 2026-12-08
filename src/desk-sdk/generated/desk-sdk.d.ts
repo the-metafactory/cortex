@@ -19,7 +19,7 @@
 
 import { z } from 'zod';
 
-export declare const DESK_ADAPTER_SDK_VERSION = "1.21.0";
+export declare const DESK_ADAPTER_SDK_VERSION = "1.22.0";
 declare const AUTH_VERDICTS: readonly [
 	"pass",
 	"fail",
@@ -299,6 +299,17 @@ export declare const SourceSentSchema: z.ZodObject<{
 		at: string;
 	}[], unknown[]>>>>;
 }, z.core.$strip>;
+/** A todo a source lists (cortex#3878). Each time the command exits 0, the todos it prints are the source's complete open list; Cortex keeps each as a Balance row. */
+export declare const SourceTodoSchema: z.ZodObject<{
+	kind: z.ZodLiteral<"todo">;
+	id: z.ZodString;
+	title: z.ZodString;
+	url: z.ZodOptional<z.ZodString>;
+	note: z.ZodOptional<z.ZodString>;
+	dueDate: z.ZodOptional<z.ZodISODate>;
+	createdAt: z.ZodOptional<z.ZodString>;
+}, z.core.$strip>;
+export type SourceTodo = z.infer<typeof SourceTodoSchema>;
 export type SourceEvent = z.infer<typeof SourceEventSchema>;
 export type SourceMail = z.infer<typeof SourceMailSchema>;
 export type SourceSent = z.infer<typeof SourceSentSchema>;
@@ -1337,12 +1348,12 @@ declare const MailJudgementInputSchema: z.ZodDiscriminatedUnion<[
 			canonicalId: z.ZodString;
 		}, z.core.$strict>;
 		said: z.ZodEnum<{
+			todo: "todo";
 			junk: "junk";
 			archive: "archive";
 			trash: "trash";
 			reply: "reply";
 			plan: "plan";
-			todo: "todo";
 			keep: "keep";
 			"not-bulk": "not-bulk";
 			matters: "matters";

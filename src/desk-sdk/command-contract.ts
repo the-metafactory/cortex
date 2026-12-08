@@ -1,5 +1,5 @@
-export { MailHeadersSchema, MailInvitationSchema, MailLinkSchema, SourceEventSchema, SourceMailSchema, SourceOutputSchema, SourceSentSchema } from "../surface/mc/desk/sources/command";
-export type { MailHeaders, MailInvitation, MailLink, SourceEvent, SourceMail, SourceSent } from "../surface/mc/desk/sources/command";
+export { MailHeadersSchema, MailInvitationSchema, MailLinkSchema, SourceEventSchema, SourceMailSchema, SourceOutputSchema, SourceSentSchema, SourceTodoSchema } from "../surface/mc/desk/sources/command";
+export type { MailHeaders, MailInvitation, MailLink, SourceEvent, SourceMail, SourceSent, SourceTodo } from "../surface/mc/desk/sources/command";
 export { WriterAnswer } from "../surface/mc/desk/create";
 export { CloseAnswer } from "../surface/mc/desk/mail-handoff-close";
 export { FIELD_SCHEMAS as ParserFieldSchemas, ParserAnswerSchema } from "../surface/mc/desk/ask";
