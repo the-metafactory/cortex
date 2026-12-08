@@ -9,6 +9,7 @@ import { buildStudioView, type StudioView } from "./studio/view";
 import { acquireStudioLock } from "./studio/write-lock";
 import { studioNamespace, type StudioProjection } from "./studio-outline";
 import type { BalanceDayProjection } from "./balance-day";
+import type { SourceReading } from "./sources/command";
 
 export async function withStudioProjection<T>(desk: DeskOptions, take: (source: StudioProjection | undefined, studio: StudioView | null) => T, strict = false): Promise<T> {
   if (!desk.studio) return take({ namespace: "", threads: [] }, null);
@@ -32,9 +33,9 @@ export async function withStudioProjection<T>(desk: DeskOptions, take: (source: 
     return take({ namespace, areas: desk.areas.map(a => a.id), threads }, studio);
   } finally { await release(); }
 }
-export function withSyncedBalance<T>(db: Database, desk: DeskOptions, now: number, take: (source: StudioProjection | undefined, studio: StudioView | null) => T, strict = false): Promise<T> {
+export function withSyncedBalance<T>(db: Database, desk: DeskOptions, now: number, take: (source: StudioProjection | undefined, studio: StudioView | null) => T, strict = false, readings?: readonly SourceReading[]): Promise<T> {
   return withStudioProjection(desk, (source, studio) => {
-    syncBalance(db, desk, now, source);
+    syncBalance(db, desk, now, source, readings);
     return take(source, studio);
   }, strict);
 }

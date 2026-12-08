@@ -5,6 +5,8 @@ import { MyDayMetaSchema, type MyDayMeta } from "./my-day-schema";
 import { projectStudio, type StudioProjection } from "./studio-outline";
 import { localDay } from "./time";
 import type { DeskOptions } from "./compose";
+import type { SourceReading } from "./sources/command";
+import { syncSourceTodos } from "./balance-source-todos";
 
 const ROOT_ID = "desk:outline";
 export function loadMeta(db: Database): MyDayMeta {
@@ -38,7 +40,7 @@ export function configuredState(state: AppState, desk: DeskOptions): AppState {
   const ids = new Set(desk.areas.map(a => `area:${a.id}`));
   return { ...state, outline: { ...state.outline, children: state.outline.children.filter(n => ids.has(n.id)) } };
 }
-export function syncBalance(db: Database, desk: DeskOptions, now: number, studio?: StudioProjection): void {
+export function syncBalance(db: Database, desk: DeskOptions, now: number, studio?: StudioProjection, readings?: readonly SourceReading[]): void {
   db.transaction(() => {
     const date = localDay(now);
     const meta = loadMeta(db);
@@ -54,6 +56,7 @@ export function syncBalance(db: Database, desk: DeskOptions, now: number, studio
       else state.outline.children.push(areaNode(area, date));
     }
     if (studio) projectStudio(state, meta, studio, date);
+    if (readings) syncSourceTodos(state, desk, readings, date);
     const completedToday = new Set(state.log.filter(event => event.date === date).map(event => event.taskId));
     for (const task of collectLeaves(state.outline)) if (!completedToday.has(task.id)) applyRecurrence(task, date);
     retireStaleDraft(meta, date);
