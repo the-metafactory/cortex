@@ -38,6 +38,7 @@ import { dmarcItems, dmarcWeek, type DmarcConfig, type DmarcLoop } from "./mail-
 import { DEFAULT_WAITING, recordWaitingOnce, waitingItems, type WaitingClassifier, type WaitingConfig } from "./mail-waiting";
 import { bundledKeys, sweepView, type SweepMailView } from "./mail-sweep";
 import { applyItemDefers, deferredItems } from "./item-defer";
+import { CHECK_FAILED, failingSourceChecks, type SourceChecks } from "./source-checks";
 import { snoozeTimesAt } from "./mail-snooze-schema";
 import { newlyUrgentIds, rememberOwnAddresses, backSnoozes, deferredMail as deferredMailList, hiddenMail, quietSnoozeReturns, snoozeFacts, wakeSnoozes, waitingMailIds, withSnoozeBack } from "./mail-snooze";
 import { AUTO_LINK_DONE, backLinks, followMeetingLinks, loseTaskLinks, meetingLinks, offDeskIds, type EventLink } from "./links";
@@ -115,6 +116,7 @@ export interface DeskRuntime {
   waitingClassifier?: WaitingClassifier;
   mailHandoff?: MailHandoffWorker;
   dispatch?: TaskDispatchBus;
+  sourceChecks?: SourceChecks;
 }
 
 export interface DeskAskOptions {
@@ -197,6 +199,7 @@ export interface ComposeDeps {
   digestFlagger?: DigestFlagger;
   waitingClassifier?: WaitingClassifier;
   mailHandoff?: MailHandoffWorker;
+  sourceChecks?: SourceChecks;
 }
 
 const localRouteCovers = (config: NonNullable<DeskOptions["mailClassifier"]>): boolean => routeOf(config.local ?? config) === "local";
@@ -209,11 +212,11 @@ const GOAL_STATES = new Set<DeskGoal["state"]>(["on-track", "at-risk", "off-trac
 export async function currentDayItems(db: Database, runtime: DeskRuntime, vigil: DeskVigilSource | undefined, now = Date.now()): Promise<DeskItem[]> {
   const desk = runtime.options;
   if (!desk?.enabled) return [];
-  return (await composeDesk(db, desk, vigil, { waitingTasks: runtime.waitingTasks, rulingExplain: runtime.rulingExplain, escalationRulings: runtime.escalationRulings, handled: runtime.ledger, sourceCache: runtime.sourceCache, now })).items;
+  return (await composeDesk(db, desk, vigil, { waitingTasks: runtime.waitingTasks, rulingExplain: runtime.rulingExplain, escalationRulings: runtime.escalationRulings, handled: runtime.ledger, sourceCache: runtime.sourceCache, ...(runtime.sourceChecks ? { sourceChecks: runtime.sourceChecks } : {}), now })).items;
 }
 
 export function composeCurrentDay(db: Database, runtime: DeskRuntime, desk: DeskOptions, vigil: DeskVigilSource | undefined, now = Date.now()): Promise<DeskView> {
-  return composeDesk(db, desk, vigil, { waitingTasks: runtime.waitingTasks, rulingExplain: runtime.rulingExplain, escalationRulings: runtime.escalationRulings, handled: runtime.ledger, sourceCache: runtime.sourceCache, now, ...(runtime.adapterDay ? { adapterDay: runtime.adapterDay } : {}) });
+  return composeDesk(db, desk, vigil, { waitingTasks: runtime.waitingTasks, rulingExplain: runtime.rulingExplain, escalationRulings: runtime.escalationRulings, handled: runtime.ledger, sourceCache: runtime.sourceCache, ...(runtime.sourceChecks ? { sourceChecks: runtime.sourceChecks } : {}), now, ...(runtime.adapterDay ? { adapterDay: runtime.adapterDay } : {}) });
 }
 
 export async function composeDesk(
@@ -258,7 +261,11 @@ export async function composeDesk(
   const ranger = reportedRanger ? withoutClosedTasks(reportedRanger, waitingTasks) : null;
   if (rangerResult) sources.push(rangerResult.error === null ? { id: "ranger", ok: true } : { id: "ranger", ok: false, error: rangerResult.error });
 
-  for (const r of readings) sources.push(r.error === null ? { id: r.id, ok: true } : { id: r.id, ok: false, error: r.error });
+  const failingChecks = failingSourceChecks(db);
+  for (const r of readings) {
+    const error = r.error ?? failingChecks.get(r.id) ?? null;
+    sources.push(error === null ? { id: r.id, ok: true } : { id: r.id, ok: false, error });
+  }
   const unreadable = readings.filter((r) => r.problems.length > 0).map(unreadableLine);
   const reportedEvents = readings.flatMap((r) => r.events.map((e) => ({ ...e, area: r.area, sourceId: r.id })));
   const calendarNames = readings.flatMap(reading => reading.calendarCoverage?.calendars.map(calendar => ({ sourceId: reading.id, calendar: calendar.name, calendarId: calendar.id })) ?? []);
@@ -274,6 +281,7 @@ export async function composeDesk(
     const projection = deps.adapterDay ? await deps.adapterDay()?.projection() ?? null : null;
     return { myDay: readMyDay(db, desk, now, source, projection ?? undefined), studio };
   }, false, readings);
+  deps.sourceChecks?.kickInBackground(db, desk, readings);
   loseTaskLinks(db, myDay, now);
   rememberOwnAddresses(db, readings);
   const wakeFacts = snoozeFacts(db, readings, availability);
@@ -737,6 +745,7 @@ function buildAgents(ranger: RangerState | null, items: DeskItem[], now: number,
 
 function sourceProblem(s: DeskView["sources"][number]): string {
   if (s.error === TODO_AREA_MISSING || s.error === TODO_AREA_UNKNOWN) return `The ${s.id} source is misconfigured: it ${s.error}.`;
+  if (s.error?.startsWith(CHECK_FAILED)) return `The ${s.id} source ${s.error}`;
   return s.id.startsWith("adapter:") && s.error ? `${s.id}: ${s.error}` : `The ${s.id} source is unreachable.`;
 }
 

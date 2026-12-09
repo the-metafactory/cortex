@@ -48,7 +48,9 @@ function sourceGroup(state: AppState, area: OutlineNode, source: string, hasTodo
   return group;
 }
 
-function syncReading(state: AppState, desk: DeskOptions, reading: SourceReading, date: string, removed: Set<string>): void {
+type CheckHold = (source: string, item: string, readAt: number) => boolean;
+
+function syncReading(state: AppState, desk: DeskOptions, reading: SourceReading, date: string, removed: Set<string>, held: CheckHold): void {
   if (reading.error !== null || !reading.todos || !reading.area) return;
   const area = state.outline.children.find(node => node.id === `area:${reading.area}`);
   if (!area) return;
@@ -68,7 +70,7 @@ function syncReading(state: AppState, desk: DeskOptions, reading: SourceReading,
       continue;
     }
     takeTodo(row, todo, reading.id, syncedAt);
-    if (row.done && complete) reopenOutlineLeaf(state, row);
+    if (row.done && complete && !held(reading.id, todo.id, reading.readAt)) reopenOutlineLeaf(state, row);
   }
   const taken = outlineIds(state.outline);
   for (const [id, todo] of listed) {
@@ -81,9 +83,9 @@ function syncReading(state: AppState, desk: DeskOptions, reading: SourceReading,
   else group.done = true;
 }
 
-/** Keeps each source's `todo` items as Balance rows; each reading applies once, and only a complete reading removes or reopens rows. Returns the ids of removed rows and their subtasks. */
-export function syncSourceTodos(state: AppState, desk: DeskOptions, readings: readonly SourceReading[], date: string): Set<string> {
+/** Keeps each source's `todo` items as Balance rows; each reading applies once, and only a complete reading removes or reopens rows. A done row whose check `held` keeps stays done. Returns the ids of removed rows and their subtasks. */
+export function syncSourceTodos(state: AppState, desk: DeskOptions, readings: readonly SourceReading[], date: string, held: CheckHold = () => false): Set<string> {
   const removed = new Set<string>();
-  for (const reading of readings) syncReading(state, desk, reading, date, removed);
+  for (const reading of readings) syncReading(state, desk, reading, date, removed, held);
   return removed;
 }

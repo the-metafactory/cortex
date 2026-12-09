@@ -82,8 +82,9 @@ Each entry in `sources` has these fields:
 | `command` | required | Nonempty argument array. Every argument is a nonempty string. |
 | `area` | absent | Area id attached to every entry from this source. A source that prints `todo` items needs it: its todos become Balance rows in this area. |
 | `group` | `From <id>` | Title of the Balance group that holds this source's todo rows, such as `From Tana`. |
+| `complete` | absent | Nonempty argument array run when one of this source's todo rows is done in Balance, such as `["/path/desk-tana-todo-check"]`. See [Source output](commands.md#source-output). |
 | `everySeconds` | `300` | Integer from 30 to 86400. Minimum interval between reads. |
-| `timeoutSeconds` | `30` | Integer from 1 to 300. Command timeout. |
+| `timeoutSeconds` | `30` | Integer from 1 to 300. Timeout for `command` and for `complete`. |
 
 The first Desk request waits for the first read. Later requests use the cached reading while an expired source refreshes. A failed command keeps the previous entries and reports the error. Invalid entries are dropped individually, with a field path in the system line. See [Source output](commands.md#source-output).
 
