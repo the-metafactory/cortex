@@ -7,6 +7,7 @@ import { localDay } from "./time";
 import type { DeskOptions } from "./compose";
 import type { SourceReading } from "./sources/command";
 import { syncSourceTodos } from "./balance-source-todos";
+import { checkHolds, readSourceChecks, reconcileSourceChecks } from "./source-checks";
 
 const ROOT_ID = "desk:outline";
 export function loadMeta(db: Database): MyDayMeta {
@@ -61,7 +62,11 @@ export function syncBalance(db: Database, desk: DeskOptions, now: number, studio
       else state.outline.children.push(areaNode(area, date));
     }
     if (studio) projectStudio(state, meta, studio, date);
-    if (readings) forgetRemoved(state, meta, syncSourceTodos(state, desk, readings, date));
+    if (readings) {
+      reconcileSourceChecks(db, state, desk, now);
+      forgetRemoved(state, meta, syncSourceTodos(state, desk, readings, date, checkHolds(readSourceChecks(db))));
+      reconcileSourceChecks(db, state, desk, now);
+    }
     const completedToday = new Set(state.log.filter(event => event.date === date).map(event => event.taskId));
     for (const task of collectLeaves(state.outline)) if (!completedToday.has(task.id)) applyRecurrence(task, date);
     retireStaleDraft(meta, date);

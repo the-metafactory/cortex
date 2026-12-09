@@ -19,7 +19,7 @@
 
 import { z } from 'zod';
 
-export declare const DESK_ADAPTER_SDK_VERSION = "1.22.0";
+export declare const DESK_ADAPTER_SDK_VERSION = "1.23.0";
 declare const AUTH_VERDICTS: readonly [
 	"pass",
 	"fail",
@@ -310,6 +310,14 @@ export declare const SourceTodoSchema: z.ZodObject<{
 	createdAt: z.ZodOptional<z.ZodString>;
 }, z.core.$strip>;
 export type SourceTodo = z.infer<typeof SourceTodoSchema>;
+/** What Cortex writes on stdin to a source's `complete` command when one of its todo rows is done in Balance (cortex#3879). Exit 0 means the todo is checked off at the source; any other exit keeps the row done, and Cortex runs the command again with the same requestId after the source's next successful reading. */
+export declare const SourceCheckRequestSchema: z.ZodObject<{
+	action: z.ZodLiteral<"check">;
+	source: z.ZodString;
+	id: z.ZodString;
+	requestId: z.ZodString;
+}, z.core.$strip>;
+export type SourceCheckRequest = z.infer<typeof SourceCheckRequestSchema>;
 export type SourceEvent = z.infer<typeof SourceEventSchema>;
 export type SourceMail = z.infer<typeof SourceMailSchema>;
 export type SourceSent = z.infer<typeof SourceSentSchema>;

@@ -205,6 +205,16 @@ export const SourceTodoSchema = z.object({
 });
 
 export type SourceTodo = z.infer<typeof SourceTodoSchema>;
+
+/** What Cortex writes on stdin to a source's `complete` command when one of its todo rows is done in Balance (cortex#3879). Exit 0 means the todo is checked off at the source; any other exit keeps the row done, and Cortex runs the command again with the same requestId after the source's next successful reading. */
+export const SourceCheckRequestSchema = z.object({
+  action: z.literal("check"),
+  source: z.string().min(1),
+  id: z.string().min(1).max(512),
+  requestId: z.string().min(1),
+});
+
+export type SourceCheckRequest = z.infer<typeof SourceCheckRequestSchema>;
 export type SourceEvent = z.infer<typeof SourceEventSchema>;
 export type SourceMail = z.infer<typeof SourceMailSchema>;
 export type SourceSent = z.infer<typeof SourceSentSchema>;
@@ -226,6 +236,7 @@ export interface DeskSourceConfig {
   command: string[];
   area?: string;
   group?: string;
+  complete?: string[];
   everySeconds: number;
   timeoutSeconds: number;
 }
