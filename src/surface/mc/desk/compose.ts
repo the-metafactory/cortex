@@ -281,7 +281,7 @@ export async function composeDesk(
     const projection = deps.adapterDay ? await deps.adapterDay()?.projection() ?? null : null;
     return { myDay: readMyDay(db, desk, now, source, projection ?? undefined), studio };
   }, false, readings);
-  if (deps.sourceChecks) void deps.sourceChecks.kick(db, desk, readings).catch((err: unknown) => { console.error("[desk] source complete commands failed to run:", err); });
+  deps.sourceChecks?.kickInBackground(db, desk, readings);
   loseTaskLinks(db, myDay, now);
   rememberOwnAddresses(db, readings);
   const wakeFacts = snoozeFacts(db, readings, availability);

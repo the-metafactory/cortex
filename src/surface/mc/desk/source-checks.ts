@@ -29,7 +29,7 @@ interface CheckRow { source_id: string; item_id: string; request_id: string; sta
 
 const keyOf = (source: string, item: string): string => JSON.stringify([source, item]);
 
-export function readSourceChecks(db: Database): SourceCheck[] {
+function readSourceChecks(db: Database): SourceCheck[] {
   return db.query<CheckRow, []>("SELECT source_id, item_id, request_id, status, failures, error, attempted_at, checked_at FROM desk_source_checks ORDER BY created_at, source_id, item_id").all()
     .map(row => ({ source: row.source_id, item: row.item_id, requestId: row.request_id, status: row.status, failures: row.failures, error: row.error, attemptedAt: row.attempted_at, checkedAt: row.checked_at }));
 }
@@ -49,9 +49,12 @@ function sourceRows(node: OutlineNode, found = new Map<string, SourceRow>()): Ma
 
 const completing = (desk: DeskOptions): Map<string, DeskSourceConfig> => new Map(desk.sources.filter(source => source.complete?.length).map(source => [source.id, source]));
 
-/** Brings the pending checks in line with Balance: a done row of a source with a `complete` command gets a check, a row reopened by hand or gone drops its check, and a check that failed MAX_CHECK_FAILURES times is given up once its row reopens. */
+const hasChecks = (db: Database): boolean => db.query("SELECT 1 FROM desk_source_checks LIMIT 1").get() !== null;
+
+/** Brings the pending checks in line with Balance: a done row of a source with a `complete` command gets a check, and a row reopened by hand or gone drops its pending check. A given-up check stays until its row is completed again or leaves Balance. */
 export function reconcileSourceChecks(db: Database, state: AppState, desk: DeskOptions, now: number): void {
   const sources = completing(desk);
+  if (sources.size === 0 && !hasChecks(db)) return;
   const rows = sourceRows(state.outline);
   const drop = db.query("DELETE FROM desk_source_checks WHERE source_id = ? AND item_id = ?");
   for (const check of readSourceChecks(db)) {
@@ -60,20 +63,21 @@ export function reconcileSourceChecks(db: Database, state: AppState, desk: DeskO
     rows.delete(key);
     if (!row || !sources.has(check.source)) drop.run(check.source, check.item);
     else if (row.done && check.status === "given-up") db.query("UPDATE desk_source_checks SET request_id = ?, status = 'pending', failures = 0, error = NULL, attempted_at = NULL, checked_at = NULL, created_at = ? WHERE source_id = ? AND item_id = ?").run(crypto.randomUUID(), now, check.source, check.item);
-    else if (!row.done && check.status === "pending" && check.failures >= MAX_CHECK_FAILURES) db.query("UPDATE desk_source_checks SET status = 'given-up' WHERE source_id = ? AND item_id = ?").run(check.source, check.item);
     else if (!row.done && check.status !== "given-up") drop.run(check.source, check.item);
   }
   const add = db.query("INSERT INTO desk_source_checks (source_id, item_id, request_id, status, created_at) VALUES (?, ?, ?, 'pending', ?)");
   for (const row of rows.values()) if (row.done && sources.has(row.source)) add.run(row.source, row.item, crypto.randomUUID(), now);
 }
 
-/** True when a pending or recent check keeps a done row done against a reading that still lists its todo. */
-export function checkHolds(checks: readonly SourceCheck[]): (source: string, item: string, readAt: number) => boolean {
-  const byKey = new Map(checks.map(check => [keyOf(check.source, check.item), check]));
+/** Decides whether a check keeps a done row done against a reading that still lists its todo: a pending check holds until it has failed MAX_CHECK_FAILURES times, and a check that exited 0 holds against a reading that started before it finished. A pending check the reading gets past is marked given up, so its failure stays reported after the row reopens. */
+export function holdForChecks(db: Database): (source: string, item: string, readAt: number) => boolean {
+  const byKey = new Map(readSourceChecks(db).map(check => [keyOf(check.source, check.item), check]));
+  const giveUp = db.query("UPDATE desk_source_checks SET status = 'given-up' WHERE source_id = ? AND item_id = ? AND request_id = ?");
   return (source, item, readAt) => {
     const check = byKey.get(keyOf(source, item));
     if (!check) return false;
-    if (check.status === "pending") return check.failures < MAX_CHECK_FAILURES;
+    if (check.status === "pending" && check.failures < MAX_CHECK_FAILURES) return true;
+    if (check.status === "pending") giveUp.run(check.source, check.item, check.requestId);
     return check.status === "checked" && check.checkedAt !== null && readAt <= check.checkedAt;
   };
 }
@@ -96,7 +100,7 @@ function firstLine(text: string): string | undefined {
   return text.split("\n").map(line => line.trim()).find(line => line.length > 0);
 }
 
-/** Runs each source's `complete` command for its done rows: once when the row is done, then again after each later successful reading of that source, until it exits 0 or has failed MAX_CHECK_FAILURES times. One instance per server. */
+/** Runs each source's `complete` command for its done rows: once when the row is done, then again after each later successful reading of that source, until it exits 0 or has failed MAX_CHECK_FAILURES times. Keep one per Cortex runtime, so concurrent kicks share its record of checks in flight. */
 export class SourceChecks {
   private readonly running = new Set<string>();
 
@@ -105,7 +109,12 @@ export class SourceChecks {
     private readonly clock: () => number = Date.now,
   ) {}
 
+  kickInBackground(db: Database, desk: DeskOptions, readings: readonly SourceReading[] = []): void {
+    void this.kick(db, desk, readings).catch((err: unknown) => { console.error("[desk] source complete commands failed to run:", err); });
+  }
+
   async kick(db: Database, desk: DeskOptions, readings: readonly SourceReading[] = []): Promise<void> {
+    if (completing(desk).size === 0 && !hasChecks(db)) return;
     db.transaction(() => {
       const state = loadBalanceState(db);
       if (state) reconcileSourceChecks(db, state, desk, this.clock());
@@ -121,8 +130,11 @@ export class SourceChecks {
     }
   }
 
-  private async attempt(db: Database, source: DeskSourceConfig, argv: string[], check: SourceCheck): Promise<void> {
-    const key = keyOf(check.source, check.item);
+  private async attempt(db: Database, source: DeskSourceConfig, argv: string[], due: SourceCheck): Promise<void> {
+    const key = keyOf(due.source, due.item);
+    if (this.running.has(key)) return;
+    const check = readSourceChecks(db).find(current => keyOf(current.source, current.item) === key);
+    if (check?.status !== "pending" || check.requestId !== due.requestId || check.attemptedAt !== due.attemptedAt) return;
     this.running.add(key);
     const request: SourceCheckRequest = { action: "check", source: check.source, id: check.item, requestId: check.requestId };
     try {

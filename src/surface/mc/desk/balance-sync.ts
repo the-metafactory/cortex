@@ -7,7 +7,7 @@ import { localDay } from "./time";
 import type { DeskOptions } from "./compose";
 import type { SourceReading } from "./sources/command";
 import { syncSourceTodos } from "./balance-source-todos";
-import { checkHolds, readSourceChecks, reconcileSourceChecks } from "./source-checks";
+import { holdForChecks, reconcileSourceChecks } from "./source-checks";
 
 const ROOT_ID = "desk:outline";
 export function loadMeta(db: Database): MyDayMeta {
@@ -64,7 +64,7 @@ export function syncBalance(db: Database, desk: DeskOptions, now: number, studio
     if (studio) projectStudio(state, meta, studio, date);
     if (readings) {
       reconcileSourceChecks(db, state, desk, now);
-      forgetRemoved(state, meta, syncSourceTodos(state, desk, readings, date, checkHolds(readSourceChecks(db))));
+      forgetRemoved(state, meta, syncSourceTodos(state, desk, readings, date, holdForChecks(db)));
       reconcileSourceChecks(db, state, desk, now);
     }
     const completedToday = new Set(state.log.filter(event => event.date === date).map(event => event.taskId));

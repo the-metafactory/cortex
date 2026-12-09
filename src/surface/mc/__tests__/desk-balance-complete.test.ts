@@ -80,11 +80,14 @@ describe("Desk runs a source's complete command when its Balance row is done", (
     const state = loadBalanceState(stack.db);
     return state ? findNode(state.outline, ROW) : null;
   };
-  const completeThroughMyDay = async () => {
+  const confirmToday = () => {
     const state = loadBalanceState(stack.db);
     if (!state) throw new Error("Balance was not saved");
     state.dayState = { date: localDay(at), confirmed: [ROW], closed: false };
     saveBalanceState(stack.db, state);
+  };
+  const completeThroughMyDay = async () => {
+    confirmToday();
     changeMyDay({ db: stack.db, desk, now: at, date: localDay(at), requestId: crypto.randomUUID(), command: { op: "done", id: ROW } });
     expect(row()?.done).toBe(true);
     await checks.kick(stack.db, desk);
@@ -108,15 +111,14 @@ describe("Desk runs a source's complete command when its Balance row is done", (
 
   test("the POST /api/desk/my-day route starts the command after it marks the row done", async () => {
     await refresh();
-    const state = loadBalanceState(stack.db);
-    if (!state) throw new Error("Balance was not saved");
-    state.dayState = { date: localDay(at), confirmed: [ROW], closed: false };
-    saveBalanceState(stack.db, state);
+    confirmToday();
     const runtime = { options: desk, ledger: new HandledLedger(), sourceChecks: checks };
     const response = await handleDeskMyDay(new Request("http://localhost/api/desk/my-day", { method: "POST", body: JSON.stringify({ date: localDay(at), requestId: crypto.randomUUID(), command: { op: "done", id: ROW } }) }), stack.db, runtime, undefined, at);
     expect(response.status).toBe(200);
     expect(row()?.done).toBe(true);
-    for (let i = 0; i < 50 && (await calls()).length === 0; i += 1) await Bun.sleep(20);
+    const settled = () => stack.db.query<{ status: string }, []>("SELECT status FROM desk_source_checks").get()?.status === "checked";
+    for (let i = 0; i < 100 && !settled(); i += 1) await Bun.sleep(20);
+    expect(settled()).toBe(true);
     expect((await calls()).map(call => call.stdin)).toMatchObject([{ action: "check", source: "tana", id: "n1" }]);
   });
 
@@ -211,6 +213,28 @@ describe("Desk runs a source's complete command when its Balance row is done", (
     await refresh();
     expect(await calls()).toHaveLength(1);
     expect((await reported()).source).toEqual({ id: "tana", ok: true });
+  });
+
+  test("a row reopened by hand after three failures drops its check and its failure", async () => {
+    await refresh();
+    await exitWith(1);
+    await completeThroughMyDay();
+    await refresh();
+    await refresh();
+    expect(await calls()).toHaveLength(3);
+    expect(row()?.done).toBe(true);
+    changeMyDay({ db: stack.db, desk, now: at, date: localDay(at), requestId: crypto.randomUUID(), command: { op: "outline-reopen", id: ROW, revision: loadMeta(stack.db).revision, confirm: true } });
+    await checks.kick(stack.db, desk);
+    expect((await reported()).source).toEqual({ id: "tana", ok: true });
+  });
+
+  test("kicks that overlap run a check once", async () => {
+    await refresh();
+    await exitWith(1);
+    confirmToday();
+    changeMyDay({ db: stack.db, desk, now: at, date: localDay(at), requestId: crypto.randomUUID(), command: { op: "done", id: ROW } });
+    await Promise.all([checks.kick(stack.db, desk), checks.kick(stack.db, desk), checks.kick(stack.db, desk)]);
+    expect(await calls()).toHaveLength(1);
   });
 
   test("a source without complete runs nothing, and its done row stays done until the next successful run", async () => {

@@ -35,7 +35,7 @@ export async function handleDeskMyDay(req: Request, db: Database, runtime: DeskR
     const changed = await withSyncedBalance(db, desk, now, studio => changeMyDay({ db, desk, now, ...input, studio, ...(source ? { source } : {}) }));
     const mail = key && source?.kind === "mail" ? findListedMail(runtime.sourceCache?.cached() ?? [], key) : null;
     if (mail) logMailTodo(db, mail, "desk", now);
-    if (runtime.sourceChecks) void runtime.sourceChecks.kick(db, desk).catch((err: unknown) => { console.error("[desk] source complete commands failed to run:", err); });
+    runtime.sourceChecks?.kickInBackground(db, desk);
     return Response.json(changed, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return Response.json({ error: err instanceof Error ? err.message : "Could not change My day." }, { status: 409 });
