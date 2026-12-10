@@ -20,7 +20,7 @@ import { decisionSentence, type InvitationView } from "./mail-invitation";
 import type { DeskPhrase, MailPhraseModifiers } from "./phrases";
 import { contentFrom, type LocalSources } from "./source-boundary";
 
-/** Which mail the Desk may hand to the assistant: personal mail needs the task path, mail that must stay on this machine a local lane. */
+/** Which mail the Desk may hand to the assistant: personal mail needs the task writer and a task map, mail that must stay on this machine a local lane. */
 export interface HandoffOffer {
   personal: boolean;
   local: boolean;

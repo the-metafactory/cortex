@@ -201,8 +201,7 @@ export async function handMailToAssistant(item: MailForStudio, input: HandInput,
   if (contentFrom(deps.localSources, [item.mail.sourceId]).local) {
     if (!deps.lanes.local) return refuse(409, workMailNoLocalLane(name));
     recordHandoff(db, item, input.requestId, instruction, "local", { id: localTaskId(input.requestId), url: null }, now);
-    const row = readHandoff(db, input.requestId);
-    return { ok: true, id: input.requestId, message: row ? handedMessage(row, name) : `Handed to ${name}.` };
+    return handed(db, input.requestId, name);
   }
   const map = deps.maps[0];
   if (!map || !deps.writers.task?.length) return refuse(409, `Agent tasks are not set up on this stack, so the Desk cannot hand mail to ${name}.`);
@@ -211,8 +210,12 @@ export async function handMailToAssistant(item: MailForStudio, input: HandInput,
   const filed = await createFromCard(handoffTask(item, instruction, map.ref, name), { requestId: input.requestId, db, writers: deps.writers, run: deps.run, now, timeoutMs: deps.timeoutMs });
   if (!filed.ok) return refuse(filed.uncertain ? 504 : 502, `The task for ${name} was not filed: ${filed.error}`);
   recordHandoff(db, item, input.requestId, instruction, routed.route, { id: filed.id, url: filed.url ?? null }, now);
-  const row = readHandoff(db, input.requestId);
-  return { ok: true, id: input.requestId, message: row ? handedMessage(row, name, map.label) : `Handed to ${name}.` };
+  return handed(db, input.requestId, name, map.label);
+}
+
+function handed(db: Database, id: string, name: string, map?: string): HandoffResult {
+  const row = readHandoff(db, id);
+  return { ok: true, id, message: row ? handedMessage(row, name, map) : `Handed to ${name}.` };
 }
 
 function recordHandoff(db: Database, item: MailForStudio, id: string, instruction: string | null, route: Policy, task: { id: string; url: string | null }, now: number): void {

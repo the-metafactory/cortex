@@ -13,8 +13,8 @@ import { SourceCache, type SourceMail } from "../desk/sources/command";
 import { offersHandoff } from "../desk/rank";
 import type { DeskItem } from "../desk/types";
 import type { TurnRequest } from "../../../conversations/model";
-import { piArguments } from "../../../conversations/pi";
-import { PI_READ_TOOLS } from "../../../common/types/desk-conversations";
+import { piArguments, resolvePiSettings } from "../../../conversations/pi";
+import { DeskConversationsSchema, PI_READ_TOOLS } from "../../../common/types/desk-conversations";
 
 const NOW = Date.parse("2026-11-02T09:00:00.000Z");
 const AREAS = [{ id: "lab", label: "Lab", color: "", repos: [], goals: [], policy: "cloud" as const }, { id: "private", label: "Private", color: "", repos: [], goals: [], policy: "local" as const }];
@@ -388,6 +388,7 @@ describe("Hand a mail that must stay on this machine", () => {
     expect(status).toBe(200);
     expect(json.message).toBe("Reply saved in your home Drafts.");
     expect(writes("draft-cmd")).toHaveLength(1);
+    expect(writes("draft-cmd")[0]?.stdin).toMatchObject({ action: "draft", account: "home", messageId: "h1", to: "nan@example.org" });
     expect(closes()).toHaveLength(0);
     expect(taskClose("hand-req-0001")).toBeNull();
   });
@@ -446,12 +447,12 @@ describe("Hand a mail that must stay on this machine", () => {
     expect(turns[0]?.prompt).not.toContain("task map");
     const request = turns[0];
     if (!request) throw new Error("no turn");
-    const args = piArguments({ ...PI, tools: [...PI_READ_TOOLS] }, request, "session");
-    const tools = args[args.indexOf("--tools") + 1]?.split(",") ?? [];
-    expect(tools.length).toBeGreaterThan(0);
-    expect(tools.filter((tool) => !ON_MACHINE.has(tool))).toEqual([]);
-    expect(args.some((arg) => arg.endsWith("pi-extension.ts"))).toBe(false);
     expect(request.tools).toBeUndefined();
+    const toolsOf = (settings: Parameters<typeof piArguments>[0]): string[] => { const args = piArguments(settings, request, "session"); expect(args.some((arg) => arg.endsWith("pi-extension.ts"))).toBe(false); return args[args.indexOf("--tools") + 1]?.split(",") ?? []; };
+    expect(toolsOf(resolvePiSettings(undefined, "/nonexistent")).filter((tool) => !ON_MACHINE.has(tool))).toEqual([]);
+    for (const tool of PI_READ_TOOLS) expect(ON_MACHINE.has(tool)).toBe(true);
+    expect(DeskConversationsSchema.safeParse({ local: LOCAL, pi: { tools: ["web_search"] } }).success).toBe(false);
+    expect(DeskConversationsSchema.safeParse({ local: LOCAL, pi: { tools: ["read", "soma_context"] } }).success).toBe(true);
   });
 });
 
