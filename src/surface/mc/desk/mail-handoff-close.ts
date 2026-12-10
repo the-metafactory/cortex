@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { WriterRunner } from "./create";
 import { CommandTimeout } from "../common/spawn";
 import { oneLine } from "./actions";
-import { handoffKey } from "./handoff";
+import { handoffKey, LOCAL_TASK_PREFIX } from "./handoff";
 
 export interface TaskCloser {
   argv: readonly string[];
@@ -31,9 +31,9 @@ interface PendingRow {
   task_close_tries: number;
 }
 
-/** Marks the tasks of these decided hand-offs for closing. Approve and Discard call it; so does a superseded failure. */
+/** Marks the tasks of these decided hand-offs for closing. Approve and Discard call it; so does a superseded failure. A local hand-off filed no task and is skipped. */
 export function queueTaskClose(db: Database, ids: readonly string[]): void {
-  for (const id of ids) db.query(`UPDATE desk_mail_handoffs SET task_close = 'pending', task_close_error = NULL WHERE id = ? AND ${DECIDED} AND task_close IS NULL`).run(id);
+  for (const id of ids) db.query(`UPDATE desk_mail_handoffs SET task_close = 'pending', task_close_error = NULL WHERE id = ? AND ${DECIDED} AND task_close IS NULL AND substr(task_id, 1, ?) != ?`).run(id, LOCAL_TASK_PREFIX.length, LOCAL_TASK_PREFIX);
 }
 
 async function runCloser(row: PendingRow, closer: TaskCloser): Promise<string | null> {

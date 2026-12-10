@@ -429,7 +429,7 @@ export async function composeDesk(
     report: Boolean(desk.mailReport),
     studio: Boolean(desk.studio),
     assistantName,
-    handoff: handoffReady(desk, handing),
+    handoff: { personal: handoffReady(desk, handing), local: localHandoffReady(desk, handing), localSources },
     unsubscribe,
   });
   const unreadableDeferKinds = new Set<DeskItemKind>([
@@ -578,10 +578,15 @@ function goalActionsFor(goals: DeskGoalOptions | undefined, subjects: VigilSubje
 
 const mailIdOf = (key: string): string => key.slice("mail:".length);
 
-/** "Hand to the assistant" needs the task writer and a task map to file on, the draft command for Approve, a model lane and the worker. */
+/** "Hand to the assistant" on personal mail needs the task writer and a task map to file on, the draft command for Approve, a model lane and the worker. */
 export function handoffReady(desk: DeskOptions, worker: MailHandoffWorker | undefined): boolean {
   const lanes = desk.mailHandoff?.lanes;
   return Boolean(worker && (lanes?.local ?? lanes?.cloud) && desk.ask?.writers.task?.length && desk.ask.taskMaps.length > 0 && desk.mailActions?.draft?.length);
+}
+
+/** On mail that must stay on this machine it files no task: it needs the worker, the draft command for Approve and the local lane. */
+export function localHandoffReady(desk: DeskOptions, worker: MailHandoffWorker | undefined): boolean {
+  return Boolean(worker && desk.mailHandoff?.lanes.local && desk.mailActions?.draft?.length);
 }
 
 function mirrorOffers(mails: readonly SourceMail[], offers: ReadonlyMap<string, UnsubscribeOffer>): Map<string, MailMirrorUnsubscribe> {

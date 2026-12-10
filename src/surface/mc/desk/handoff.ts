@@ -21,6 +21,11 @@ export const handoffKey = (id: string): string => `${HANDOFF_KEY_PREFIX}${id}`;
 
 export const LEGACY_KEY_PREFIX = "ivy:";
 
+/** A hand-off that stays on this machine files no task; its row carries this local id instead of a forge reference. */
+export const LOCAL_TASK_PREFIX = "local:";
+export const localTaskId = (requestId: string): string => `${LOCAL_TASK_PREFIX}${requestId}`;
+export const isLocalTask = (taskId: string): boolean => taskId.startsWith(LOCAL_TASK_PREFIX);
+
 export const LEGACY_ACTION_IDS: Readonly<Record<string, string>> = {
   "ivy.hand": "assistant.hand",
   "ivy.approve": "assistant.approve",

@@ -18,6 +18,20 @@ import { suspicionLine, suspicionOf, waivedSuspicion, type SuspicionContext } fr
 import type { UnsubscribeOffer } from "./mail-unsubscribe";
 import { decisionSentence, type InvitationView } from "./mail-invitation";
 import type { DeskPhrase, MailPhraseModifiers } from "./phrases";
+import { contentFrom, type LocalSources } from "./source-boundary";
+
+/** Which mail the Desk may hand to the assistant: personal mail needs the task path, mail that must stay on this machine a local lane. */
+export interface HandoffOffer {
+  personal: boolean;
+  local: boolean;
+  localSources: LocalSources;
+}
+
+/** Whether a mail from this source offers the hand-off. `true` offers it on every mail. */
+export function offersHandoff(offer: boolean | HandoffOffer | undefined, sourceId: string): boolean {
+  if (typeof offer !== "object") return offer === true;
+  return contentFrom(offer.localSources, [sourceId]).local ? offer.local : offer.personal;
+}
 
 export interface AreaRule extends DeskArea {
   repos: string[];
@@ -373,7 +387,7 @@ export interface MailInput {
   suspicion?: SuspicionContext;
   report?: boolean;
   studio?: boolean;
-  handoff?: boolean;
+  handoff?: boolean | HandoffOffer;
   assistantName?: string;
   unsubscribe?: ReadonlyMap<string, UnsubscribeOffer>;
   invitations?: ReadonlyMap<string, InvitationView>;
@@ -575,7 +589,7 @@ export function mailItems(input: MailInput): DeskItem[] {
     const moves = [...(archive && !archiveFirst ? [ARCHIVE] : []), ...(trash && !trashFirst && !seenFirst ? [DELETE] : []), ...(spam && !spamFirst ? [SPAM] : [])];
     const invite = input.invitations?.get(m.id);
     const inviting = inviteLead(invite, triage?.commitment === "invitation", canDraft);
-    const rest = [...lead, ...(unsubscribe ? [unsubscribeAction(unsubscribe)] : []), ...showMeeting, ...replyLead, ...open, ...moves, ...(vip || marked ? [] : [UNIMPORTANT]), ...replyTail, ...(studio ? [TO_STUDIO] : []), ...(handoff ? [toAssistant(assistantNameOf(input))] : []), SNOOZE];
+    const rest = [...lead, ...(unsubscribe ? [unsubscribeAction(unsubscribe)] : []), ...showMeeting, ...replyLead, ...open, ...moves, ...(vip || marked ? [] : [UNIMPORTANT]), ...replyTail, ...(studio ? [TO_STUDIO] : []), ...(offersHandoff(handoff, m.sourceId) ? [toAssistant(assistantNameOf(input))] : []), SNOOZE];
     const offered = inviting.length > 0 ? [...inviting, ...rest.map((a) => ({ ...a, role: "secondary" as const }))] : rest;
     const history = [`Received ${ago(now, receivedAt)}${m.account ? ` in your ${m.account} mailbox` : ""}`];
     const deadline = m.dueAt ? { dueAt: m.dueAt, dueFrom: "source" as const } : triage?.deadline ? { dueAt: triage.deadline, dueFrom: "classifier" as const } : null;
