@@ -1,4 +1,4 @@
-import { sourceBoundary } from "../desk/source-boundary";
+import { contentFrom, sourceBoundary } from "../desk/source-boundary";
 import { z } from "zod";
 import { MeetingChoiceSchema, SnoozeChoiceSchema } from "./desk-mail-choice";
 import { answer as actAnswer, failResponse, type ActResult } from "../desk/act-result";
@@ -24,7 +24,7 @@ import type { CaptureModel } from "../desk/studio/capture";
 import { STUDIO_SLUG } from "../desk/studio/format";
 import { STUDIO_REQUEST_ID } from "../desk/studio/writer";
 import { approveHandoff, discardHandoff, HAND_ACTION, handMailToAssistant, HANDOFF_KEY_PREFIX, HANDOFF_OPS, handoffIdOf, withCurrentActionId, isHandoffOp, MAX_INSTRUCTION, retryHandoff, type HandoffOp } from "../desk/mail-handoff";
-import { handoffReady } from "../desk/compose";
+import { handoffSetupError } from "../desk/compose";
 import { assistantNameOf } from "../desk/assistant-name";
 import { closeHandoffTask } from "../desk/mail-handoff-close";
 import { cancelSnooze, hideMail, readingEvents, undoHide, snoozeMail } from "../desk/mail-snooze";
@@ -150,11 +150,14 @@ export async function handleDeskMail(req: Request, db: Database, runtime: DeskRu
   if (body.action === HAND_ACTION) {
     const worker = runtime.mailHandoff;
     const ask = runtime.options.ask;
-    if (!worker || !ask || !runtime.options.mailHandoff || !handoffReady(runtime.options, worker)) return fail(409, `Handing mail to ${assistantNameOf(runtime.options)} is not set up on this stack: it needs the task writer, a task map, the draft command and a model lane.`);
+    const name = assistantNameOf(runtime.options);
+    const localSources = sourceBoundary(runtime.options);
+    const problem = handoffSetupError(runtime.options, worker, contentFrom(localSources, [mail.sourceId]).local, name);
+    if (problem !== null || !worker || !runtime.options.mailHandoff) return fail(409, problem ?? `Handing mail to ${name} is not set up on this stack.`);
     const readings = runtime.sourceCache?.cached() ?? [];
     const suspicious = mailSuspicion(db, mail, runtime.options.mailOwnDomains).length > 0;
     const handed = await handMailToAssistant(mailForStudio(db, readings, mail), { requestId: body.requestId, instruction: body.instruction ?? null, suspicious }, {
-      localSources: sourceBoundary(runtime.options), db, writers: ask.writers, maps: ask.taskMaps, lanes: runtime.options.mailHandoff.lanes, run: deps.run ?? spawnWithStdin, now, timeoutMs: ask.timeoutSeconds * 1000, assistantName: assistantNameOf(runtime.options),
+      localSources, db, writers: ask?.writers ?? {}, maps: ask?.taskMaps ?? [], lanes: runtime.options.mailHandoff.lanes, run: deps.run ?? spawnWithStdin, now, timeoutMs: (ask?.timeoutSeconds ?? 30) * 1000, assistantName: name,
     });
     if (handed.ok) void worker.kick(db, deps.now ?? Date.now);
     return answer(handed);

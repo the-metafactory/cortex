@@ -8,10 +8,13 @@ import { composeDesk, type DeskOptions, type DeskRuntime } from "../desk/compose
 import type { WriterRunner } from "../desk/create";
 import { queryMailLog } from "../desk/mail-log";
 import { CLOSE_RETRY_MS, MAX_CLOSE_TRIES, taskCloser } from "../desk/mail-handoff-close";
-import { workMailNoHandoff, handoffRoute, MailHandoffWorker, piHandoffOwner, readHandoff, readHandoffAnswer, type HandoffJob, type HandoffOwner } from "../desk/mail-handoff";
+import { workMailNoLocalLane, handoffRoute, MailHandoffWorker, piHandoffOwner, readHandoff, readHandoffAnswer, type HandoffJob, type HandoffOwner } from "../desk/mail-handoff";
 import { SourceCache, type SourceMail } from "../desk/sources/command";
+import { offersHandoff } from "../desk/rank";
 import type { DeskItem } from "../desk/types";
 import type { TurnRequest } from "../../../conversations/model";
+import { piArguments, resolvePiSettings } from "../../../conversations/pi";
+import { DeskConversationsSchema, PI_READ_TOOLS } from "../../../common/types/desk-conversations";
 
 const NOW = Date.parse("2026-11-02T09:00:00.000Z");
 const AREAS = [{ id: "lab", label: "Lab", color: "", repos: [], goals: [], policy: "cloud" as const }, { id: "private", label: "Private", color: "", repos: [], goals: [], policy: "local" as const }];
@@ -151,11 +154,13 @@ describe("Hand a mail to Ivy", () => {
     expect(handoffRoute({ cloud: CLOUD }, "Assistant")).toEqual({ route: "cloud", lane: CLOUD });
   });
 
-  it("refuses a local-policy area's mail even when a cloud lane is set up, before filing a task", async () => {
+  it("refuses a local-policy area's mail when only a cloud lane is set up, and writes nothing", async () => {
     options.mailHandoff = { lanes: { cloud: CLOUD }, pi: PI };
     const { status, json } = await hand("mail:h1");
     expect(status).toBe(409);
-    expect(String(json.error)).toBe(workMailNoHandoff("Assistant"));
+    expect(String(json.error)).toBe("No local model is set up for Assistant, and this mail must stay on this machine, so the Desk does not hand it over.");
+    expect(String(json.error)).toBe(workMailNoLocalLane("Assistant"));
+    expect(queryMailLog(db, { actions: ["assistant"] })).toHaveLength(0);
     expect(writes("task-writer")).toHaveLength(0);
     expect(readHandoff(db, "hand-req-0001")).toBeNull();
     expect(jobs).toEqual([]);
@@ -337,6 +342,117 @@ describe("Closing the hand-off's task", () => {
     await settle();
     expect((await act({ action: "assistant.approve", key: "assistant:hand-req-0001" })).json.message).toBe("Reply saved in your work Drafts.");
     expect(closes()).toHaveLength(0);
+  });
+});
+
+describe("Hand a mail that must stay on this machine", () => {
+  const ON_MACHINE = new Set(["read", "grep", "find", "ls", "soma_context"]);
+  const handLocal = (requestId = "hand-req-0001") => hand("mail:h1", requestId);
+  const card = async (): Promise<DeskItem | undefined> => (await compose()).find((i) => i.kind === "mail-handoff");
+
+  beforeEach(() => { options.mailHandoff = { lanes: { local: LOCAL, cloud: CLOUD }, pi: PI }; });
+
+  it("records a working row on the local route with a local task id and calls no task writer", async () => {
+    owner = () => new Promise(() => undefined);
+    const { status, json } = await handLocal();
+    expect(status).toBe(200);
+    expect(json.message).toBe("Handed to Assistant. Assistant works on this machine; the findings and reply draft come back here as a card.");
+    expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "working", route: "local", taskId: "local:hand-req-0001", taskUrl: null });
+    expect(writes("task-writer")).toHaveLength(0);
+    expect((await handLocal()).json.message).toBe(json.message);
+  });
+
+  it("works without the task writer or a task map", async () => {
+    options.ask = { parser: [], timeoutSeconds: 30, writers: {}, taskMaps: [] };
+    expect(offered((await compose()).find((i) => i.key === "mail:h1"))).toContain("mail.assistant");
+    expect(offered((await compose()).find((i) => i.key === "mail:w1"))).not.toContain("mail.assistant");
+    expect((await handLocal()).status).toBe(200);
+  });
+
+  it("the worker answers on the local lane and the card comes back as for personal mail", async () => {
+    await handLocal();
+    await settle();
+    expect(jobs[0]).toMatchObject({ route: "local", task: "local:hand-req-0001" });
+    expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "ready", model: "spark/longctx", draft: "Dear Ada,\n\nI will send my notes on Friday.\n\nJens" });
+    const result = await card();
+    expect(result?.title).toBe("Assistant drafted a reply to nan@example.org: “Engines h1”");
+    expect(result?.actions.map((a) => a.id)).toEqual(["assistant.approve", "assistant.edit", "assistant.discard"]);
+    expect(result?.detail?.links?.some((l) => l.kind === "task")).toBe(false);
+    expect(JSON.stringify(result?.detail?.history)).toContain("on this machine");
+  });
+
+  it("Save as draft saves through the draft contract and queues no task close", async () => {
+    await handLocal();
+    await settle();
+    const { status, json } = await act({ action: "assistant.approve", key: "assistant:hand-req-0001" });
+    expect(status).toBe(200);
+    expect(json.message).toBe("Reply saved in your home Drafts.");
+    expect(writes("draft-cmd")).toHaveLength(1);
+    expect(writes("draft-cmd")[0]?.stdin).toMatchObject({ action: "draft", account: "home", messageId: "h1", to: "nan@example.org" });
+    expect(closes()).toHaveLength(0);
+    expect(taskClose("hand-req-0001")).toBeNull();
+  });
+
+  it("Edit saves the principal's version and queues no task close", async () => {
+    await handLocal();
+    await settle();
+    expect((await act({ action: "draft", key: "assistant:hand-req-0001", body: "Yes. Jens" })).status).toBe(200);
+    expect(writes("draft-cmd")[0]?.stdin.body).toBe("Yes. Jens");
+    expect(taskClose("hand-req-0001")).toBeNull();
+  });
+
+  it("Discard and a superseded failure queue no task close, and Retry works", async () => {
+    owner = () => Promise.reject(new Error("inferd timed out"));
+    await handLocal();
+    await settle();
+    owner = async () => ({ findings: ["Found it."], reply: "Yes.", model: "spark/longctx" });
+    expect((await act({ action: "assistant.retry", key: "assistant:hand-req-0001" })).status).toBe(200);
+    await settle();
+    expect(readHandoff(db, "hand-req-0001")?.state).toBe("ready");
+    expect((await act({ action: "assistant.discard", key: "assistant:hand-req-0001" })).status).toBe(200);
+    owner = () => Promise.reject(new Error("inferd timed out"));
+    await handLocal("hand-req-0002");
+    await settle();
+    expect((await handLocal("hand-req-0003")).status).toBe(200);
+    expect(readHandoff(db, "hand-req-0002")?.state).toBe("discarded");
+    await runtime.mailHandoff?.kick(db, () => NOW + 2 * CLOSE_RETRY_MS);
+    expect(closes()).toHaveLength(0);
+    expect(taskClose("hand-req-0001")).toBeNull();
+    expect(taskClose("hand-req-0002")).toBeNull();
+  });
+
+  it("is not offered on such mail without a local lane, and is offered with one", async () => {
+    expect(offered((await compose()).find((i) => i.key === "mail:h1"))).toContain("mail.assistant");
+    options.mailHandoff = { lanes: { cloud: CLOUD }, pi: PI };
+    expect(offered((await compose()).find((i) => i.key === "mail:h1"))).not.toContain("mail.assistant");
+    expect(offered((await compose()).find((i) => i.key === "mail:w1"))).toContain("mail.assistant");
+  });
+
+  it("the offer follows the mail's source: personal mail the task path, local mail the local lane", () => {
+    const localSources = { has: (id: string) => id === "home-mail" };
+    expect(offersHandoff({ personal: true, local: false, localSources }, "home-mail")).toBe(false);
+    expect(offersHandoff({ personal: true, local: false, localSources }, "work-mail")).toBe(true);
+    expect(offersHandoff({ personal: false, local: true, localSources }, "home-mail")).toBe(true);
+    expect(offersHandoff({ personal: false, local: true, localSources }, "work-mail")).toBe(false);
+    expect(offersHandoff(undefined, "work-mail")).toBe(false);
+  });
+
+  it("the pi owner runs a local-route job on the local lane only, with no tool that leaves the machine", async () => {
+    const turns: TurnRequest[] = [];
+    const ivy = piHandoffOwner(async (request) => { turns.push(request); return { text: "{\"findings\": [\"x\"], \"reply\": \"Hello\"}", session: request.session, resumed: false }; }, { local: LOCAL, cloud: CLOUD }, "Assistant", { has: () => true });
+    const answer = await ivy({ sourceId: "home-mail", id: "h1", route: "local", from: "a", subject: "s", receivedAt: "", summary: null, text: null, url: null, instruction: null, task: "local:h1" });
+    expect(answer.model).toBe("spark/longctx");
+    expect(turns[0]?.route).toBe("local");
+    expect(turns[0]?.lane).toEqual(LOCAL);
+    expect(turns[0]?.prompt).not.toContain("task map");
+    const request = turns[0];
+    if (!request) throw new Error("no turn");
+    expect(request.tools).toBeUndefined();
+    const toolsOf = (settings: Parameters<typeof piArguments>[0]): string[] => { const args = piArguments(settings, request, "session"); expect(args.some((arg) => arg.endsWith("pi-extension.ts"))).toBe(false); return args[args.indexOf("--tools") + 1]?.split(",") ?? []; };
+    expect(toolsOf(resolvePiSettings(undefined, "/nonexistent")).filter((tool) => !ON_MACHINE.has(tool))).toEqual([]);
+    for (const tool of PI_READ_TOOLS) expect(ON_MACHINE.has(tool)).toBe(true);
+    expect(DeskConversationsSchema.safeParse({ local: LOCAL, pi: { tools: ["web_search"] } }).success).toBe(false);
+    expect(DeskConversationsSchema.safeParse({ local: LOCAL, pi: { tools: ["read", "soma_context"] } }).success).toBe(true);
   });
 });
 

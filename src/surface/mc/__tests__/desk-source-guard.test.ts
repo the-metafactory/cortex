@@ -12,7 +12,7 @@ import { seedStudioRepo } from "./__fixtures__/studio-git";
 import { chatClassifier, classifierRunner, classifierStatus, commandClassifier, MailClassifier, modelJson, readClassifications, type ClassifierRequest, type CommandConfig, type CommandRunner } from "../desk/classify";
 import { composeDesk, type DeskOptions } from "../desk/compose";
 import { chatFlagRunner, DigestFlagger, readDigestFlags } from "../desk/mail-digest";
-import { handMailToAssistant, piHandoffOwner, workMailNoHandoff } from "../desk/mail-handoff";
+import { handMailToAssistant, piHandoffOwner, readHandoff, workMailNoLocalLane } from "../desk/mail-handoff";
 import { EMBEDDER_LOCAL_NOTE, MailSimilarity } from "../desk/mail-similar";
 import { proposeMailThread, WORK_MAIL_NO_THREAD, type MailForStudio } from "../desk/mail-studio";
 import type { SweepGroup, SweepMember } from "../desk/mail-sweep";
@@ -219,14 +219,26 @@ describe("a fake codex is never spawned for work mail", () => {
 describe("mail hand-off and Studio", () => {
   const item = (sourceId: string, area: string | null): MailForStudio => ({ mail: { ...mail("w1"), sourceId }, area, summary: null });
 
-  it("refuses to hand work mail to the assistant and files no task", async () => {
+  it("refuses to hand work mail to the assistant without a local lane, even with a cloud lane, and files no task", async () => {
     let writes = 0;
     const result = await handMailToAssistant(item("work-mail", "office"), { requestId: "req-000000000001", instruction: null, suspicious: false }, {
       localSources: boundary, db, writers: { task: ["task-writer"] }, maps: [{ ref: "owner/repo#1", label: "Tasks" }], lanes: { cloud: { provider: "p", model: "m" } },
       run: async () => { writes += 1; return { code: 0, stdout: "{}", stderr: "" }; }, now: NOW, timeoutMs: 1000, assistantName: "Assistant",
     });
-    expect(result).toMatchObject({ ok: false, status: 409, error: workMailNoHandoff("Assistant") });
+    expect(result).toMatchObject({ ok: false, status: 409, error: workMailNoLocalLane("Assistant") });
     expect(writes).toBe(0);
+    expect(readHandoff(db, "req-000000000001")).toBeNull();
+  });
+
+  it("hands work mail to the local lane only, even with a cloud lane, and files no task", async () => {
+    let writes = 0;
+    const result = await handMailToAssistant(item("work-mail", "office"), { requestId: "req-000000000002", instruction: null, suspicious: false }, {
+      localSources: boundary, db, writers: { task: ["task-writer"] }, maps: [{ ref: "owner/repo#1", label: "Tasks" }], lanes: { local: { provider: "inferd", model: "qwen" }, cloud: { provider: "p", model: "m" } },
+      run: async () => { writes += 1; return { code: 0, stdout: "{}", stderr: "" }; }, now: NOW, timeoutMs: 1000, assistantName: "Assistant",
+    });
+    expect(result).toMatchObject({ ok: true, message: "Handed to Assistant. Assistant works on this machine; the findings and reply draft come back here as a card." });
+    expect(writes).toBe(0);
+    expect(readHandoff(db, "req-000000000002")).toMatchObject({ route: "local", taskId: "local:req-000000000002", taskUrl: null });
   });
 
   it("refuses a stored cloud hand-off of work mail before the turn runs", async () => {

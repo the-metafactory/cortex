@@ -42,7 +42,7 @@ import { CHECK_FAILED, failingSourceChecks, type SourceChecks } from "./source-c
 import { snoozeTimesAt } from "./mail-snooze-schema";
 import { newlyUrgentIds, rememberOwnAddresses, backSnoozes, deferredMail as deferredMailList, hiddenMail, quietSnoozeReturns, snoozeFacts, wakeSnoozes, waitingMailIds, withSnoozeBack } from "./mail-snooze";
 import { AUTO_LINK_DONE, backLinks, followMeetingLinks, loseTaskLinks, meetingLinks, offDeskIds, type EventLink } from "./links";
-import { handoffItems, handoffsByMail, openHandoffs, withHandoff, type HandoffLanes, type MailHandoffWorker } from "./mail-handoff";
+import { handoffItems, handoffsByMail, openHandoffs, withHandoff, workMailNoLocalLane, type HandoffLanes, type MailHandoffWorker } from "./mail-handoff";
 import { taskHandoffItems, workingHandoffs, type TaskDispatchBus } from "./task-handoff";
 import { expireTaskHandoffs, openTaskHandoffs, type DispatchOptions } from "./task-handoff-store";
 import type { BalanceDayAccess } from "./balance-day";
@@ -429,7 +429,7 @@ export async function composeDesk(
     report: Boolean(desk.mailReport),
     studio: Boolean(desk.studio),
     assistantName,
-    handoff: handoffReady(desk, handing),
+    handoff: { personal: handoffReady(desk, handing), local: localHandoffReady(desk, handing), localSources },
     unsubscribe,
   });
   const unreadableDeferKinds = new Set<DeskItemKind>([
@@ -578,10 +578,20 @@ function goalActionsFor(goals: DeskGoalOptions | undefined, subjects: VigilSubje
 
 const mailIdOf = (key: string): string => key.slice("mail:".length);
 
-/** "Hand to the assistant" needs the task writer and a task map to file on, the draft command for Approve, a model lane and the worker. */
-export function handoffReady(desk: DeskOptions, worker: MailHandoffWorker | undefined): boolean {
+function handoffReady(desk: DeskOptions, worker: MailHandoffWorker | undefined): boolean {
   const lanes = desk.mailHandoff?.lanes;
   return Boolean(worker && (lanes?.local ?? lanes?.cloud) && desk.ask?.writers.task?.length && desk.ask.taskMaps.length > 0 && desk.mailActions?.draft?.length);
+}
+
+function localHandoffReady(desk: DeskOptions, worker: MailHandoffWorker | undefined): boolean {
+  return Boolean(worker && desk.mailHandoff?.lanes.local && desk.mailActions?.draft?.length);
+}
+
+/** Why this stack cannot take a hand-off of this mail, as one sentence; null when it can. `local`: the mail must stay on this machine. */
+export function handoffSetupError(desk: DeskOptions, worker: MailHandoffWorker | undefined, local: boolean, name: string): string | null {
+  if (local && !desk.mailHandoff?.lanes.local) return workMailNoLocalLane(name);
+  if (local) return localHandoffReady(desk, worker) ? null : `Handing mail to ${name} is not set up on this stack: mail that stays on this machine needs the draft command and a local model lane.`;
+  return handoffReady(desk, worker) ? null : `Handing mail to ${name} is not set up on this stack: it needs the task writer, a task map, the draft command and a model lane.`;
 }
 
 function mirrorOffers(mails: readonly SourceMail[], offers: ReadonlyMap<string, UnsubscribeOffer>): Map<string, MailMirrorUnsubscribe> {
