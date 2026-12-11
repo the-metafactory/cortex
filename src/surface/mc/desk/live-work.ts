@@ -1,0 +1,144 @@
+import { z } from "zod";
+import {
+  LIVE_WORK_COVERAGE,
+  LIVE_WORK_CRITERION_STATES,
+  LIVE_WORK_OUTCOMES,
+  LIVE_WORK_SOURCES,
+  LIVE_WORK_VERSION,
+  LIVE_WORK_WAIT_TARGETS,
+  type LiveWorkRun,
+  type LiveWorkSnapshot,
+  type LiveWorkSource,
+  type LiveWorkCoverage,
+} from "../../../desk-api/wire/live-work";
+
+type ReleasedLiveWorkSnapshot = LiveWorkSnapshot | null | undefined;
+export type LiveWorkAccess = (authorizedPrincipal: string, signal: AbortSignal) =>
+  ReleasedLiveWorkSnapshot | Promise<ReleasedLiveWorkSnapshot>;
+
+const MAX_SNAPSHOT_ITEMS = 2_048;
+const WORKING_MS = 5 * 60 * 1_000;
+const COMPLETED_MS = 10 * 60 * 1_000;
+const Id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
+const Timestamp = z.number().int().nonnegative();
+const ReleasedText = z.string().trim().min(1).max(512).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u);
+const Basename = ReleasedText.refine(value => value !== "." && value !== ".." && !/[\\/]/.test(value));
+const BranchName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/);
+const SessionHref = z.string().regex(/^\/mc\/\?desk=conversation&conversation=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+const EvidenceHref = z.union([
+  SessionHref,
+  z.string().max(2_048).regex(/^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\/(?:pull|issues)\/[1-9]\d*$/),
+]);
+const Evidence = z.object({ summary: ReleasedText, href: EvidenceHref.optional() });
+const Criterion = z.object({
+  id: Id, label: ReleasedText, state: z.enum(LIVE_WORK_CRITERION_STATES), evidence: Evidence.optional(),
+}).refine(criterion => criterion.state !== "passed" || criterion.evidence !== undefined);
+
+const runFields = {
+  id: Id,
+  source: z.enum(LIVE_WORK_SOURCES),
+  sessionId: Id,
+  parentRunId: Id.optional(),
+  projectId: Id.optional(),
+  project: ReleasedText.optional(),
+  worker: ReleasedText.optional(),
+  title: ReleasedText.optional(),
+  phase: ReleasedText.optional(),
+  activity: ReleasedText.optional(),
+  startedAt: Timestamp.optional(),
+  lastEvidenceAt: Timestamp.optional(),
+  criteria: z.array(Criterion).optional(),
+  toolLabels: z.array(ReleasedText).optional(),
+  fileBasenames: z.array(Basename).optional(),
+  branch: BranchName.optional(),
+  pullRequest: z.number().int().positive().optional(),
+  milestones: z.array(ReleasedText).optional(),
+  openSession: SessionHref.optional(),
+  waitingOn: z.never().optional(),
+  attentionKey: z.never().optional(),
+  interacting: z.never().optional(),
+  endedAt: z.never().optional(),
+  outcome: z.never().optional(),
+};
+
+const Run = z.discriminatedUnion("state", [
+  z.object({ ...runFields, state: z.literal("working"), lastEvidenceAt: Timestamp, interacting: z.boolean().optional() }),
+  z.object({ ...runFields, state: z.literal("waiting"), waitingOn: z.enum(LIVE_WORK_WAIT_TARGETS), attentionKey: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/).optional() }),
+  z.object({ ...runFields, state: z.literal("dormant") }),
+  z.object({ ...runFields, state: z.literal("completed"), endedAt: Timestamp, outcome: z.enum(LIVE_WORK_OUTCOMES) }),
+]);
+
+const Snapshot = z.object({
+  version: z.literal(LIVE_WORK_VERSION),
+  observedAt: Timestamp,
+  sources: z.array(z.object({ source: z.enum(LIVE_WORK_SOURCES), state: z.enum(LIVE_WORK_COVERAGE) })).max(LIVE_WORK_SOURCES.length),
+  runs: z.array(Run),
+  spotlightRunId: Id.nullable(),
+});
+
+function withinItemBudget(snapshot: LiveWorkSnapshot): boolean {
+  if (!Array.isArray(snapshot.sources) || snapshot.sources.length > LIVE_WORK_SOURCES.length || !Array.isArray(snapshot.runs)) return false;
+  let remaining = MAX_SNAPSHOT_ITEMS - LIVE_WORK_SOURCES.length - snapshot.runs.length;
+  if (remaining < 0) return false;
+  const runs: readonly unknown[] = snapshot.runs;
+  for (const run of runs) {
+    if (typeof run !== "object" || run === null) return false;
+    const { criteria, toolLabels, fileBasenames, milestones } = run as Record<string, unknown>;
+    for (const items of [criteria, toolLabels, fileBasenames, milestones]) {
+      if (Array.isArray(items)) remaining -= items.length;
+    }
+    if (remaining < 0) return false;
+  }
+  return true;
+}
+
+function sourcesWithCoverage(coverage: ReadonlyMap<LiveWorkSource, LiveWorkCoverage>): LiveWorkSnapshot["sources"] {
+  return LIVE_WORK_SOURCES.map(source => ({ source, state: coverage.get(source) ?? "unavailable" }));
+}
+
+function validRun(run: LiveWorkRun, observedAt: number, sourceState: LiveWorkCoverage | undefined): boolean {
+  const { startedAt, lastEvidenceAt, criteria } = run;
+  if (startedAt !== undefined && startedAt > observedAt) return false;
+  if (lastEvidenceAt !== undefined && (lastEvidenceAt > observedAt || (startedAt !== undefined && lastEvidenceAt < startedAt))) return false;
+  if (criteria && new Set(criteria.map(criterion => criterion.id)).size !== criteria.length) return false;
+  if (run.state === "working") return sourceState === "ready" && observedAt - run.lastEvidenceAt < WORKING_MS;
+  if (run.state === "waiting") return sourceState === "ready";
+  if (run.state !== "completed") return true;
+  return run.endedAt <= observedAt && observedAt - run.endedAt < COMPLETED_MS &&
+    (startedAt === undefined || startedAt <= run.endedAt) &&
+    (lastEvidenceAt === undefined || lastEvidenceAt <= run.endedAt);
+}
+
+function validParents(runs: ReadonlyMap<string, LiveWorkRun>): boolean {
+  const checked = new Set<string>();
+  for (const id of runs.keys()) {
+    const chain = new Set<string>();
+    let current: string | undefined = id;
+    while (current !== undefined && !checked.has(current)) {
+      const run = runs.get(current);
+      if (!run || chain.has(current)) return false;
+      chain.add(current);
+      current = run.parentRunId;
+    }
+    for (const id of chain) checked.add(id);
+  }
+  return true;
+}
+
+export async function readLiveWork(principal: string, signal: AbortSignal, access?: LiveWorkAccess): Promise<LiveWorkSnapshot | null> {
+  const input = await access?.(principal, signal);
+  if (input === undefined || input === null) {
+    return { version: LIVE_WORK_VERSION, observedAt: Date.now(), sources: sourcesWithCoverage(new Map()), runs: [], spotlightRunId: null };
+  }
+  if (!withinItemBudget(input)) return null;
+  const parsed = Snapshot.safeParse(input);
+  if (!parsed.success) return null;
+  const snapshot = parsed.data;
+  const coverage = new Map(snapshot.sources.map(({ source, state }) => [source, state]));
+  const runs = new Map(snapshot.runs.map(run => [run.id, run]));
+  if (coverage.size !== snapshot.sources.length || runs.size !== snapshot.runs.length) return null;
+  if (!snapshot.runs.every(run => validRun(run, snapshot.observedAt, coverage.get(run.source)))) return null;
+  if (!validParents(runs)) return null;
+  if (snapshot.spotlightRunId !== null && runs.get(snapshot.spotlightRunId)?.state !== "working") return null;
+  return { ...snapshot, sources: sourcesWithCoverage(coverage) };
+}
