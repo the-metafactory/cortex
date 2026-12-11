@@ -78,7 +78,7 @@ const Snapshot = z.object({
 
 function withinItemBudget(snapshot: LiveWorkSnapshot): boolean {
   if (!Array.isArray(snapshot.sources) || snapshot.sources.length > LIVE_WORK_SOURCES.length || !Array.isArray(snapshot.runs)) return false;
-  let remaining = MAX_SNAPSHOT_ITEMS - snapshot.sources.length - snapshot.runs.length;
+  let remaining = MAX_SNAPSHOT_ITEMS - LIVE_WORK_SOURCES.length - snapshot.runs.length;
   if (remaining < 0) return false;
   const runs: readonly unknown[] = snapshot.runs;
   for (const run of runs) {

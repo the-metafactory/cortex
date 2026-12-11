@@ -4,7 +4,7 @@ import { initDatabase } from "../db/init";
 import { startServer, type MissionControlViews } from "../server";
 import type { Config } from "../types";
 import example from "./fixtures/desk-live-work-v1.json";
-import type { DeskApiRouteTypes, LiveWorkSnapshot } from "../../../desk-api";
+import { DESK_API_VERSION, type DeskApiRouteTypes, type LiveWorkSnapshot } from "../../../desk-api";
 import { LIVE_WORK_SOURCES } from "../../../desk-api/wire/live-work";
 
 const fixture = example as LiveWorkSnapshot;
@@ -15,6 +15,7 @@ const parent = fixture.runs[0]!;
 const child = fixture.runs[1]!;
 const waiting = fixture.runs[2]!;
 const completed = fixture.runs[4]!;
+const dormant = { source: "cortex", state: "dormant", id: "idle", sessionId: "s5" } as const;
 
 describe("Desk Live work snapshot", () => {
   let server: ReturnType<typeof startServer> | undefined;
@@ -41,7 +42,7 @@ describe("Desk Live work snapshot", () => {
     const get = start();
     const response = await get();
     expect(response.status).toBe(200);
-    expect(response.headers.get("x-desk-api-version")).toBe("2.3.0");
+    expect(response.headers.get("x-desk-api-version")).toBe(DESK_API_VERSION);
     expect(response.headers.get("cache-control")).toBe("no-store");
     const body = await response.json() as DeskApiRouteTypes["GET /api/desk/live-work"]["response"];
     expect(body).toEqual({
@@ -152,22 +153,42 @@ describe("Desk Live work snapshot", () => {
     expect(await response.json()).toEqual(snapshot);
   });
 
+  const partialCoverageAtBudget: LiveWorkSnapshot = {
+    ...fixture,
+    sources: fixture.sources.slice(0, 1),
+    runs: [{ ...parent, criteria: [], toolLabels: Array<string>(2_042).fill("Browser") }],
+  };
+
+  it("accepts partial coverage at the normalized item limit", async () => {
+    const response = await start(() => partialCoverageAtBudget)();
+    expect(response.status).toBe(200);
+    const expected = {
+      ...partialCoverageAtBudget,
+      sources: [...partialCoverageAtBudget.sources, ...UNAVAILABLE.slice(1)],
+    };
+    expect(await response.json()).toEqual(expected);
+  });
+
   const invalidSnapshots: [string, unknown][] = [
     ["unsupported version", { ...fixture, version: 2 }],
-    ["unknown source", { ...fixture, sources: [{ source: "unknown", state: "ready" }] }],
-    ["duplicate source", { ...fixture, sources: [fixture.sources[0], fixture.sources[0]] }],
+    ["unknown source", { ...fixture, sources: [...fixture.sources.slice(0, -1), { source: "unknown", state: "ready" }] }],
+    ["duplicate source", { ...fixture, sources: [...fixture.sources.slice(0, -1), fixture.sources[0]] }],
     ["duplicate run", { ...fixture, runs: [parent, parent] }],
-    ["oversized run list", { ...fixture, runs: Array.from({ length: 2_049 }, (_, index) => ({ ...parent, id: `run-${index}` })), spotlightRunId: null }],
+    ["oversized run list", { ...fixture, runs: Array.from({ length: 2_049 }, (_, index) => ({ ...dormant, id: `run-${index}` })), spotlightRunId: null }],
     ["oversized combined details", { ...fixture, runs: [{ ...parent, toolLabels: Array<string>(1_200).fill("Browser"), milestones: Array<string>(1_200).fill("Checked") }] }],
+    ["partial coverage one item over the normalized limit", {
+      ...partialCoverageAtBudget,
+      runs: [{ ...parent, criteria: [], toolLabels: Array<string>(2_043).fill("Browser") }],
+    }],
     ["dangling parent", { ...fixture, runs: [{ ...parent, parentRunId: "absent" }] }],
     ["parent cycle", { ...fixture, runs: [{ ...parent, parentRunId: child.id }, child] }],
     ["dangling spotlight", { ...fixture, spotlightRunId: "absent" }],
     ["non-working spotlight", { ...fixture, spotlightRunId: waiting.id }],
     ["path as opaque identifier", { ...fixture, runs: [{ ...parent, sessionId: "/private/session" }] }],
-    ["fractional observation time", { ...fixture, observedAt: 0.5 }],
+    ["fractional observation time", { ...fixture, observedAt: fixture.observedAt + 0.5 }],
     ["future evidence", { ...fixture, runs: [{ ...parent, lastEvidenceAt: fixture.observedAt + 1 }] }],
-    ["future start", { ...fixture, runs: [{ ...parent, startedAt: fixture.observedAt + 1 }] }],
-    ["invalid completion ordering", { ...fixture, runs: [{ ...completed, startedAt: fixture.observedAt, endedAt: fixture.observedAt - 1 }], spotlightRunId: null }],
+    ["future start", { ...fixture, runs: [{ ...dormant, startedAt: fixture.observedAt + 1 }], spotlightRunId: null }],
+    ["invalid completion ordering", { ...fixture, runs: [{ ...dormant, state: "completed", outcome: "succeeded", startedAt: fixture.observedAt, endedAt: fixture.observedAt - 1 }], spotlightRunId: null }],
     ["working at expiry", { ...fixture, runs: [{ ...parent, lastEvidenceAt: fixture.observedAt - 300_000 }] }],
     ["completion at expiry", { ...fixture, runs: [{ ...completed, endedAt: fixture.observedAt - 600_000, lastEvidenceAt: fixture.observedAt - 600_000 }], spotlightRunId: null }],
     ["active from unavailable source", { ...fixture, runs: [{ ...parent, source: "claude" }] }],
