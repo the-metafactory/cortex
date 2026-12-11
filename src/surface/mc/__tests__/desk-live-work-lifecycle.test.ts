@@ -1,0 +1,300 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import type { LiveWorkRun, LiveWorkSnapshot } from "../../../desk-api/wire/live-work";
+import { DEFAULT_CONFIG } from "../config";
+import { initDatabase } from "../db/init";
+import { createLiveWorkProjection } from "../desk/live-work-projection";
+import { startServer } from "../server";
+import example from "./fixtures/desk-live-work-v1.json";
+
+const PRINCIPAL = "principal@example.invalid";
+const FIXTURE = example as LiveWorkSnapshot;
+
+function controlledClock(now: number) {
+  const callbacks = new Map<() => void, number>();
+  return {
+    now: () => now,
+    schedule(at: number, callback: () => void) {
+      callbacks.set(callback, at);
+      return () => { callbacks.delete(callback); };
+    },
+    advance(to: number) {
+      now = to;
+      for (const [callback, at] of callbacks) {
+        if (at <= now) {
+          callbacks.delete(callback);
+          callback();
+        }
+      }
+    },
+    get scheduled() { return callbacks.size; },
+  };
+}
+
+type WorkingRun = Extract<LiveWorkRun, { state: "working" }>;
+const working = (id: string, details: Partial<WorkingRun> = {}): WorkingRun =>
+  ({ id, source: "codex", sessionId: "session", state: "working", lastEvidenceAt: FIXTURE.observedAt, ...details });
+
+describe("Desk Live work lifecycle", () => {
+  const cleanup: (() => void)[] = [];
+
+  afterEach(() => {
+    for (const dispose of cleanup.splice(0).reverse()) dispose();
+  });
+
+  function start() {
+    const clock = controlledClock(FIXTURE.observedAt);
+    const changes: { principal: string; at: number }[] = [];
+    const projection = createLiveWorkProjection({
+      principal: PRINCIPAL, clock, onChange: principal => changes.push({ principal, at: clock.now() }),
+    });
+    const db = initDatabase(":memory:");
+    cleanup.push(projection.dispose, () => db.close());
+    const server = startServer({
+      ...DEFAULT_CONFIG, port: 0, governance: { principals: [PRINCIPAL], localPrincipal: PRINCIPAL },
+    }, db, { liveWork: projection.access });
+    cleanup.push(() => server.stop(true));
+
+    return {
+      clock, changes, projection,
+      update(source: LiveWorkRun["source"], revision: number, runs?: readonly LiveWorkRun[], factRevision = revision) {
+        projection.update({
+          principal: PRINCIPAL, source, revision, state: "ready",
+          ...(runs && { observations: runs.map(run => ({ revision: factRevision, run })) }),
+        });
+      },
+      outage(source: LiveWorkRun["source"], revision: number, authorizedCompletedRunIds?: readonly string[]) {
+        projection.update({ principal: PRINCIPAL, source, revision, state: "unavailable", authorizedCompletedRunIds });
+      },
+      async get(): Promise<LiveWorkSnapshot> {
+        const response = await fetch(`http://127.0.0.1:${server.port}/api/desk/live-work`);
+        expect(response.status).toBe(200);
+        return response.json() as Promise<LiveWorkSnapshot>;
+      },
+    };
+  }
+
+  it("publishes all agreed clock transitions without source events or GET calls", async () => {
+    const rig = start();
+    for (const { source, state } of FIXTURE.sources) {
+      if (state === "ready") rig.update(source, 1, FIXTURE.runs.filter(run => run.source === source));
+    }
+    expect(await rig.get()).toEqual(FIXTURE);
+    rig.changes.length = 0;
+
+    rig.clock.advance(10119999);
+    expect(rig.changes).toHaveLength(0);
+    rig.clock.advance(10120000);
+    expect(rig.changes).toEqual([{ principal: PRINCIPAL, at: 10120000 }]);
+    expect((await rig.get()).runs.map(({ id }) => id)).toEqual(["alpha", "beta", "gamma", "delta"]);
+
+    rig.clock.advance(10280000);
+    expect(rig.changes.at(-1)?.at).toBe(10280000);
+    expect((await rig.get()).runs.find(({ id }) => id === "beta")).toMatchObject({ state: "dormant" });
+
+    rig.clock.advance(10290000);
+    expect(rig.changes.map(change => change.at)).toEqual([10120000, 10280000, 10290000]);
+    expect(await rig.get()).toMatchObject({ spotlightRunId: null, runs: [
+      { id: "gamma", state: "waiting", waitingOn: "principal" },
+      { id: "alpha", state: "dormant" },
+      { id: "beta", state: "dormant" },
+      { id: "delta", state: "dormant" },
+    ] });
+    expect(rig.clock.scheduled).toBe(0);
+
+    rig.update("codex", 2, [working("alpha", { lastEvidenceAt: rig.clock.now(), interacting: true })]);
+    expect((await rig.get()).spotlightRunId).toBe("alpha");
+    expect(rig.clock.scheduled).toBe(1);
+    rig.projection.dispose();
+    rig.clock.advance(10590000);
+    expect(rig.clock.scheduled).toBe(0);
+    expect(rig.changes.map(change => change.at)).toEqual([10120000, 10280000, 10290000, 10290000]);
+    expect((await rig.get()).runs).toEqual([]);
+  });
+
+  it("uses explicit attempt links across reporters and sessions, and stable spotlight ordering", async () => {
+    const rig = start();
+    const first = working("a", { title: "Shared title", lastEvidenceAt: 9999999, interacting: true });
+    const other = working("b", { title: "Shared title" });
+    rig.update("codex", 1, [other, first]);
+    expect((await rig.get()).spotlightRunId).toBe("a");
+
+    rig.update("soma", 1, [
+      { ...first, sessionId: "handover", interacting: false },
+      working("retry", { source: "soma", title: "Shared title", parentRunId: "a" }),
+      working("same-title", { source: "soma", title: "Shared title", project: "Unlinked" }),
+    ], 2);
+    const snapshot = await rig.get();
+    expect(snapshot.spotlightRunId).toBe("b");
+    expect(snapshot.runs.find(({ id }) => id === "a")?.sessionId).toBe("handover");
+    expect(snapshot.runs.find(({ id }) => id === "retry")?.parentRunId).toBe("a");
+    expect(snapshot.runs.find(({ id }) => id === "same-title")?.project).toBeUndefined();
+    expect(snapshot.runs).toHaveLength(4);
+  });
+
+  it("omits ambiguous, dangling or cyclic relationships", async () => {
+    const rig = start();
+    rig.update("codex", 1, [
+      working("a", { parentRunId: "b" }),
+      working("b", { parentRunId: "a" }),
+      working("c", { parentRunId: "missing" }),
+      working("d", { parentRunId: "a", projectId: "p1", project: "Demo" }),
+    ]);
+    rig.update("soma", 1, [working("d", { parentRunId: "c", projectId: "p2", project: "Second" })]);
+    for (const run of (await rig.get()).runs) {
+      expect(run.parentRunId).toBeUndefined();
+      expect(run.projectId).toBeUndefined();
+    }
+  });
+
+  it("ignores presence-only, duplicate and stale observations, including after omission", async () => {
+    const rig = start();
+    const first = working("a");
+    rig.update("codex", 1, [first], 4);
+    rig.clock.advance(10010000);
+    rig.update("codex", 2);
+    rig.update("codex", 2, [working("other")], 8);
+    rig.update("codex", 3, [working("a", { lastEvidenceAt: rig.clock.now() })], 3);
+    expect(rig.changes).toHaveLength(1);
+    rig.clock.advance(10300000);
+    expect((await rig.get()).runs).toMatchObject([{ id: "a", state: "dormant", lastEvidenceAt: 10000000 }]);
+
+    rig.update("codex", 4, []);
+    rig.update("codex", 5, [first], 4);
+    expect((await rig.get()).runs).toHaveLength(0);
+
+    rig.update("codex", 6, [working("a", { lastEvidenceAt: rig.clock.now() })]);
+    rig.update("codex", 7, [{ id: "a", source: "codex", sessionId: "session", state: "waiting", waitingOn: "principal" }]);
+    rig.clock.advance(11000000);
+    expect((await rig.get()).runs).toMatchObject([{ id: "a", state: "waiting", waitingOn: "principal" }]);
+  });
+
+  it("retains terminal outcomes without reopening an attempt on old reports or coverage loss", async () => {
+    const rig = start();
+    rig.update("codex", 1, [working("a", { title: "Released activity" })]);
+    const terminal = { id: "a", source: "codex", sessionId: "session", state: "completed", endedAt: rig.clock.now(), outcome: "failed" } as const;
+    rig.update("soma", 1, [terminal], 2);
+    expect((await rig.get()).runs).toMatchObject([{ id: "a", state: "completed", outcome: "failed" }]);
+
+    rig.update("soma", 2, [{ ...terminal, outcome: "succeeded" }], 3);
+    expect((await rig.get()).runs).toMatchObject([{ id: "a", state: "completed", outcome: "failed" }]);
+
+    rig.clock.advance(10600000);
+    expect((await rig.get()).runs).toHaveLength(0);
+    rig.outage("soma", 3);
+    expect((await rig.get()).runs).toHaveLength(0);
+
+    rig.update("codex", 2, [working("a", { lastEvidenceAt: rig.clock.now() }), working("retry", { lastEvidenceAt: rig.clock.now() })], 4);
+    expect((await rig.get()).runs).toMatchObject([{ id: "retry", state: "working" }]);
+    rig.outage("codex", 3);
+    rig.update("codex", 4);
+    expect((await rig.get()).runs).toHaveLength(0);
+  });
+
+  it("uses fresh links and the canonical session for equal revisions", async () => {
+    const rig = start();
+    const first = working("first", { source: "ranger", sessionId: "canonical", parentRunId: "parent", projectId: "p1" });
+    rig.update("ranger", 1, [first, working("parent", { source: "ranger" })]);
+    rig.update("soma", 1, [{ ...first, sessionId: "conflicting" }]);
+    expect((await rig.get()).runs.find(run => run.id === "first")).toMatchObject({
+      sessionId: "canonical", parentRunId: "parent", projectId: "p1",
+    });
+
+    rig.update("ranger", 2, [
+      working("first", { source: "ranger", sessionId: "handover" }),
+      working("parent", { source: "ranger" }),
+    ]);
+    const updated = (await rig.get()).runs.find(run => run.id === "first");
+    expect(updated?.sessionId).toBe("handover");
+    expect(updated?.parentRunId).toBeUndefined();
+    expect(updated?.projectId).toBeUndefined();
+  });
+
+  for (const terminalFirst of [true, false]) {
+    it(`preserves first terminal facts across reporters with terminal arriving ${terminalFirst ? "first" : "second"}`, async () => {
+      const rig = start();
+      rig.update("codex", 1);
+      const terminal = { id: "a", source: "codex", sessionId: "session", state: "completed", endedAt: rig.clock.now() - 1, outcome: "cancelled" } as const;
+      const complete = () => rig.update("soma", 1, [terminal], 1);
+      const live = () => rig.update("codex", 2, [working("a")], 2);
+      if (terminalFirst) {
+        complete();
+        live();
+      } else {
+        live();
+        complete();
+      }
+      expect((await rig.get()).runs).toMatchObject([terminal]);
+      rig.outage("soma", 2);
+      expect((await rig.get()).runs).toHaveLength(0);
+
+      rig.update("ranger", 1, [{ ...terminal, endedAt: rig.clock.now(), outcome: "succeeded" }], 3);
+      expect((await rig.get()).runs).toMatchObject([terminal]);
+      rig.clock.advance(terminal.endedAt + 600_000);
+      expect((await rig.get()).runs).toHaveLength(0);
+    });
+  }
+
+  it("keeps only explicitly authorized minimal completions during coverage loss", async () => {
+    const rig = start();
+    const terminal = {
+      id: "complete", source: "codex", sessionId: "session", state: "completed", endedAt: rig.clock.now(), outcome: "cancelled",
+    } as const;
+    rig.update("codex", 1, [{ ...terminal, title: "Released activity", projectId: "p1" }, working("active")]);
+    rig.outage("codex", 2, [terminal.id, "active", "unknown"]);
+    const snapshot = await rig.get();
+    expect(snapshot.sources[0]).toEqual({ source: "codex", state: "unavailable" });
+    expect(snapshot.runs).toEqual([terminal]);
+    expect(snapshot.spotlightRunId).toBeNull();
+
+    rig.update("codex", 3, []);
+    expect((await rig.get()).runs).toHaveLength(0);
+    expect(rig.clock.scheduled).toBe(0);
+  });
+
+  it("keeps the first non-owner session at equal revisions until the owner supplies one", async () => {
+    const rig = start();
+    rig.update("codex", 1, [working("parent"), working("other")]);
+    rig.update("soma", 1, [working("a", { sessionId: "first", parentRunId: "parent" })], 7);
+    expect((await rig.get()).runs.find(run => run.id === "a")).toMatchObject({ sessionId: "first", parentRunId: "parent" });
+
+    rig.update("claude", 1, [working("a", { sessionId: "conflicting", parentRunId: "other" })], 7);
+    const correlated = (await rig.get()).runs.find(run => run.id === "a");
+    expect(correlated?.sessionId).toBe("first");
+    expect(correlated?.parentRunId).toBeUndefined();
+
+    rig.update("codex", 2, [working("a", { sessionId: "canonical" })], 7);
+    expect((await rig.get()).runs.find(run => run.id === "a")).toMatchObject({ sessionId: "canonical" });
+  });
+
+  it("retains an authorized minimum completion confirmed by another reporter when the owner goes offline", async () => {
+    const rig = start();
+    rig.update("codex", 1, [working("a")]);
+    const terminal = {
+      id: "a", source: "codex", sessionId: "session", state: "completed", endedAt: rig.clock.now(), outcome: "failed",
+    } as const;
+    rig.update("soma", 1, [{ ...terminal, title: "Released activity" }], 2);
+    rig.outage("codex", 2, ["a"]);
+    expect((await rig.get()).runs).toEqual([terminal]);
+
+    rig.clock.advance(terminal.endedAt + 600_000);
+    expect((await rig.get()).runs).toHaveLength(0);
+  });
+
+  it("withholds source content and strips parent links on coverage loss, even across reporters", async () => {
+    const rig = start();
+    rig.update("codex", 1, [working("a")]);
+    rig.update("soma", 1, [working("a", { title: "Released activity" }), working("b", { source: "soma", parentRunId: "a" })], 2);
+    rig.projection.update({
+      principal: "other@example.invalid", source: "soma", revision: 2, state: "unavailable",
+    });
+    expect((await rig.get()).spotlightRunId).toBe("a");
+
+    rig.outage("codex", 2);
+    const unavailable = await rig.get();
+    expect(unavailable.sources[0]).toEqual({ source: "codex", state: "unavailable" });
+    expect(unavailable.runs).toMatchObject([{ id: "b", state: "working" }]);
+    expect(unavailable.runs[0]?.parentRunId).toBeUndefined();
+    rig.update("codex", 3);
+    expect((await rig.get()).runs.map(({ id }) => id)).toEqual(["b"]);
+  });
+});

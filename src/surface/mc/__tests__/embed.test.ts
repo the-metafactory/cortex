@@ -5,6 +5,7 @@ import { join, dirname } from "path";
 import { tmpdir } from "os";
 
 import { startMissionControl, type MissionControlHandle } from "../embed";
+import { DEFAULT_LOCAL_PRINCIPAL } from "../api/networks-admission";
 import { ingestFromSourceStack, ledgerEnvelope, ENDED_AT } from "../../../vigil/__tests__/fixtures";
 
 /**
@@ -89,6 +90,33 @@ describe("startMissionControl (embed)", () => {
     const wsRegistry = handle.wsRegistry!;
     expect(typeof wsRegistry.broadcast).toBe("function");
     expect(wsRegistry.size).toBe(0);
+  });
+
+  it("serves and disposes the principal's Live work projection", async () => {
+    const changes: string[] = [];
+    handle = await startMissionControl({
+      configPath: writeMcYaml(),
+      dbPath: join(tmpDir, "mc.db"),
+      onLiveWorkChange: principal => changes.push(principal),
+    });
+    const projection = handle.liveWorkForPrincipal(DEFAULT_LOCAL_PRINCIPAL);
+    expect(projection).toBeDefined();
+    expect(handle.liveWorkForPrincipal("other@example.invalid")).toBeUndefined();
+    projection?.update({
+      principal: DEFAULT_LOCAL_PRINCIPAL, source: "cortex", revision: 1, state: "ready",
+      observations: [{ revision: 1, run: {
+        id: "example", sessionId: "session", source: "cortex", state: "working", lastEvidenceAt: Date.now(),
+      } }],
+    });
+    const response = await fetch(`http://127.0.0.1:${handle.port}/api/desk/live-work`, {
+      headers: { "Cf-Access-Authenticated-User-Email": DEFAULT_LOCAL_PRINCIPAL.toUpperCase() },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ spotlightRunId: "example" });
+    expect(changes).toEqual([DEFAULT_LOCAL_PRINCIPAL]);
+    await handle.stop();
+    handle = null;
+    expect(projection?.access(DEFAULT_LOCAL_PRINCIPAL, new AbortController().signal)).toBeNull();
   });
 
   it("passes Vigil wording and cadence options to its local Cortex runtime", async () => {

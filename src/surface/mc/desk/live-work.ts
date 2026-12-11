@@ -16,9 +16,9 @@ type ReleasedLiveWorkSnapshot = LiveWorkSnapshot | null | undefined;
 export type LiveWorkAccess = (authorizedPrincipal: string, signal: AbortSignal) =>
   ReleasedLiveWorkSnapshot | Promise<ReleasedLiveWorkSnapshot>;
 
-const MAX_SNAPSHOT_ITEMS = 2_048;
-const WORKING_MS = 5 * 60 * 1_000;
-const COMPLETED_MS = 10 * 60 * 1_000;
+export const MAX_SNAPSHOT_ITEMS = 2_048;
+export const WORKING_MS = 5 * 60 * 1_000;
+export const COMPLETED_MS = 10 * 60 * 1_000;
 const Id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const Timestamp = z.number().int().nonnegative();
 const ReleasedText = z.string().trim().min(1).max(512).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u);
@@ -61,7 +61,7 @@ const runFields = {
   outcome: z.never().optional(),
 };
 
-const Run = z.discriminatedUnion("state", [
+export const Run = z.discriminatedUnion("state", [
   z.object({ ...runFields, state: z.literal("working"), lastEvidenceAt: Timestamp, interacting: z.boolean().optional() }),
   z.object({ ...runFields, state: z.literal("waiting"), waitingOn: z.enum(LIVE_WORK_WAIT_TARGETS), attentionKey: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/).optional() }),
   z.object({ ...runFields, state: z.literal("dormant") }),
@@ -76,11 +76,9 @@ const Snapshot = z.object({
   spotlightRunId: Id.nullable(),
 });
 
-function withinItemBudget(snapshot: LiveWorkSnapshot): boolean {
-  if (!Array.isArray(snapshot.sources) || snapshot.sources.length > LIVE_WORK_SOURCES.length || !Array.isArray(snapshot.runs)) return false;
-  let remaining = MAX_SNAPSHOT_ITEMS - LIVE_WORK_SOURCES.length - snapshot.runs.length;
+export function withinRunBudget(runs: readonly unknown[]): boolean {
+  let remaining = MAX_SNAPSHOT_ITEMS - LIVE_WORK_SOURCES.length - runs.length;
   if (remaining < 0) return false;
-  const runs: readonly unknown[] = snapshot.runs;
   for (const run of runs) {
     if (typeof run !== "object" || run === null) return false;
     const { criteria, toolLabels, fileBasenames, milestones } = run as Record<string, unknown>;
@@ -92,21 +90,26 @@ function withinItemBudget(snapshot: LiveWorkSnapshot): boolean {
   return true;
 }
 
-function sourcesWithCoverage(coverage: ReadonlyMap<LiveWorkSource, LiveWorkCoverage>): LiveWorkSnapshot["sources"] {
+export function sourcesWithCoverage(coverage: ReadonlyMap<LiveWorkSource, LiveWorkCoverage>): LiveWorkSnapshot["sources"] {
   return LIVE_WORK_SOURCES.map(source => ({ source, state: coverage.get(source) ?? "unavailable" }));
 }
 
-function validRun(run: LiveWorkRun, observedAt: number, sourceState: LiveWorkCoverage | undefined): boolean {
+export function validRunFacts(run: LiveWorkRun, observedAt: number): boolean {
   const { startedAt, lastEvidenceAt, criteria } = run;
   if (startedAt !== undefined && startedAt > observedAt) return false;
   if (lastEvidenceAt !== undefined && (lastEvidenceAt > observedAt || (startedAt !== undefined && lastEvidenceAt < startedAt))) return false;
   if (criteria && new Set(criteria.map(criterion => criterion.id)).size !== criteria.length) return false;
-  if (run.state === "working") return sourceState === "ready" && observedAt - run.lastEvidenceAt < WORKING_MS;
-  if (run.state === "waiting") return sourceState === "ready";
   if (run.state !== "completed") return true;
-  return run.endedAt <= observedAt && observedAt - run.endedAt < COMPLETED_MS &&
+  return run.endedAt <= observedAt &&
     (startedAt === undefined || startedAt <= run.endedAt) &&
     (lastEvidenceAt === undefined || lastEvidenceAt <= run.endedAt);
+}
+
+function validRun(run: LiveWorkRun, observedAt: number, sourceState: LiveWorkCoverage | undefined): boolean {
+  if (!validRunFacts(run, observedAt)) return false;
+  if (run.state === "working") return sourceState === "ready" && observedAt - run.lastEvidenceAt < WORKING_MS;
+  if (run.state === "waiting") return sourceState === "ready";
+  return run.state !== "completed" || observedAt - run.endedAt < COMPLETED_MS;
 }
 
 function validParents(runs: ReadonlyMap<string, LiveWorkRun>): boolean {
@@ -130,7 +133,8 @@ export async function readLiveWork(principal: string, signal: AbortSignal, acces
   if (input === undefined || input === null) {
     return { version: LIVE_WORK_VERSION, observedAt: Date.now(), sources: sourcesWithCoverage(new Map()), runs: [], spotlightRunId: null };
   }
-  if (!withinItemBudget(input)) return null;
+  if (!Array.isArray(input.sources) || input.sources.length > LIVE_WORK_SOURCES.length ||
+      !Array.isArray(input.runs) || !withinRunBudget(input.runs)) return null;
   const parsed = Snapshot.safeParse(input);
   if (!parsed.success) return null;
   const snapshot = parsed.data;
