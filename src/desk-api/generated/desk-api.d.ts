@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.2.0";
+export declare const DESK_API_VERSION = "2.3.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2529,6 +2529,96 @@ export interface Organize {
 	state?: ConversationState;
 	cloud?: string | null;
 }
+declare const LIVE_WORK_VERSION = 1;
+declare const LIVE_WORK_SOURCES: readonly [
+	"codex",
+	"claude",
+	"soma",
+	"ranger",
+	"cortex"
+];
+declare const LIVE_WORK_COVERAGE: readonly [
+	"ready",
+	"unavailable"
+];
+declare const LIVE_WORK_CRITERION_STATES: readonly [
+	"pending",
+	"passed",
+	"failed",
+	"deferred",
+	"dropped"
+];
+declare const LIVE_WORK_OUTCOMES: readonly [
+	"succeeded",
+	"failed",
+	"cancelled"
+];
+declare const LIVE_WORK_WAIT_TARGETS: readonly [
+	"principal",
+	"other"
+];
+export type LiveWorkSource = (typeof LIVE_WORK_SOURCES)[number];
+export type LiveWorkCoverage = (typeof LIVE_WORK_COVERAGE)[number];
+export type LiveWorkCriterionState = (typeof LIVE_WORK_CRITERION_STATES)[number];
+export type LiveWorkOutcome = (typeof LIVE_WORK_OUTCOMES)[number];
+export type LiveWorkWaitTarget = (typeof LIVE_WORK_WAIT_TARGETS)[number];
+export interface LiveWorkSourceReading {
+	source: LiveWorkSource;
+	state: LiveWorkCoverage;
+}
+export interface LiveWorkEvidence {
+	summary: string;
+	href?: string;
+}
+export interface LiveWorkCriterion {
+	id: string;
+	label: string;
+	state: LiveWorkCriterionState;
+	evidence?: LiveWorkEvidence;
+}
+export interface LiveWorkRunDetails {
+	id: string;
+	source: LiveWorkSource;
+	sessionId: string;
+	parentRunId?: string;
+	projectId?: string;
+	project?: string;
+	worker?: string;
+	title?: string;
+	phase?: string;
+	activity?: string;
+	startedAt?: number;
+	lastEvidenceAt?: number;
+	criteria?: LiveWorkCriterion[];
+	toolLabels?: string[];
+	fileBasenames?: string[];
+	branch?: string;
+	pullRequest?: number;
+	milestones?: string[];
+	openSession?: string;
+}
+export type LiveWorkRun = LiveWorkRunDetails & ({
+	state: "working";
+	lastEvidenceAt: number;
+	interacting?: boolean;
+} | {
+	state: "waiting";
+	waitingOn: LiveWorkWaitTarget;
+	attentionKey?: string;
+} | {
+	state: "dormant";
+} | {
+	state: "completed";
+	endedAt: number;
+	outcome: LiveWorkOutcome;
+});
+export interface LiveWorkSnapshot {
+	version: typeof LIVE_WORK_VERSION;
+	observedAt: number;
+	sources: LiveWorkSourceReading[];
+	runs: LiveWorkRun[];
+	spotlightRunId: string | null;
+}
 declare const BODY: unique symbol;
 /** A `Response` that carries the JSON body type it was built from, so a handler that declares it as its return type cannot send another shape. */
 export interface TypedResponse<Body> extends Response {
@@ -2564,6 +2654,9 @@ export interface ConversationWrittenResponse {
 export interface DeskApiRouteTypes {
 	"GET /api/desk": {
 		response: DeskView | DeskDisabled;
+	};
+	"GET /api/desk/live-work": {
+		response: LiveWorkSnapshot;
 	};
 	"GET /api/desk/studio": {
 		response: DeskStudioResponse;
