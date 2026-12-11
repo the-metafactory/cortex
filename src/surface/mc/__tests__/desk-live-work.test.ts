@@ -140,6 +140,18 @@ describe("Desk Live work snapshot", () => {
     expect(await response.json()).toEqual(snapshot);
   });
 
+  it("retains a confirmed completion one millisecond before expiry", async () => {
+    const endedAt = fixture.observedAt - 599_999;
+    const snapshot = {
+      ...fixture,
+      runs: [{ ...completed, endedAt, lastEvidenceAt: endedAt }],
+      spotlightRunId: null,
+    };
+    const response = await start(() => snapshot)();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(snapshot);
+  });
+
   const invalidSnapshots: [string, unknown][] = [
     ["unsupported version", { ...fixture, version: 2 }],
     ["unknown source", { ...fixture, sources: [{ source: "unknown", state: "ready" }] }],
@@ -157,7 +169,7 @@ describe("Desk Live work snapshot", () => {
     ["future start", { ...fixture, runs: [{ ...parent, startedAt: fixture.observedAt + 1 }] }],
     ["invalid completion ordering", { ...fixture, runs: [{ ...completed, startedAt: fixture.observedAt, endedAt: fixture.observedAt - 1 }], spotlightRunId: null }],
     ["working at expiry", { ...fixture, runs: [{ ...parent, lastEvidenceAt: fixture.observedAt - 300_000 }] }],
-    ["completion at expiry", { ...fixture, runs: [{ ...completed, endedAt: fixture.observedAt - 600_000 }], spotlightRunId: null }],
+    ["completion at expiry", { ...fixture, runs: [{ ...completed, endedAt: fixture.observedAt - 600_000, lastEvidenceAt: fixture.observedAt - 600_000 }], spotlightRunId: null }],
     ["active from unavailable source", { ...fixture, runs: [{ ...parent, source: "claude" }] }],
     ["pass without evidence", { ...fixture, runs: [{ ...parent, criteria: [{ id: "one", label: "One", state: "passed" }] }] }],
     ["duplicate criteria", { ...fixture, runs: [{ ...parent, criteria: [parent.criteria?.[0], parent.criteria?.[0]] }] }],
