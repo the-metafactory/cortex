@@ -30,7 +30,7 @@ export async function handleProjectEdit(req: Request, guard: MutationGuardContex
   if (desk?.projectEdits !== true) return fail(403, "Project edits disabled.");
   if (req.method !== "POST") return notAllowed("POST");
   if (new URL(req.url).search) return fail(400, "Unexpected parameters.");
-  if (req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return fail(415, "Expected JSON.");
+  if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return fail(415, "Expected JSON.");
   const id = z.uuid().safeParse(req.headers.get("X-Request-Id"));
   const edit = await parsePortfolioEdit(req, change);
   if (!id.success || !edit) return fail(400, "Invalid project request.");
