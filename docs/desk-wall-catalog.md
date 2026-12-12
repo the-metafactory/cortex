@@ -162,3 +162,44 @@ response contains an applied or replayed receipt. Refresh the catalog after
 submission. A 409 requires reviewing the latest catalog. A 503 can mean the response
 was lost after a write, so check the current state before retrying. The edit
 does not publish projects to displays or alter scheduling policy.
+
+## Private work discovery
+
+Desk API 2.10 adds an optional discovery view for the stack principal.
+With project edits enabled and a valid strategic editor, send both
+`X-Desk-Portfolio: 1` and `X-Desk-Discovery: 1` on a catalog GET. This
+reads saved discovery state without contacting GitHub. Missing
+`portfolio.discovery` means the feature is unavailable. A null
+`portfolio.work` means no authorized observation exists. Each observed
+source lists its last successful reading, coverage and continuation status.
+
+Send an approved `POST /api/desk/portfolio/discovery` with a UUID
+`X-Request-Id` and a JSON body containing `approved: true`,
+`expectedVersion` from `portfolio.discovery.version` and one `action`.
+The request ID binds the complete operation. Retry with the same ID and
+payload to receive the original receipt time and the current authorized
+view. A changed payload or a stale version requires a fresh review.
+
+| Action kind | Fields and behavior |
+| --- | --- |
+| `refresh` | Select up to four ticked GitHub `repositories` by exact forge ref and set `desk` to include configured local Balance tasks. Set `more: true` and `desk: false` to continue repositories with `canContinue`. Refresh replaces only selected sources. A failed read leaves the prior observation intact. |
+| `rule` | Set `enabled` to add or remove a confirmed `rule` with a `source`, strategic `project` ID and optional filters. |
+| `override` | For one `work` ID and `project`, set `mode` to `include`, `exclude` or `clear`. Overrides take precedence over rules. |
+| `review` | Choose a suggestion `id` and a `decision` of `accept` or `reject`. Include `project` only when accepting an assignment. An accepted assignment records an inclusion. Structural decisions remain in the private review history for separate action in Soma. |
+
+Each GitHub page reads up to 100 issues in creation order using existing
+GitHub access. The reader uses issue numbers, titles, state, same-repository
+parent relationships and up to 100 labels per issue. A `map` filter names
+an ancestor issue number. A `label` filter matches exactly. A `pathPrefix`
+matches complete path segments from explicit `path:relative/path` labels
+or a Desk task's area and project titles. No files or issue bodies are read.
+Filters on one rule all apply. Matches across rules can share a work item.
+
+Coverage stays partial while pages remain or metadata is incomplete.
+Finish paging before treating totals as complete. Stale suggestions
+identify a rule target with no current matches in that source. An unticked
+repository disappears from the view, including its decisions. Discovery
+does not grant display access, modify strategic records or schedule work.
+
+Run `bun scripts/probe-portfolio-discovery.ts` for a synthetic HTTP
+check with an isolated home and a stand-in forge.

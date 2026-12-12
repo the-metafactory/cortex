@@ -1,3 +1,4 @@
+import type { PortfolioDiscovery, PortfolioWork } from "./portfolio-discovery";
 import type { WallRectangle } from "./wall-layout";
 import type { WallOperational } from "./wall-operational";
 
@@ -82,7 +83,7 @@ export interface StrategicResult {
   receipt: { requestId: string; projectId: string; previousRevision: string; revision: string; appliedAt: string };
 }
 export interface WallCatalog {
-  portfolio?: { status: WallReady; projects: StrategicProject[]; editor?: { revision: string; requiresUpgrade?: 1 } };
+  portfolio?: { status: WallReady; projects: StrategicProject[]; editor?: { revision: string; requiresUpgrade?: 1 }; work?: PortfolioWork[] | null; discovery?: PortfolioDiscovery };
   reviewSchedules?: WallReviewSchedule[];
   version: string;
   revision: number;

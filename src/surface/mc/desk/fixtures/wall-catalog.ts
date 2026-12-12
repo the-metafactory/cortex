@@ -37,10 +37,10 @@ exec cat "$5/response"
     const db = initDatabase(join(root, "mc.db"));
     const server = startServer({
       ...DEFAULT_CONFIG, port: 0, governance: { principals, localPrincipal: principal },
-    }, db, { desk: { enabled: true, displayName: "", topN: 5, rangerUrl: "", areas: [], sources: [], somaBin, catalogHome, projectEdits } });
+    }, db, { desk: { enabled: true, displayName: "", topN: 5, rangerUrl: "", areas: [{ id: "demo", label: "Demo", color: "blue", repos: [], goals: [] }], sources: [], somaBin, catalogHome, projectEdits } });
     const url = `http://127.0.0.1:${server.port}${wallRoutes.catalog}`;
     const stop = () => { server.stop(true); db.close(); };
-    return { url, stop };
+    return { db, url, stop };
   }
   let service = start();
   const request = (body?: unknown, headers: Record<string, string> = {}) => fetch(service.url, {
@@ -53,6 +53,7 @@ exec cat "$5/response"
   }
   return {
     home, output, somaBin, response, answer, root, request, view,
+    database: () => service.db,
     projectsUrl: () => new URL(DESK_PROJECTS_PATH, service.url).href,
     restart(principals?: string[], path?: string, projectEdits?: boolean) { service.stop(); service = start(principals, path, projectEdits); },
     async close() { service.stop(); await rm(root, { recursive: true, force: true }); },
