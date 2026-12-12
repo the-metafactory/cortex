@@ -15,3 +15,4 @@ export type { Policy, OwnerType, ObjectRef, OriginKind, Origin, ConversationStat
 
 export type { DeskStudioDraftSnapshotMetadata, DeskStudioDraftSnapshot, DeskStudioDraftSnapshotsResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftPrecondition, DeskStudioDraftTransitionAct, DeskStudioDraft, DeskStudioDraftWrite, DeskStudioDraftResponse, DeskStudioResponse, DeskStudioThread, DeskStudioView, StudioThreadDerived, StudioThreadOutcome, StudioBoard, StudioBoardTarget, StudioBoardSharedPair, StudioLookResponse } from "./studio";
 export type { LiveWorkSource, LiveWorkCoverage, LiveWorkCriterionState, LiveWorkOutcome, LiveWorkWaitTarget, LiveWorkSourceReading, LiveWorkEvidence, LiveWorkCriterion, LiveWorkRun, LiveWorkSnapshot } from "./live-work";
+export type { PlacementMode, PlacementState, PlacementReason, PlacementTarget, PlacementBudget, PlacementObservation, PlacementSnapshot } from "./placement";

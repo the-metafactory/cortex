@@ -57,6 +57,7 @@ export interface RangerMap {
 
 /** Ranger's dashboard state (`GET <ranger>/api/state`), reduced to what the Desk reads. */
 export interface RangerState {
+  placement?: unknown;
   liveWorkVersion?: number;
   generatedAt?: string;
   refreshError?: string | null;
@@ -111,6 +112,7 @@ export async function readRangerState(
     return {
       generatedAt: body.generatedAt,
       refreshError: body.refreshError,
+      placement: validCoverage ? body.placement : undefined,
       liveWorkVersion: validCoverage ? body.liveWorkVersion : undefined,
       current: validCoverage ? current : [],
       needsYou: validCoverage ? needsYou : [],

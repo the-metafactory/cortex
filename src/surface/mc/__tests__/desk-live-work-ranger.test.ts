@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LiveWorkSnapshot } from "../../../desk-api";
+import type { PlacementSnapshot } from "../../../desk-api/wire/placement";
 import type { DeskView } from "../desk/types";
 import { startMissionControl, type MissionControlHandle } from "../embed";
 
@@ -55,7 +56,14 @@ const otherWait = {
   waitingOn: "other",
 };
 
+const placementPath = "/api/desk/placement";
+const assignment = {
+  requestId: "a".repeat(64), attemptId: current.attemptId, sessionId: current.sessionId, generation: 3,
+  mode: "default", state: "assigned", receipt: "unknown", targets: [{ decision: "selected", alias: "Atlas" }],
+};
+
 const fixture = {
+  placement: undefined as unknown,
   liveWorkVersion: 1 as number | undefined,
   generatedAt: iso(NOW),
   refreshError: null as string | null,
@@ -137,6 +145,90 @@ hooks:
     expect(response.status).toBe(200);
     return await response.json() as LiveWorkSnapshot;
   }
+
+  async function placement() {
+    const response = await get(placementPath);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    return await response.json() as PlacementSnapshot;
+  }
+
+  function publishPlacement(at: number, observations: unknown[]) {
+    body.generatedAt = iso(at);
+    body.placement = { version: 1, generatedAt: body.generatedAt, observations };
+  }
+
+  it("authorizes placement before reading Ranger and isolates it from strict Live work", async () => {
+    await start();
+    publishPlacement(NOW, [assignment]);
+    const foreign = await get(placementPath, { headers: { origin: "https://elsewhere.invalid" } });
+    expect(foreign.status).toBe(403);
+    const denied = await get(placementPath, { headers: { "cf-access-authenticated-user-email": "unknown@example.invalid" } });
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get("cache-control")).toBe("no-store");
+    expect((await get(placementPath, { method: "POST" })).status).toBe(405);
+    const other = await get(placementPath, { headers: { "cf-access-authenticated-user-email": OTHER } });
+    expect(await other.json()).toMatchObject({ coverage: "unavailable", observations: [] });
+    expect(requests).toBe(0);
+    const reading = await placement();
+    const live = await snapshot();
+    expect(live).not.toHaveProperty("placement");
+    expect(coverage(live)).toBe("ready");
+    const run = live.runs.find(r => r.id === live.spotlightRunId)!;
+    expect(reading).toMatchObject({ version: 1, coverage: "ready", observations: [{
+      state: "assigned", runId: run.id, sessionId: run.sessionId,
+    }] });
+    for (const privateValue of [SENSITIVE, assignment.requestId, current.attemptId, current.sessionId, current.repo]) {
+      expect(JSON.stringify(reading)).not.toContain(privateValue);
+    }
+  });
+
+  it("refreshes placement on visible reads and withdraws stale, broken or unverified coverage", async () => {
+    await start();
+    expect((await placement()).coverage).toBe("unavailable");
+    publishPlacement(NOW + 1, []);
+    expect(await placement()).toMatchObject({ coverage: "ready", observations: [] });
+    publishPlacement(NOW + 2, [{ ...assignment, log: SENSITIVE }]);
+    expect(await placement()).toMatchObject({ coverage: "unavailable", observations: [] });
+    expect(coverage(await snapshot())).toBe("ready");
+    publishPlacement(NOW + 3, [assignment]);
+    expect((await placement()).coverage).toBe("ready");
+    body.refreshError = SENSITIVE;
+    expect(await placement()).toMatchObject({ coverage: "unavailable", observations: [] });
+    body.refreshError = null;
+    expect((await placement()).coverage).toBe("unavailable");
+    publishPlacement(NOW + 4, [assignment]);
+    expect((await placement()).coverage).toBe("ready");
+    ranger?.stop(true);
+    expect(await placement()).toMatchObject({ coverage: "unavailable", observations: [] });
+    if (!rangerPort) throw Error("fixture port missing");
+    listen(rangerPort);
+    expect((await placement()).coverage).toBe("unavailable");
+    publishPlacement(NOW + 5, [assignment]);
+    expect((await placement()).coverage).toBe("ready");
+    publishPlacement(NOW - FIVE_MINUTES, []);
+    expect((await placement()).coverage).toBe("unavailable");
+  });
+
+  it("keeps pre-attempt refusals without Live work and rejects replay after malformed entry coverage", async () => {
+    await start();
+    body.liveWorkVersion = undefined;
+    publishPlacement(NOW, [{
+      requestId: "b".repeat(64), mode: "named", state: "refused", receipt: "unknown",
+      targets: [{ decision: "refused", reason: "busy" }],
+    }]);
+    expect(await placement()).toMatchObject({ coverage: "ready", observations: [{ state: "refused" }] });
+    expect(coverage(await snapshot())).toBe("unavailable");
+    body.liveWorkVersion = 1;
+    body.current.push(current);
+    publishPlacement(NOW + 2, [assignment]);
+    expect((await placement()).coverage).toBe("unavailable");
+    body.current.pop();
+    publishPlacement(NOW + 1, [assignment]);
+    expect((await placement()).coverage).toBe("unavailable");
+    publishPlacement(NOW + 3, [assignment]);
+    expect((await placement()).coverage).toBe("ready");
+  });
 
   function coverage(value: LiveWorkSnapshot) {
     return value.sources.find(source => source.source === "ranger")?.state;
@@ -318,6 +410,7 @@ hooks:
   it("avoids identity storage for a non-loopback URL", async () => {
     await start("https://ranger.example.invalid");
     expect(coverage(await snapshot())).toBe("unavailable");
+    expect((await placement()).coverage).toBe("unavailable");
     expect(mc?.db.query("SELECT name FROM sqlite_master WHERE name = 'live_work_identity'").get()).toBeNull();
     expect(requests).toBe(0);
   });
@@ -329,6 +422,7 @@ hooks:
     await start();
     expect((await get("/health")).status).toBe(200);
     expect(coverage(await snapshot())).toBe("unavailable");
+    expect((await placement()).coverage).toBe("unavailable");
     expect(requests).toBe(0);
   });
 
@@ -345,9 +439,13 @@ hooks:
     try {
       await waitForFrames(1);
       expect(requests).toBe(1);
-      body.refreshError = "Fixture outage";
+      publishPlacement(NOW + 1, [assignment]);
       await waitForFrames(2);
       expect(requests).toBe(2);
+      expect((await placement()).coverage).toBe("ready");
+      body.refreshError = "Fixture outage";
+      await waitForFrames(3);
+      expect(requests).toBe(4);
       expect(coverage(await snapshot())).toBe("unavailable");
     } finally {
       if (wall.readyState !== WebSocket.CLOSED) {
