@@ -600,7 +600,7 @@
   "src/surface/mc/desk/graph-draft-destinations.ts": 1,
   "src/surface/mc/desk/graph-draft-entry.ts": 1,
   "src/surface/mc/desk/graph-node-update-writer.ts": 1,
-  "src/surface/mc/desk/graph-repositories.ts": 4,
+  "src/surface/mc/desk/graph-repositories.ts": 3,
   "src/surface/mc/desk/graph-repository-authority.ts": 3,
   "src/surface/mc/desk/graph-repository-schema.ts": 1,
   "src/surface/mc/desk/graph-surfaces.ts": 2,
