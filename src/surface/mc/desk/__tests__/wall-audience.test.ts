@@ -91,12 +91,15 @@ test("malformed publications, unsafe fields, dangling links and non-goal reading
   expect(project(personal, { day: facts })).toBeNull();
 });
 
-test("unreleased and malformed values yield the same fixed mask", () => {
+test("omitted, unreleased and malformed readings yield the same fixed mask", () => {
   const [measurement] = facts.measurements;
+  const masked = [{ id: "r1", goal: "g1", masked: true as const }];
+  const measurements = [{ id: "r1", goal: "g1", publishedTo: ["personal"] }];
+  expect(project(personal, { ...facts, measurements })?.measurements).toEqual(masked);
   for (const patch of [{ value: { nested: 1 } }, { value: Infinity }, { at: "invalid" }, { publishedTo: undefined }]) {
     const reading = { ...measurement?.reading, ...patch };
     const rows = [{ ...measurement, reading }];
-    expect(project(personal, { ...facts, measurements: rows })?.measurements).toEqual([{ id: "r1", goal: "g1", masked: true }]);
+    expect(project(personal, { ...facts, measurements: rows })?.measurements).toEqual(masked);
   }
 });
 

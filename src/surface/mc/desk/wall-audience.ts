@@ -55,7 +55,7 @@ const record = z.object({
   publishedTo, id, kind: z.enum(["mission", "goal", "project"]), title: z.string().trim().min(1),
 });
 const link = z.object({ publishedTo, from: id, to: id });
-const measurement = z.object({ publishedTo, id, goal: id, reading: z.unknown() });
+const measurement = z.object({ publishedTo, id, goal: id, reading: z.unknown().optional() });
 const reading = z.object({
   publishedTo, value: z.number(), unit: z.string().trim().min(1), at: z.iso.datetime(),
 });
