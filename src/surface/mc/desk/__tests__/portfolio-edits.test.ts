@@ -3,7 +3,7 @@ import { writeFile, readFile } from "node:fs/promises";
 import { catalogFixture, projectChange } from "../fixtures/wall-catalog";
 import { DEFAULT_SETTINGS } from "../../../../balance";
 import { saveBalanceState } from "../balance-store";
-import { DESK_DISCOVERY_PATH, DESK_PROJECTS_PATH } from "../../../../desk-api/routes";
+import { DESK_DISCOVERY_PATH } from "../../../../desk-api/routes";
 
 let fixture: Awaited<ReturnType<typeof catalogFixture>>;
 const expectedRevision = "a".repeat(64);
