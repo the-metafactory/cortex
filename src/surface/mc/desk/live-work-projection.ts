@@ -34,6 +34,8 @@ type SourceUpdate = {
   | { state: "unavailable"; authorizedCompletedRunIds?: readonly string[] }
 );
 
+export const MAX_ATTEMPT_HISTORIES = 2 * MAX_SNAPSHOT_ITEMS;
+
 type Terminal = Pick<Extract<LiveWorkRun, { state: "completed" }>, "endedAt" | "outcome">;
 
 interface AttemptHistory {
@@ -367,16 +369,17 @@ function observesCanonicalFact(
   readings: ReadonlyMap<LiveWorkSource, SourceReading>,
   id: string,
   history: AttemptHistory,
+  requireCompletion: boolean,
 ): boolean {
   for (const { observations } of readings.values()) {
     const fact = observations.get(id);
-    if (fact && matchesCanonicalFact(fact, history)) return true;
+    if (fact && matchesCanonicalFact(fact, history) && (!requireCompletion || fact.run.state === "completed")) return true;
   }
   return false;
 }
 
 function acceptedHistory(
-  fact: Observation,
+  fact: StoredObservation,
   reporter: LiveWorkSource,
   history: AttemptHistory | undefined,
   readings: ReadonlyMap<LiveWorkSource, SourceReading>,
@@ -388,15 +391,15 @@ function acceptedHistory(
   if (!ownerReportedSession && readings.get(run.source)?.state === "unavailable") return undefined;
   if (history) {
     if (run.source !== history.source) return undefined;
+    if (history.terminal && now >= completionDeadline(history.terminal.endedAt)) return undefined;
+    if (run.state === "completed" && readings.get(reporter)?.observations.get(run.id) === fact) return history;
     if (history.ownerOutageOrder !== ownerOutageOrder && (!ownerReportedSession || revision <= history.revision)) {
       return undefined;
     }
-    if (history.terminal && now >= completionDeadline(history.terminal.endedAt)) return undefined;
     const firstCompletion = run.state === "completed" && !history.terminal;
-    if (revision <= history.revision && !firstCompletion && !observesCanonicalFact(readings, run.id, history)) {
-      return undefined;
-    }
-    if (revision < history.revision && run.state !== "completed") return undefined;
+    if (!firstCompletion && revision < history.revision) return undefined;
+    if (!firstCompletion && revision === history.revision &&
+        !observesCanonicalFact(readings, run.id, history, run.state === "completed")) return undefined;
   }
 
   const terminal = history?.terminal ?? (run.state === "completed"
@@ -414,10 +417,10 @@ function pruneHistories(
   retained: ReadonlySet<string>,
   archive: ReturnType<typeof openAttemptHistory>,
 ): void {
-  if (histories.size <= 2 * MAX_SNAPSHOT_ITEMS) return;
+  if (histories.size <= MAX_ATTEMPT_HISTORIES) return;
   const evicted = new Map<string, AttemptHistory>();
   for (const [id, history] of histories) {
-    if (histories.size <= 2 * MAX_SNAPSHOT_ITEMS) break;
+    if (histories.size <= MAX_ATTEMPT_HISTORIES) break;
     if (retained.has(id)) continue;
     evicted.set(id, history);
     histories.delete(id);
@@ -483,9 +486,15 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
     for (const [id, fact] of observations ?? []) {
       const history = histories.get(id) ?? archived?.get(id);
       const ownerOutageOrder = ownerOutages.get(fact.run.source) ?? 0;
-      const accepted = acceptedHistory(fact, source, history, readings, ownerOutageOrder, now);
+      let retained = fact;
+      let accepted = acceptedHistory(fact, source, history, readings, ownerOutageOrder, now);
+      const priorFact = prior.get(id);
+      if (!accepted && priorFact !== fact && priorFact?.run.state === "completed" && priorFact.run.source === fact.run.source) {
+        retained = priorFact;
+        accepted = acceptedHistory(priorFact, source, history, readings, ownerOutageOrder, now);
+      }
       if (!accepted) continue;
-      authorized.set(id, fact);
+      authorized.set(id, retained);
       incomingHistories.set(id, accepted);
     }
     const otherRuns = Array.from(readings).filter(([reporter]) => reporter !== source)

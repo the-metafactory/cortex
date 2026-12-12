@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { LiveWorkRun, LiveWorkSnapshot } from "../../../desk-api/wire/live-work";
 import { DEFAULT_CONFIG } from "../config";
 import { initDatabase } from "../db/init";
-import { createLiveWorkProjection } from "../desk/live-work-projection";
+import { MAX_SNAPSHOT_ITEMS } from "../desk/live-work";
+import { MAX_ATTEMPT_HISTORIES, createLiveWorkProjection } from "../desk/live-work-projection";
 import { startServer } from "../server";
 import example from "./fixtures/desk-live-work-v1.json";
 
@@ -237,6 +238,38 @@ describe("Desk Live work lifecycle", () => {
     }
   }
 
+  for (const reporter of ["codex", "soma"] as const) {
+    it(`retains a delayed completion through repeated and stale reports from ${reporter}`, async () => {
+      const rig = start();
+      const activity = working("a");
+      const terminal = {
+        id: activity.id, source: activity.source, sessionId: activity.sessionId, state: "completed",
+        endedAt: rig.clock.now(), outcome: "failed",
+      } as const;
+      rig.update("codex", 1, [activity], 3);
+      rig.update("codex", 2, []);
+      rig.update(reporter, 3, [terminal], 1);
+      expect((await rig.get()).runs).toEqual([terminal]);
+      rig.changes.length = 0;
+
+      rig.update(reporter, 4, [terminal], 1);
+      rig.update(reporter, 5, [activity], 2);
+      rig.update(reporter, 6, [{ ...terminal, outcome: "succeeded" }], 2);
+      expect((await rig.get()).runs).toEqual([terminal]);
+      expect(rig.changes).toEqual([]);
+
+      rig.update(reporter, 7, []);
+      rig.update(reporter, 8, [terminal], 1);
+      expect((await rig.get()).runs).toEqual([]);
+
+      rig.update("codex", 9, [activity], 4);
+      rig.update(reporter, 10, [terminal], 1);
+      rig.update(reporter, 11, [terminal], 4);
+      expect((await rig.get()).runs).toEqual([]);
+      expect(rig.changes).toHaveLength(1);
+    });
+  }
+
   it("rejects stale activity and replacement completions after history is evicted", async () => {
     const rig = start();
     const terminal = {
@@ -254,16 +287,20 @@ describe("Desk Live work lifecycle", () => {
     rig.update("claude", 3);
     rig.clock.advance(terminal.endedAt + 600_000);
 
-    for (let revision = 2; revision <= 6; revision++) {
-      const batch = Array.from({ length: 1_000 }, (_, index) =>
-        working(`batch-${revision}-${index}`, { lastEvidenceAt: rig.clock.now() }));
-      rig.update("codex", revision, batch);
+    const batchSize = Math.floor(MAX_SNAPSHOT_ITEMS / 2);
+    const batchCount = Math.ceil((MAX_ATTEMPT_HISTORIES + 1) / batchSize);
+    const firstBatchRevision = 2;
+    for (let batchIndex = 0; batchIndex < batchCount; batchIndex++) {
+      const batch = Array.from({ length: batchSize }, (_, index) =>
+        working(`batch-${batchIndex}-${index}`, { lastEvidenceAt: rig.clock.now() }));
+      rig.update("codex", firstBatchRevision + batchIndex, batch);
     }
 
     const retry = working("retry", { lastEvidenceAt: rig.clock.now() });
-    rig.update("codex", 7, [waiting], 2);
+    const nextRevision = firstBatchRevision + batchCount;
+    rig.update("codex", nextRevision, [waiting], 2);
     expect((await rig.get()).runs).toEqual([]);
-    rig.update("codex", 8, [working(terminal.id, { lastEvidenceAt: rig.clock.now() }), retry]);
+    rig.update("codex", nextRevision + 1, [working(terminal.id, { lastEvidenceAt: rig.clock.now() }), retry]);
     expect(await rig.get()).toMatchObject({ spotlightRunId: retry.id, runs: [retry] });
     rig.update("soma", 1, [{ ...terminal, endedAt: rig.clock.now(), outcome: "succeeded" }], 9);
     expect((await rig.get()).runs).toEqual([retry]);
