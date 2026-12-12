@@ -41,7 +41,7 @@ export function recordHealth(log: Log, current: Snapshot, event: z.infer<typeof 
   log.frames = [...log.frames, { ...current, action: event }].slice(-capacity);
 }
 
-function evaluate({ id, preference, lifecycle, progress, goalShare }: Snapshot["rows"][number], at: number): Evaluation {
+export function evaluateHealth({ id, preference, lifecycle, progress, goalShare }: Omit<Snapshot["rows"][number], "membership">, at: number, includeGoals = true): Evaluation {
   if (!preference) return { id, status: "unknown", progress, signals: [] };
   const { thresholds, milestoneDueAt, blockers, lastActivityAt } = preference;
   const signals: Signal[] = [];
@@ -57,7 +57,7 @@ function evaluate({ id, preference, lifecycle, progress, goalShare }: Snapshot["
   check("activity", idle, thresholds.maxIdleDays);
   check("blockers", blockers, thresholds.maxBlockers);
   check("milestone", overdue, thresholds.graceDays);
-  check("goals", goalShare, thresholds.minimumGoalShare, true);
+  if (includeGoals) check("goals", goalShare, thresholds.minimumGoalShare, true);
   const states = new Set(signals.map(row => row.status));
   const status = states.has("off-track") ? "off-track" : states.has("at-risk") ? "at-risk"
     : states.has("unknown") ? "unknown" : "on-track";
@@ -96,10 +96,10 @@ export function healthView(log: Log, current: Snapshot, days: number): Omit<Port
       membership.set(id, digest);
     }
     events.push({ at, ...action, membershipChanged });
-    history.push({ at, projects: visible.map(row => evaluate(row, at)) });
+    history.push({ at, projects: visible.map(row => evaluateHealth(row, at)) });
   }
   return {
     preferences, events, history, comparison: compare(history, days),
-    current: current.rows.map(row => evaluate(row, current.at)),
+    current: current.rows.map(row => evaluateHealth(row, current.at)),
   };
 }

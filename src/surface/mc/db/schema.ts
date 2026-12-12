@@ -120,6 +120,7 @@ export const TABLE_NAMES = [
   "desk_portfolio_discovery",
   "desk_portfolio_observations",
   "desk_portfolio_health",
+  "desk_portfolio_releases",
   "desk_portfolio_actions",
   "desk_escalation_statuses",
   "desk_decisions",

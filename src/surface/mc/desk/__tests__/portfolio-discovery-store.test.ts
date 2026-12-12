@@ -275,3 +275,30 @@ test("adding a parent keeps prior readings and tracks membership without changin
   const released = { ...privateCatalog, records: privateCatalog.records.map(record => ({ ...record, share: ["office" as const] })) };
   expect(discoveryView(db, { ...context, health: { days: 1, projects: [row], catalog: released } }).health?.history).toHaveLength(0);
 });
+
+test("a release leaves older discovery metadata readable and rolls back with its receipt", async () => {
+  using db = fixture();
+  const projects = [film];
+  const ctx = { ...context, projects, health: { days: 1, projects, catalog, releases: true } };
+  const read = () => discoveryView(db, ctx);
+  const submit = (action: PortfolioDiscoveryRequest["action"]) => submitDiscovery(db, ctx,
+    { approved: true, action, expectedVersion: read().discovery.version }, crypto.randomUUID(), 100, run);
+  await submit(refresh);
+  const metadata = () => db.query<{ body: string }, []>("SELECT body FROM desk_portfolio_discovery").get()?.body;
+  const before = metadata();
+  const release = { kind: "release" as const, audience: "public" as const, project: "Pfilm", work: [] };
+  await submit({ ...release, fields: ["title"] });
+  const granted = read();
+  expect(granted.discovery.releases).toEqual([{ audience: "public", project: "Pfilm", fields: ["title"], work: [] }]);
+  expect(metadata()).toBe(before);
+  expect(granted.health?.events).toHaveLength(1);
+  expect(discoveryView(db, { ...ctx, principal: "other" }).discovery.releases).toEqual([]);
+  expect(discoveryView(db, context).discovery.releases).toBeUndefined();
+  db.run("CREATE TEMP TRIGGER stop_revoke BEFORE INSERT ON desk_portfolio_actions BEGIN SELECT RAISE(ABORT, 'no receipt'); END");
+  await expect(submit({ ...release, fields: [] })).rejects.toThrow("no receipt");
+  expect(read()).toEqual(granted);
+  db.run("DROP TRIGGER stop_revoke");
+  await submit({ ...release, fields: [] });
+  expect(read().discovery.releases).toEqual([]);
+  expect(metadata()).toBe(before);
+});

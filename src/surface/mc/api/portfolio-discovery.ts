@@ -7,7 +7,7 @@ import { portfolioFrom } from "../desk/portfolio-reader";
 import { wallCatalog } from "../desk/wall-catalog";
 import { fail, reply } from "./conversations";
 import type { MutationGuardContext } from "./mutation-guard";
-import { readStrategicSource } from "./wall-catalog";
+import { readStrategicSource } from "../desk/wall-soma";
 import { approvedPortfolioRequest } from "./portfolio-projects";
 
 export async function editablePortfolio(db: Database, principal: string, desk: DeskOptions) {

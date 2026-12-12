@@ -247,3 +247,44 @@ preserves earlier observations for projects that remain visible.
 
 Use `bun scripts/probe-portfolio-health.ts` to exercise a two-day comparison,
 restart, release revocation and display denial in an isolated home.
+
+## Approve Portfolio fields for one display audience
+
+Add `X-Desk-Releases: 1` to the private Day discovery and health request
+(`X-Desk-Portfolio: 1`, `X-Desk-Discovery: 1`, `X-Desk-Health: 1`, `7` or `30`).
+The discovery response includes `releases`. The same opt-in headers on an
+approved discovery POST enable a release action. Use the current discovery
+version and a fresh request UUID. For example, a public title alone uses
+
+```json
+{"kind":"release","project":"Pdemo","audience":"public","fields":["title"],"work":[]}
+```
+
+Each action replaces the grant for that project and audience. Empty fields
+and work revoke it. A grant requires `title`. Add `progress` for counts and a
+completion fraction, then optionally `health` for status and coarse reasons
+or `trend` for comparisons. Select exact confirmed work IDs for participation.
+A separate `attention` grant permits outstanding minutes from the latest
+approved readings for selected work under an active plan allocation.
+An absent field means withheld. A null reading means unknown.
+
+Grant each canonical ancestor the corresponding fields. A changed title
+or parent invalidates that grant. Source access, membership and approved
+additional contributions are checked again before counting distinct work.
+Health excludes goal evidence and raw measurements. Comparisons use only
+trend-approved work. A matching release and work set must have a sample
+on the exact UTC day 1, 7 or 30 days ago. Relevant releases and approved
+source refreshes capture samples. Reads never capture them.
+
+Audience grants and trend samples live in a separate table under the same
+private scope as discovery. A change commits with its discovery revision
+and receipt. Rolling back to an earlier version leaves the discovery
+records readable.
+
+Use `X-Desk-Portfolio: 1` on Wall snapshot GETs and append `portfolio=1`
+to the changes socket query alongside existing view filters. The optional
+`portfolio` response contains only audience-approved projects. Costs,
+work IDs, plan targets and undisclosed counts stay private.
+
+Run `bun scripts/probe-portfolio-display.ts` for a paired-display check
+with synthetic grants, hidden work, outstanding minutes and revocation.

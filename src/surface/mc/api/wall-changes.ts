@@ -15,6 +15,7 @@ export interface WallSubscription {
   read: WallRead;
   credential?: string;
   selection: WallSelection;
+  portfolio: boolean;
   digest: string;
 }
 
@@ -41,7 +42,7 @@ export function wallChanges(db: Database, registry: () => WallRegistry, sources:
         do {
           pending = false;
           next = new WallRead(registry(), data.credential);
-          const snapshot = await next.snapshot(db, sources, data.selection);
+          const snapshot = await next.snapshot(db, sources, data.selection, data.portfolio);
           if (!subscriptions.has(ws)) return;
           if (!snapshot || !next.valid() || !data.read.valid()) { reject(); return; }
           const digest = visibleDigest(snapshot);

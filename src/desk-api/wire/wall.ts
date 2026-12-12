@@ -1,3 +1,4 @@
+import type { WallPortfolio } from "./portfolio-display";
 import type { PortfolioHealth } from "./portfolio-health";
 import type { PortfolioDiscovery, PortfolioWork } from "./portfolio-discovery";
 import type { WallRectangle } from "./wall-layout";
@@ -142,6 +143,7 @@ export interface WallStrategy extends Required<Omit<WallSelection, "severity">>,
 }
 export type WallSignal = "changed";
 export interface WallSnapshot {
+  portfolio?: WallPortfolio;
   version: 1;
   observedAt: number;
   expiresAt: number;

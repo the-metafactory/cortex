@@ -1,3 +1,4 @@
+import type { PortfolioRelease } from "./portfolio-display";
 import type { HealthPreference, PortfolioHealth } from "./portfolio-health";
 interface DiscoveryRule {
   source: string;
@@ -28,6 +29,7 @@ export interface PortfolioWork {
   projects: string[];
 }
 export interface PortfolioDiscovery {
+  releases?: PortfolioRelease[];
   version: string;
   sources: { source: string; status: "ready" | "partial"; canContinue: boolean; observedAt: number }[];
   rules: DiscoveryRule[];
@@ -39,6 +41,7 @@ export interface PortfolioDiscoveryRequest {
   expectedVersion: string;
   approved: true;
   action:
+    | ({ kind: "release" } & PortfolioRelease)
     | { kind: "health"; preference: HealthPreference }
     | { kind: "refresh"; repositories: string[]; desk: boolean; more?: boolean }
     | { kind: "rule"; rule: DiscoveryRule; enabled: boolean }

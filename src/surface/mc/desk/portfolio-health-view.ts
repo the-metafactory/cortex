@@ -7,6 +7,7 @@ import { activeMeasurementRule, strategicReadings } from "./wall-readings";
 
 type Projects = NonNullable<WallCatalog["portfolio"]>["projects"];
 interface HealthContext {
+  releases?: boolean;
   days: number;
   projects: Projects;
   catalog: WallCatalog;
@@ -15,7 +16,7 @@ interface HealthContext {
 export function healthContext(request: Request, projects: Projects, catalog: WallCatalog): HealthContext | undefined {
   const value = request.headers.get("X-Desk-Health");
   if (value !== "1" && value !== "7" && value !== "30") return;
-  return { days: Number(value), projects, catalog };
+  return { days: Number(value), projects, catalog, releases: request.headers.get("X-Desk-Releases") === "1" };
 }
 
 function goalEvidence(catalog: WallCatalog, at: number) {

@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.12.0";
+export declare const DESK_API_VERSION = "2.13.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2783,6 +2783,36 @@ export interface WallOperational {
 	liveWork: LiveWorkSnapshot | null;
 	placement: PlacementSnapshot | null;
 }
+export interface PortfolioRelease {
+	project: string;
+	audience: WallAudience;
+	fields: ("title" | "progress" | "health" | "trend" | "attention")[];
+	work: string[];
+}
+export interface WallPortfolio {
+	version: 1;
+	projects: {
+		id: string;
+		title: string;
+		parent: string | null;
+		contributesTo: string[];
+		progress?: {
+			completed: number;
+			total: number;
+			unknown: number;
+			progress: number | null;
+		};
+		health?: {
+			status: "on-track" | "at-risk" | "off-track" | "unknown";
+			reasons: ("progress" | "activity" | "blockers" | "milestone")[];
+		};
+		trends?: {
+			days: 1 | 7 | 30;
+			delta: number | null;
+		}[];
+		attentionMinutes?: number | null;
+	}[];
+}
 export interface HealthPreference {
 	project: string;
 	thresholds: {
@@ -2868,6 +2898,7 @@ export interface PortfolioWork {
 	projects: string[];
 }
 export interface PortfolioDiscovery {
+	releases?: PortfolioRelease[];
 	version: string;
 	sources: {
 		source: string;
@@ -2889,7 +2920,9 @@ export interface PortfolioDiscovery {
 export interface PortfolioDiscoveryRequest {
 	expectedVersion: string;
 	approved: true;
-	action: {
+	action: ({
+		kind: "release";
+	} & PortfolioRelease) | {
 		kind: "health";
 		preference: HealthPreference;
 	} | {
@@ -3244,6 +3277,7 @@ export interface WallStrategy extends Required<Omit<WallSelection, "severity">>,
 }
 export type WallSignal = "changed";
 export interface WallSnapshot {
+	portfolio?: WallPortfolio;
 	version: 1;
 	observedAt: number;
 	expiresAt: number;
