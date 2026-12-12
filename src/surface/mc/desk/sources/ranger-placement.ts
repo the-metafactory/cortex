@@ -186,8 +186,9 @@ export function createRangerPlacement(principal: string, identify: Identity, clo
       if (runId && sessionId) {
         const current = attempts.get(runId);
         if (current && (current.generation !== binding.generation || current.mode !== binding.mode ||
-            current.selected !== binding.selected || (prior && current.requestId !== binding.requestId) ||
-            (current.terminal === "cancelled" && current.requestId !== binding.requestId))) return false;
+            current.selected !== binding.selected)) return false;
+        if (current && current.requestId !== binding.requestId &&
+            (prior || current.revision || current.terminal === "cancelled" || current.terminal === "failed")) return false;
         const owner = sessions.get(sessionId);
         if (owner && (owner !== runId || current?.sessionId !== sessionId)) return false;
       }

@@ -184,3 +184,29 @@ test("a session belonging to a different current Ranger attempt cannot certify a
   }]);
   expect(snapshot().coverage).toBe("unavailable");
 });
+
+test("changing a request cannot replace a revision or erase a terminal attempt", () => {
+  const pending = source("awaiting-verification");
+  const replacement = { ...pending, requestId: "c".repeat(64), state: "verified", revision: "a".repeat(64), verified: true, adopted: true };
+  for (const state of ["awaiting-verification", "cancelled", "failed"]) {
+    for (const sessionId of [pending.sessionId, "replacement"]) {
+      const { update, snapshot, tick } = rig();
+      update([state === pending.state ? pending : { ...pending, state, revision: undefined, adopted: undefined }]);
+      expect(snapshot().coverage).toBe("ready");
+      tick();
+      update([{ ...replacement, sessionId }]);
+      expect(snapshot().coverage).toBe("unavailable");
+    }
+  }
+});
+
+test("a reserved job that Ranger did not send keeps its identity, unlike a pre-admission refusal", () => {
+  const { update, snapshot, tick } = rig();
+  const assigned = source("assigned");
+  update([{ ...assigned, state: "refused" }, source("refused")]);
+  expect(snapshot().coverage).toBe("ready");
+  expect(snapshot().observations.filter(row => row.sessionId)).toHaveLength(1);
+  tick();
+  update([{ ...assigned, requestId: "d".repeat(64) }]);
+  expect(snapshot().observations[0]?.state).toBe("assigned");
+});

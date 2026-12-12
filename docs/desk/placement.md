@@ -4,9 +4,11 @@ Cortex v6.48.0 is the first release with `GET /api/desk/placement` (Desk API 2.4
 
 Read placement alongside [Live work v1](live-work-compatibility.md). The two responses have independent coverage. If the route is missing, a read fails or the version is unknown, keep existing cards usable and treat placement as unavailable. Only a fresh `ready` reading with zero observations means there are no placements. Refresh both resources on reconnect, on the [Live work signal](live-work-signal.md) and during visible polling. A signal carries no evidence of progress or success.
 
+Placement reuses the optional loopback [Ranger display source](live-work-ranger.md). This adds no new cross-application calls or commands. Myelin remains the integration bus.
+
 ## Reading an observation
 
-Preserve Desk order. Correlate a row with a Ranger run only when both the opaque run and session IDs match. A refusal before admission stands alone. Use the shared attention key to count a principal wait once. Placement trouble alone never asks for principal input. Keep opaque keys out of display and persistent storage.
+Preserve Desk order. Join a Ranger observation only when both opaque keys, `runId` and `sessionId`, match Live work. A refusal before admission stands alone. When Ranger reserves a job and then confirms it never sent it, the refusal retains the assignment identity. Use the shared attention key to count a principal wait once. Placement trouble alone never asks for principal input. Keep opaque keys out of display and persistent storage.
 
 An assignment records a decision. Live work supplies activity. A disconnect leaves the outcome uncertain. A validated receipt can still await adoption or verification. Only verified evidence on the adopted revision establishes success. A cancellation leaves remote cleanup unknown until confirmed separately.
 
