@@ -14,6 +14,7 @@ import {
   WORKING_MS,
   completionDeadline,
   invalidParentIds,
+  runItemCount,
   sourcesWithCoverage,
   validRunFacts,
   withinRunBudget,
@@ -49,6 +50,7 @@ interface AttemptHistory {
 
 interface StoredObservation extends Observation {
   order: number;
+  confirmationOnly?: true;
 }
 
 interface ReportedObservation extends StoredObservation {
@@ -361,45 +363,73 @@ function observedAttemptIds(readings: ReadonlyMap<LiveWorkSource, SourceReading>
   return ids;
 }
 
-function matchesCanonicalFact(fact: Observation, history: AttemptHistory): boolean {
-  return fact.revision === history.revision && fact.run.sessionId === history.sessionId && fact.run.source === history.source;
+function matchesCanonicalFact(fact: StoredObservation, history: AttemptHistory): boolean {
+  return !fact.confirmationOnly && fact.revision === history.revision && fact.run.sessionId === history.sessionId && fact.run.source === history.source;
 }
 
 function observesCanonicalFact(
   readings: ReadonlyMap<LiveWorkSource, SourceReading>,
   id: string,
   history: AttemptHistory,
-  requireCompletion: boolean,
 ): boolean {
   for (const { observations } of readings.values()) {
     const fact = observations.get(id);
-    if (fact && matchesCanonicalFact(fact, history) && (!requireCompletion || fact.run.state === "completed")) return true;
+    if (fact && matchesCanonicalFact(fact, history)) return true;
   }
   return false;
 }
 
-function acceptedHistory(
-  fact: StoredObservation,
+interface AcceptanceContext {
+  reporter: LiveWorkSource;
+  history: AttemptHistory | undefined;
+  readings: ReadonlyMap<LiveWorkSource, SourceReading>;
+  ownerOutageOrder: number;
+  now: number;
+}
+
+interface AcceptedObservation {
+  fact: StoredObservation;
+  history: AttemptHistory;
+}
+
+function confirmsTerminal(run: LiveWorkRun | undefined, terminal: Terminal): boolean {
+  return run?.state === "completed" && run.endedAt === terminal.endedAt && run.outcome === terminal.outcome;
+}
+
+function hasIndependentConfirmation(
+  run: LiveWorkRun,
+  terminal: Terminal,
   reporter: LiveWorkSource,
-  history: AttemptHistory | undefined,
   readings: ReadonlyMap<LiveWorkSource, SourceReading>,
-  ownerOutageOrder: number,
-  now: number,
-): AttemptHistory | undefined {
+): boolean {
+  for (const [otherReporter, { observations }] of readings) {
+    if (otherReporter !== reporter && confirmsTerminal(observations.get(run.id)?.run, terminal)) return true;
+  }
+  return false;
+}
+
+function acceptObservation(fact: StoredObservation, context: AcceptanceContext): AcceptedObservation | undefined {
+  const { reporter, history, readings, ownerOutageOrder, now } = context;
   const { revision, run } = fact;
   const ownerReportedSession = reporter === run.source;
   if (!ownerReportedSession && readings.get(run.source)?.state === "unavailable") return undefined;
   if (history) {
     if (run.source !== history.source) return undefined;
     if (history.terminal && now >= completionDeadline(history.terminal.endedAt)) return undefined;
-    if (run.state === "completed" && readings.get(reporter)?.observations.get(run.id) === fact) return history;
+    if (run.state === "completed" && readings.get(reporter)?.observations.get(run.id) === fact) return { fact, history };
     if (history.ownerOutageOrder !== ownerOutageOrder && (!ownerReportedSession || revision <= history.revision)) {
       return undefined;
     }
-    const firstCompletion = run.state === "completed" && !history.terminal;
-    if (!firstCompletion && revision < history.revision) return undefined;
-    if (!firstCompletion && revision === history.revision &&
-        !observesCanonicalFact(readings, run.id, history, run.state === "completed")) return undefined;
+    if (run.state === "completed") {
+      if (history.terminal && revision <= history.revision) {
+        if (!confirmsTerminal(run, history.terminal) ||
+            !hasIndependentConfirmation(run, history.terminal, reporter, readings)) return undefined;
+        return { fact: { ...fact, run: minimalCompletion(run), confirmationOnly: true }, history };
+      }
+    } else if (revision < history.revision ||
+        (revision === history.revision && !observesCanonicalFact(readings, run.id, history))) {
+      return undefined;
+    }
   }
 
   const terminal = history?.terminal ?? (run.state === "completed"
@@ -407,9 +437,35 @@ function acceptedHistory(
     : undefined);
   if (!history || revision > history.revision ||
       (revision === history.revision && ownerReportedSession && !history.ownerReportedSession)) {
-    return { source: run.source, ownerOutageOrder, revision, sessionId: run.sessionId, ownerReportedSession, terminal };
+    return { fact, history: { source: run.source, ownerOutageOrder, revision, sessionId: run.sessionId, ownerReportedSession, terminal } };
   }
-  return { ...history, terminal };
+  return { fact, history: { ...history, terminal } };
+}
+
+function resolveObservation(
+  fact: StoredObservation,
+  prior: StoredObservation | undefined,
+  context: AcceptanceContext,
+): AcceptedObservation | undefined {
+  const accepted = acceptObservation(fact, context);
+  if (accepted || prior === fact || prior?.run.state !== "completed" || prior.run.source !== fact.run.source) return accepted;
+  return acceptObservation(prior, context);
+}
+
+function withinReadingBudget(readings: ReadonlyMap<LiveWorkSource, SourceReading>): boolean {
+  const largestByAttempt = new Map<string, number>();
+  for (const { observations } of readings.values()) {
+    for (const [id, { run }] of observations) {
+      const count = runItemCount(run);
+      largestByAttempt.set(id, Math.max(count, largestByAttempt.get(id) ?? 0));
+    }
+  }
+  let remaining = MAX_SNAPSHOT_ITEMS - LIVE_WORK_SOURCES.length;
+  for (const count of largestByAttempt.values()) {
+    remaining -= count;
+    if (remaining < 0) return false;
+  }
+  return true;
 }
 
 function pruneHistories(
@@ -486,22 +542,14 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
     for (const [id, fact] of observations ?? []) {
       const history = histories.get(id) ?? archived?.get(id);
       const ownerOutageOrder = ownerOutages.get(fact.run.source) ?? 0;
-      let retained = fact;
-      let accepted = acceptedHistory(fact, source, history, readings, ownerOutageOrder, now);
-      const priorFact = prior.get(id);
-      if (!accepted && priorFact !== fact && priorFact?.run.state === "completed" && priorFact.run.source === fact.run.source) {
-        retained = priorFact;
-        accepted = acceptedHistory(priorFact, source, history, readings, ownerOutageOrder, now);
-      }
+      const accepted = resolveObservation(fact, prior.get(id), { reporter: source, history, readings, ownerOutageOrder, now });
       if (!accepted) continue;
-      authorized.set(id, retained);
-      incomingHistories.set(id, accepted);
+      authorized.set(id, accepted.fact);
+      incomingHistories.set(id, accepted.history);
     }
-    const otherRuns = Array.from(readings).filter(([reporter]) => reporter !== source)
-      .flatMap(([, reading]) => Array.from(reading.observations.values(), ({ run }) => run));
-    if (observations && withinRunBudget([...otherRuns, ...Array.from(authorized.values(), ({ run }) => run)])) {
-      const reading = { revision, state: "ready", observations: authorized } as const;
-      const nextReadings = new Map(readings).set(source, reading);
+    const reading = { revision, state: "ready", observations: authorized } as const;
+    const nextReadings = new Map(readings).set(source, reading);
+    if (observations && withinReadingBudget(nextReadings)) {
       const nextHistories = new Map(histories);
       for (const [id, history] of incomingHistories) {
         nextHistories.delete(id);

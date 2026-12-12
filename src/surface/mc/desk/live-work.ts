@@ -76,15 +76,21 @@ const Snapshot = z.object({
   spotlightRunId: Id.nullable(),
 });
 
+export function runItemCount(run: object): number {
+  const { criteria, toolLabels, fileBasenames, milestones } = run as Record<string, unknown>;
+  let count = 1;
+  for (const items of [criteria, toolLabels, fileBasenames, milestones]) {
+    if (Array.isArray(items)) count += items.length;
+  }
+  return count;
+}
+
 export function withinRunBudget(runs: readonly unknown[]): boolean {
-  let remaining = MAX_SNAPSHOT_ITEMS - LIVE_WORK_SOURCES.length - runs.length;
-  if (remaining < 0) return false;
+  let remaining = MAX_SNAPSHOT_ITEMS - LIVE_WORK_SOURCES.length;
+  if (runs.length > remaining) return false;
   for (const run of runs) {
     if (typeof run !== "object" || run === null) return false;
-    const { criteria, toolLabels, fileBasenames, milestones } = run as Record<string, unknown>;
-    for (const items of [criteria, toolLabels, fileBasenames, milestones]) {
-      if (Array.isArray(items)) remaining -= items.length;
-    }
+    remaining -= runItemCount(run);
     if (remaining < 0) return false;
   }
   return true;

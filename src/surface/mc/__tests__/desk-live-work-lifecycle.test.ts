@@ -270,6 +270,68 @@ describe("Desk Live work lifecycle", () => {
     });
   }
 
+  for (const difference of ["none", "time", "outcome"] as const) {
+    it(`only preserves a delayed completion after reporter loss when confirmation matches its ${difference === "none" ? "time and outcome" : difference}`, async () => {
+      const rig = start();
+      const current = working("a", { sessionId: "current", title: "Current details" });
+      const terminal = {
+        id: current.id, source: current.source, sessionId: "earlier", state: "completed",
+        endedAt: rig.clock.now(), outcome: "failed",
+      } as const;
+      rig.update("codex", 1, [current], 3);
+      rig.update("soma", 1, [terminal], 1);
+      const expected = {
+        ...terminal, sessionId: current.sessionId, title: current.title, lastEvidenceAt: current.lastEvidenceAt,
+      };
+      expect((await rig.get()).runs).toEqual([expected]);
+
+      const confirmation = {
+        ...terminal, sessionId: "different", title: "Confirmation details",
+        endedAt: difference === "time" ? terminal.endedAt - 1 : terminal.endedAt,
+        outcome: difference === "outcome" ? "succeeded" : terminal.outcome,
+      } satisfies LiveWorkRun;
+      rig.update("ranger", 1, [confirmation], 1);
+      rig.outage("soma", 2);
+      expect((await rig.get()).runs).toEqual(difference === "none" ? [expected] : []);
+
+      rig.outage("ranger", 2);
+      rig.update("claude", 1, [terminal], 1);
+      expect((await rig.get()).runs).toEqual([]);
+    });
+  }
+
+  for (const firstReporter of ["codex", "soma"] as const) {
+    it(`counts duplicate attempts once when ${firstReporter} reports them first`, async () => {
+      const rig = start();
+      const runs = Array.from({ length: 1_100 }, (_, index) => working(`shared-${index}`));
+      const secondReporter = firstReporter === "codex" ? "soma" : "codex";
+      rig.update(firstReporter, 1, runs);
+      rig.update(secondReporter, 1, runs);
+
+      const snapshot = await rig.get();
+      expect(snapshot.sources.filter(({ source }) => source === "codex" || source === "soma"))
+        .toEqual([{ source: "codex", state: "ready" }, { source: "soma", state: "ready" }]);
+      expect(snapshot.runs).toHaveLength(runs.length);
+      expect(new Set(snapshot.runs.map(({ id }) => id))).toEqual(new Set(runs.map(({ id }) => id)));
+    });
+  }
+
+  it("accounts for the largest detail payload per attempt and keeps the per-source limit", async () => {
+    const rig = start();
+    const runs = Array.from({ length: 800 }, (_, index) => working(`shared-${index}`));
+    const withDetails = (run: WorkingRun) => ({ ...run, milestones: ["first", "second"] });
+    rig.update("codex", 1, runs.map((run, index) => index < 400 ? withDetails(run) : run));
+    rig.update("soma", 1, runs.map((run, index) => index >= 400 ? withDetails(run) : run));
+    const aggregated = await rig.get();
+    expect(aggregated.sources.find(({ source }) => source === "soma")?.state).toBe("unavailable");
+    expect(aggregated.runs).toHaveLength(runs.length);
+
+    rig.update("ranger", 1, runs.map(withDetails));
+    const oversized = await rig.get();
+    expect(oversized.sources.find(({ source }) => source === "ranger")?.state).toBe("unavailable");
+    expect(oversized.runs).toEqual(aggregated.runs);
+  });
+
   it("rejects stale activity and replacement completions after history is evicted", async () => {
     const rig = start();
     const terminal = {
