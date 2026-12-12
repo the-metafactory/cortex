@@ -261,7 +261,9 @@ describe("createProcessRunner", () => {
     await expect(handler(attempt, target())).rejects.toThrow();
     await flush();
 
-    const [first, firstFinish, second, secondFinish] = events(published);
+    const attempts = events(published);
+    expect(attempts).toHaveLength(4);
+    const [first, firstFinish, second, secondFinish] = attempts;
     expect(first).toEqual(expect.objectContaining({ attempt_id: expect.any(String), started_at: expect.any(String) }));
     expect(firstFinish).toMatchObject({ attempt_id: first?.attempt_id, started_at: first?.started_at });
     expect(second).toEqual(expect.objectContaining({ attempt_id: expect.any(String), started_at: expect.any(String) }));

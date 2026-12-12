@@ -330,7 +330,6 @@ export function createBackgroundLiveWork({
       if (isStopped()) return;
       if (!connected) {
         lostUnresolvedAttempt = false;
-        omittedCompletionUntil = 0;
         capacityCheck?.cancel();
         capacityCheck = undefined;
         for (const [id, run] of busRuns) if (run.state !== "completed") busRuns.delete(id);

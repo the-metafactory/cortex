@@ -222,6 +222,13 @@ describe("Desk Live work background", () => {
     expect(deadline()).toBe(startedAt + 600_200);
     setConnected(false);
     expect(deadline()).toBeUndefined();
+    setConnected(true);
+    expect((await get()).sources).toContainEqual({ source: "cortex", state: "unavailable" });
+    expect(deadline()).toBe(startedAt + 600_200);
+    now = startedAt + 600_200;
+    runCapacityCheck();
+    expect((await get()).sources).toContainEqual({ source: "cortex", state: "ready" });
+    expect(deadline()).toBeUndefined();
   });
 
   it("keeps coverage unavailable when an unresolved dispatch was evicted until a new connection", async () => {
