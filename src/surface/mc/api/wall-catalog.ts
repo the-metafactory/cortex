@@ -1,3 +1,4 @@
+import { discoveryView } from "../desk/portfolio-discovery-store";
 import type { Database } from "bun:sqlite";
 import type { DeskOptions } from "../desk/compose";
 import { somaCatalogCommand } from "../desk/wall-soma";
@@ -15,6 +16,11 @@ export async function catalogPrincipal(req: Request, guard: MutationGuardContext
   if (guard.principals.size !== 1 || !guard.principals.has(principal.trim().toLowerCase())) return fail(403, "Configure one stack principal.");
   if (!desk?.enabled) return fail(503, "Desk is unavailable.");
   return principal;
+}
+
+export function readStrategicSource(desk: DeskOptions) {
+  const command = desk.projectEdits === true ? { input: JSON.stringify({ version: 1, op: "read" }) } : "projects";
+  return somaCatalogCommand(desk, command);
 }
 
 export async function handleWallCatalog(req: Request, guard: MutationGuardContext, db: Database, desk?: DeskOptions) {
@@ -36,16 +42,17 @@ export async function handleWallCatalog(req: Request, guard: MutationGuardContex
   try {
     const includeProjects = req.method === "GET" && req.headers.get("X-Desk-Portfolio") === "1";
     const editing = desk.projectEdits === true;
-    const command = editing ? { input: JSON.stringify({ version: 1, op: "read" }) } : "projects";
     const [result, projects] = await Promise.all([
       wallCatalog(db, principal, desk, edit),
-      includeProjects ? somaCatalogCommand(desk, command) : undefined,
+      includeProjects ? readStrategicSource(desk) : undefined,
     ]);
     if (result.error) return fail(409, result.error);
     const view = req.headers.get("X-Desk-Wall-Reviews") === "1"
       ? { ...result, reviewSchedules: reviewSchedules(result, Date.now()) } : result;
     if (!includeProjects) return reply(200, view);
-    return reply(200, { ...view, portfolio: portfolioFrom(projects, result, editing) });
+    const portfolio = portfolioFrom(projects, result, editing);
+    if (req.headers.get("X-Desk-Discovery") === "1" && portfolio.editor) Object.assign(portfolio, discoveryView(db, { principal, desk, projects: portfolio.projects }));
+    return reply(200, { ...view, portfolio });
   } catch (error) {
     process.stderr.write(error instanceof Error ? "Wall catalog storage failed\n" : "Wall catalog rejected\n");
     return fail(503, "Catalog unavailable.");

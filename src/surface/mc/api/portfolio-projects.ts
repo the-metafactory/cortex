@@ -24,7 +24,7 @@ const result = z.object({
 });
 const failure = z.strictObject({ version: z.literal(1), status: z.enum(["invalid", "conflict", "unavailable"]) });
 
-export async function handleProjectEdit(req: Request, guard: MutationGuardContext, db: Database, desk?: DeskOptions) {
+export async function approvedPortfolioRequest<T>(req: Request, guard: MutationGuardContext, schema: z.ZodType<T>, desk?: DeskOptions) {
   const principal = await catalogPrincipal(req, guard, desk);
   if (principal instanceof Response) return principal;
   if (desk?.projectEdits !== true) return fail(403, "Project edits disabled.");
@@ -32,9 +32,15 @@ export async function handleProjectEdit(req: Request, guard: MutationGuardContex
   if (new URL(req.url).search) return fail(400, "Unexpected parameters.");
   if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return fail(415, "Expected JSON.");
   const id = z.uuid().safeParse(req.headers.get("X-Request-Id"));
-  const edit = await parsePortfolioEdit(req, change);
+  const edit = await parsePortfolioEdit(req, schema);
   if (!id.success || !edit) return fail(400, "Invalid project request.");
-  const requestId = id.data.toLowerCase();
+  return { principal, desk, edit, requestId: id.data.toLowerCase() };
+}
+
+export async function handleProjectEdit(req: Request, guard: MutationGuardContext, db: Database, options?: DeskOptions) {
+  const approved = await approvedPortfolioRequest(req, guard, change, options);
+  if (approved instanceof Response) return approved;
+  const { principal, desk, edit, requestId } = approved;
   const input = JSON.stringify({ version: 1, requestId, ...edit });
   if (Buffer.byteLength(input) > 256 * 1024) return fail(413, "Project request too large.");
   const unavailable = () => fail(503, "Check project status before retrying.");

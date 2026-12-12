@@ -1,3 +1,4 @@
+import { DISCOVERY_SQL } from "../desk/portfolio-discovery-schema";
 import { ATTENTION_KINDS, ATTENTION_RESOLUTIONS } from "../types";
 import { MAIL_LOG_SQL, MAIL_VECTORS_SQL } from "../desk/mail-log-schema";
 import { MAIL_RULES_SQL, RULE_TARGET_COLUMNS } from "../desk/mail-rules-schema";
@@ -113,6 +114,9 @@ export const TABLE_NAMES = [
   "wall_observations",
   "wall_metric_grants",
   "wall_catalog",
+  "desk_portfolio_discovery",
+  "desk_portfolio_observations",
+  "desk_portfolio_actions",
   "desk_escalation_statuses",
   "desk_decisions",
   "tasks",
@@ -218,6 +222,7 @@ export const SCHEMA_SQL: string[] = [
   ...MAIL_RULES_SQL,
   ...SWEEP_SQL,
   ...TRUST_SQL,
+  ...DISCOVERY_SQL,
   ...GRAPH_REPOSITORY_SQL,
   ...GRAPH_WRITER_SQL,
   ...MAIL_VECTORS_SQL,
