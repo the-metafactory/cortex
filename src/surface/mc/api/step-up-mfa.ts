@@ -78,6 +78,7 @@ export function readStepUpCode(req: Request): string {
  */
 export const STEP_UP_CONTROL_ROUTES: ReadonlySet<string> = new Set([
   wallRoutes.displays,
+  wallRoutes.layouts,
   "/api/networks/authorize", // FLG-2 — authorize-from-glass (stamp hub_authorized_at)
   "/api/networks/seal", // FLG-6 — admit-and-seal from glass
   "/api/networks/rotate-key", // FLG-8 — rotate-K from glass

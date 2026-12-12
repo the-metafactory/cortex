@@ -32,9 +32,9 @@ export function displayRequest(req: Request, enabled: boolean, shell: boolean) {
   return ["host", "origin", "referer"].some(key => /^(?:https?:\/\/)?wall-\d+\.localhost(?:[.:/]|$)/i.test(req.headers.get(key) ?? ""));
 }
 
-async function input(req: Request) {
+async function input(req: Request, limit = 4096) {
   if (req.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") return null;
-  if (Number(req.headers.get("content-length")) > 4096) return null;
+  if (Number(req.headers.get("content-length")) > limit) return null;
   try {
     return await req.json() as unknown;
   } catch (error) {
@@ -43,12 +43,22 @@ async function input(req: Request) {
   }
 }
 
-export async function manageDisplays(req: Request, guard: MutationGuardContext, wall?: WallRegistry) {
+export function layoutInput(req: Request) {
+  if (!req.headers.has("content-length")) return null;
+  return input(req, 65536);
+}
+
+export async function manageDisplays(req: Request, guard: MutationGuardContext, wall?: WallRegistry, layouts?: unknown) {
   if (!wall) return denied(404);
   if (!guard.localPrincipal && !guard.principals.size) return denied();
   const who = await stackPrincipalOf(req, guard, "Only the stack principal may manage displays.");
   if (who instanceof Response) return who;
   if (new URL(req.url).search) return denied(400);
+  if (new URL(req.url).pathname === wallRoutes.layouts) {
+    if (req.method !== "POST") return denied(405);
+    const result = wall.manageLayouts(layouts);
+    return result.status === 200 ? Response.json(result.body, { headers }) : denied(result.status);
+  }
   if (req.method === "GET") return Response.json({ displays: wall.list() }, { headers });
   if (req.method !== "POST") return denied(405);
   const parsed = wallCommand.safeParse(await input(req));

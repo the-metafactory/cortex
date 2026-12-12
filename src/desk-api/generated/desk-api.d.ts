@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.4.0";
+export declare const DESK_API_VERSION = "2.5.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2704,6 +2704,55 @@ export interface PlacementSnapshot {
 	coverage: LiveWorkCoverage;
 	observations: PlacementObservation[];
 }
+declare const WALL_PANEL_IDS: readonly [
+	"needs-you",
+	"now",
+	"coming-up",
+	"live-work",
+	"exceptions",
+	"missions",
+	"goals",
+	"projects"
+];
+declare const WALL_PRESETS: readonly [
+	"operational",
+	"strategic",
+	"overview"
+];
+export type WallPanelId = typeof WALL_PANEL_IDS[number];
+export type WallPreset = typeof WALL_PRESETS[number];
+export interface WallRectangle {
+	id: WallPanelId;
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+}
+export interface WallLayout {
+	id: string;
+	name: string;
+	preset: WallPreset;
+	panels: WallRectangle[];
+}
+export interface WallLayoutDocument {
+	version: 1;
+	revision: string;
+	active: string;
+	layouts: WallLayout[];
+}
+export type WallLayoutRequest = {
+	displayId: string;
+} & ({
+	op: "read";
+} | {
+	op: "save";
+	requestId: string;
+	document: WallLayoutDocument;
+});
+export interface WallLayoutResponse {
+	document: WallLayoutDocument;
+	presets: Record<WallPreset, WallRectangle[]>;
+}
 declare const BODY: unique symbol;
 /** A `Response` that carries the JSON body type it was built from, so a handler that declares it as its return type cannot send another shape. */
 export interface TypedResponse<Body> extends Response {
@@ -2737,6 +2786,10 @@ export interface ConversationWrittenResponse {
 }
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
 export interface DeskApiRouteTypes {
+	"POST /api/desk/wall/v1/layouts": {
+		request: WallLayoutRequest;
+		response: WallLayoutResponse;
+	};
 	"GET /api/desk": {
 		response: DeskView | DeskDisabled;
 	};

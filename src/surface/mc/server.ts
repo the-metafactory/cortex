@@ -1,5 +1,5 @@
 import { wallRoutes } from "./api/wall-routes";
-import { displayRequest, manageDisplays, startWall } from "./api/wall";
+import { displayRequest, layoutInput, manageDisplays, startWall } from "./api/wall";
 import { DESK_LIVE_WORK_PATH, DESK_PLACEMENT_PATH } from "../../desk-api/routes";
 import { handleWallCatalog } from "./api/wall-catalog";
 import { handleDeskLiveWork, handleDeskPlacement, type PlacementAccess } from "./api/desk-live-work";
@@ -719,6 +719,7 @@ async function handleApi(
     const authResult = await enforceMutationAuth(req, guard);
     if (authResult instanceof Response) return authResult;
   }
+  const layouts = pathname === wallRoutes.layouts && req.method === "POST" ? await layoutInput(req) : undefined;
   if (requiresStepUp(req.method, pathname)) {
     let enrollment: StepUpEnrollment | null;
     try {
@@ -742,7 +743,7 @@ async function handleApi(
     if (stepUpDenial) return stepUpDenial;
   }
 
-  if (pathname === wallRoutes.displays) return manageDisplays(req, guard, wall);
+  if (pathname === wallRoutes.displays || pathname === wallRoutes.layouts) return manageDisplays(req, guard, wall, layouts);
 
   if (pathname === "/api/desk") {
     if (req.method !== "GET") return methodNotAllowed(["GET"]);

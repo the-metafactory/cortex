@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.0",
   "routes": [
     "DELETE /api/conversations/grants/{grantId}",
     "DELETE /api/desk/corrections",
@@ -123,6 +123,7 @@
     "POST /api/desk/vips",
     "POST /api/desk/voice/speak",
     "POST /api/desk/voice/transcribe",
+    "POST /api/desk/wall/v1/layouts",
     "PUT /api/conversations/{id}/draft",
     "PUT /api/desk/graph-repositories/{ref}",
     "PUT /api/desk/studio/{thread}/draft"
