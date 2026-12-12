@@ -3,17 +3,7 @@ import type { WallCommand, WallSnapshot, WallCatalog, WallCatalogEdit, WallDispl
 import { DESK_API_VERSION } from "../../../desk-api";
 import { wallRoutes } from "../api/wall-routes";
 import { connectWebSocket, waitUntil } from "../__tests__/fixtures/websocket-client";
-import { wallRig } from "./wall-rig";
-
-function watch(url: string, headers: Record<string, string>) {
-  const client = connectWebSocket(url, headers);
-  let code: number | undefined;
-  client.ws.onclose = e => { code = e.code; };
-  return { ...client, async rejected() {
-    await waitUntil(() => code !== undefined, "socket retirement");
-    assert.equal(code, 1008);
-  } };
-}
+import { wallRig, watchWallChanges } from "./wall-rig";
 
 export async function exerciseWallSnapshot() {
   let started = false;
@@ -35,9 +25,7 @@ export async function exerciseWallSnapshot() {
   assert.deepEqual(discovery, { origin: rig.origin, displays: [] });
   const manage = (command: WallCommand) => post(displays, command, rig.otp());
   const displayId = "lobby";
-  const registration = await manage({ op: "register", displayId, name: "Lobby", audience: "personal", ceiling: "personal" });
-  const { challenge } = await registration.json() as { challenge: string };
-  const cookie = await rig.pair(challenge);
+  const cookie = await rig.registerAndPair({ displayId, name: "Lobby", audience: "personal", ceiling: "personal" });
   const headers = { ...wall, cookie };
   const snapshot = listener + wallRoutes.snapshot;
   const socket = "ws://127.0.0.1:" + port + wallRoutes.changes;
@@ -81,7 +69,7 @@ export async function exerciseWallSnapshot() {
   assert.equal((await fetch(rig.day + wallRoutes.snapshot, { headers: { cookie } })).status, 403);
   assert.equal(await connectWebSocket(socket, { ...headers, origin: rig.day }).opened(), false);
   assert.equal(await connectWebSocket(socket + "?view=other", headers).opened(), false);
-  const first = watch(socket, headers);
+  const first = watchWallChanges(socket, headers);
   assert.equal(await first.opened(), true);
   hold = true;
   const pending = fetch(snapshot, { headers });
@@ -94,7 +82,7 @@ export async function exerciseWallSnapshot() {
   assert.equal(office.audience, "office");
   assert.deepEqual(office.strategy?.records.map(row => row.id), ["Poffice", "Ppublic"]);
   assert.doesNotMatch(JSON.stringify(office), /Pprivate|Private run/);
-  const second = watch(socket, headers);
+  const second = watchWallChanges(socket, headers);
   assert.equal(await second.opened(), true);
   const layouts = (body: unknown) => post(rig.day + wallRoutes.layouts, body, rig.otp());
   const layout = await layouts({ op: "read", displayId });

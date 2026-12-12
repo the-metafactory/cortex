@@ -26,8 +26,7 @@ export async function exerciseWallLayouts() {
   const save = (document: WallLayoutDocument): WallLayoutRequest => ({
     op: "save", displayId, requestId: crypto.randomUUID(), document,
   });
-  const registration = await manage({ op: "register", displayId, name: "Hall", audience: "office", ceiling: "office" });
-  const { challenge } = await registration.json() as { challenge: string };
+  const challenge = await rig.register({ displayId, name: "Hall", audience: "office", ceiling: "office" });
   assert.equal((await request(read)).status, 403);
   const cookie = await rig.pair(challenge);
   assert.equal((await post(rig.day + wallRoutes.layouts, read, {})).status, 403);

@@ -70,6 +70,32 @@ The snapshot and change routes publish their query fields under `selection` in `
 | comparison | baseline, previous-week, previous-month | baseline |
 | severity | critical, warning, attention, informational | all |
 
+## Rollout and rollback for Threva
+
+Cortex v6.54.0 introduced the isolated Wall v1 snapshot and change signal in Desk 2.6.0. Cortex v6.54.1 adds release verification with the same Desk contract. Pin the Cortex release for the type-only Desk import. Require the v1 capabilities response on the dedicated origin at runtime, even if the client was built with compatible declarations.
+
+1. Keep Day on its existing origin. Configure the Wall listener and one principal, then enable Desk. Verify the [operational sources](desk/wall-operational.md) and [catalog settings](desk-wall-catalog.md) in the personal workspace.
+2. For missions and goals use a Soma build containing [the opt-in catalog from #1359](https://github.com/the-metafactory/soma/issues/1359). The synthetic check used [revision 4a26c47](https://github.com/the-metafactory/soma/commit/4a26c47f306b4914b14f1ed9b33c70fb918f3519). Installing Cortex alone does not establish Soma support. An older executable or missing catalog home leaves those sources unavailable. Independently authorized projects and operational panels remain usable.
+3. Test the display URL with no credentials first. Confirm only Public records appear. Pair each screen through personal approval, verify its audience and layout, then check a downgrade and revocation on a synthetic display. Keep the presentation closed if capability or authority checks fail. Never retry a display read against Day.
+4. To roll back the display surface, revoke its credentials from Day, remove the optional Wall configuration and restart Mission Control. Keep the Day settings, SQLite database and Soma profile. Confirm the dedicated listener is gone and Day still opens independently. Re-enable the listener and pair again only after verification.
+
+## Combined release verification
+
+Run from a clean Cortex release checkout with its dependencies installed. Point `WALL_PROBE_SOMA` at a local Soma CLI source entry with dependencies installed. The default is `../soma/src/cli.ts`. Record the exact Cortex and Soma revisions, Bun version, gate results and final aggregate JSON for the client. Repeat the probes from the published tag before handing off the release receipt.
+
+```sh
+git rev-parse HEAD
+git -C ../soma rev-parse HEAD
+bun --version
+bun run check
+bun run desk-api:dts:check
+bun run test probe-wall-release wall-snapshot
+bun scripts/probe-wall-snapshot.ts
+WALL_PROBE_SOMA=../soma/src/cli.ts bun scripts/probe-wall-release.ts
+```
+
+The combined probe creates a disposable profile, activation, goal and two missions through local files and the Soma CLI. It starts Mission Control on ephemeral ports with synthetic Day and Live work inputs. It checks the Arc version, generated Desk routes and types, anonymous Public, paired Office and Personal, ceiling enforcement, effective layouts, HTTP isolation, socket changes, downgrade, revocation and independent source loss. Its Personal portfolio contains two missions, one goal, three projects and three work items. The Now horizon follows the one mapped project to both missions. Exceptions include an assessment disagreement, worsening trend, stale reading and never-measured metric. Retain only the aggregate results. Keep full snapshots, codes and cookies out of release notes.
+
 ## Synthetic verification
 
 Use `bun run test wall-snapshot` and `bun scripts/probe-wall-snapshot.ts` for live listener coverage. The scenario compares three audiences, invalid selections and origins, hidden and visible changes, a downgrade during an unresolved read, effective layout changes, revocation and independent Day access.
