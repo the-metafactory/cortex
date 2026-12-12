@@ -5,8 +5,6 @@ import { fail, notAllowed, reply } from "./conversations";
 import { stackPrincipalOf } from "./desk-connections";
 import type { MutationGuardContext } from "./mutation-guard";
 
-export const WALL_CATALOG_PATH = "/api/desk/wall/v1/catalog";
-
 export async function handleWallCatalog(req: Request, guard: MutationGuardContext, db: Database, desk?: DeskOptions) {
   if (req.headers.has("authorization") || req.headers.get("cookie")?.includes("__Host-cortex-wall")) return fail(403, "Use the personal workspace.");
   const principal = await stackPrincipalOf(req, guard, "Only the stack principal can manage the catalog.");

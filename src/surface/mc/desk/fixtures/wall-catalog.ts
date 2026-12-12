@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { wallRoutes } from "../../api/wall-routes";
 import { DEFAULT_CONFIG } from "../../config";
 import { initDatabase } from "../../db/init";
 import { startServer } from "../../server";
@@ -21,7 +22,7 @@ export async function catalogFixture() {
     const server = startServer({
       ...DEFAULT_CONFIG, port: 0, governance: { principals, localPrincipal: principal },
     }, db, { desk: { enabled: true, displayName: "", topN: 5, rangerUrl: "", areas: [], sources: [], catalogHome } });
-    const url = `http://127.0.0.1:${server.port}/api/desk/wall/v1/catalog`;
+    const url = `http://127.0.0.1:${server.port}${wallRoutes.catalog}`;
     const stop = () => { server.stop(true); db.close(); };
     return { url, stop };
   }

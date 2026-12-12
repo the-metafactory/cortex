@@ -1,4 +1,5 @@
 import { test, expect } from "bun:test";
+import { projectChange } from "../desk/fixtures/wall-catalog";
 import { wallRig } from "../testing/wall-rig";
 import { wallRoutes } from "../api/wall-routes";
 import { startWall } from "../api/wall";
@@ -92,4 +93,41 @@ test("an occupied port leaves configured pairings intact and failed reconciliati
   expect(() => startWall(db, { port, displays: [conflict] })).toThrow("already registered");
   const restarted = startWall(db, { port, displays: [profile] });
   restarted.stop();
+});
+
+test("a paired Personal display cannot read or edit the catalog on either listener while Day can", async () => {
+  using rig = wallRig({ enabled: true, displayName: "", topN: 5, rangerUrl: "", areas: [], sources: [] });
+  const { host, port } = new URL(rig.origin);
+  const listener = "http://127.0.0.1:" + port;
+  const wall = { host, origin: rig.origin };
+  const json = { "content-type": "application/json" };
+  const register = await fetch(rig.day + wallRoutes.displays, {
+    method: "POST", headers: { ...json, ...rig.otp() },
+    body: JSON.stringify({ op: "register", displayId: "personal", name: "Screen", audience: "personal", ceiling: "personal" }),
+  });
+  expect(register.status).toBe(200);
+  const { challenge } = await register.json() as { challenge: string };
+  const paired = await fetch(listener + wallRoutes.pair, {
+    method: "POST", headers: { ...wall, ...json }, body: JSON.stringify({ challenge }),
+  });
+  expect(paired.status).toBe(204);
+  const cookie = paired.headers.get("set-cookie")?.split(";")[0];
+  if (!cookie) throw new Error("Missing display credential");
+  const session = await fetch(listener + wallRoutes.session, { headers: { ...wall, cookie } });
+  expect(await session.json()).toMatchObject({ audience: "personal" });
+  const day = rig.day + wallRoutes.catalog;
+  const readDay = async () => {
+    const response = await fetch(day);
+    expect(response.status).toBe(200);
+    return await response.json() as { version: string; revision: number };
+  };
+  const before = await readDay();
+  const write = { method: "POST", body: JSON.stringify({ expectedVersion: before.version, change: projectChange("P1") }) };
+  for (const init of [{}, write]) {
+    expect((await fetch(day, { ...init, headers: { ...json, cookie } })).status).toBe(403);
+    expect((await fetch(listener + wallRoutes.catalog, { ...init, headers: { ...json, ...wall, cookie } })).status).toBe(404);
+  }
+  expect(await readDay()).toEqual(before);
+  expect((await fetch(day, { ...write, headers: json })).status).toBe(200);
+  expect(await readDay()).toMatchObject({ revision: before.revision + 1, records: [{ id: "P1" }] });
 });

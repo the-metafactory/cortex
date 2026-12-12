@@ -8,6 +8,7 @@ import { base32Decode, hotp, totpStep } from "../../../common/step-up/totp";
 import { STEP_UP_HEADER } from "../api/step-up-mfa";
 import { loadConfig } from "../config";
 import { initDatabase } from "../db/init";
+import type { DeskOptions } from "../desk/compose";
 import { startServer } from "../server";
 
 function upgradeStatus(day: string, route: string, origin: string) {
@@ -36,7 +37,7 @@ function upgradeStatus(day: string, route: string, origin: string) {
   });
 }
 
-export function wallRig() {
+export function wallRig(desk?: DeskOptions) {
   const dir = mkdtempSync(join(tmpdir(), "wall-mc-"));
   const secretPath = join(dir, "enrollment.json");
   const path = join(dir, "mission-control.yaml");
@@ -50,7 +51,7 @@ export function wallRig() {
     }));
     const config = loadConfig(path);
     const db = initDatabase(config.db.path);
-    const ctx = startServer(config, db);
+    const ctx = startServer(config, db, { desk });
     const origin = ctx.wallOrigin;
     if (!origin) throw new Error("Display listener missing");
     return { origin, day: `http://127.0.0.1:${ctx.port}`, close() { ctx.stop(true); db.close(); } };
