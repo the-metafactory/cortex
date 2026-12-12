@@ -2,14 +2,13 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { appendObservation, observe, wallHistory, type History } from "./wall-observations";
+import { membership, observationStore, sharing, somaId } from "./wall-history";
+import { appendObservation, observe } from "./wall-observations";
 import { comparisonPeriod, strategicReadings } from "./wall-readings";
-import { projectWall, wallId } from "./wall-audience";
+import { projectWall } from "./wall-audience";
 import { readWallSoma, type WallSomaOptions } from "./wall-soma";
 
-const sharing = z.array(z.enum(["public", "office"])).max(2);
 const projectId = z.string().regex(/^P[A-Za-z0-9_-]{1,127}$/);
-const somaId = z.string().regex(/^[MG]\d{1,127}$/);
 const project = z.strictObject({
   id: projectId, title: z.string().trim().min(1).max(512),
   lifecycle: z.enum(["draft", "active", "paused", "completed", "archived"]),
@@ -19,16 +18,12 @@ const endpoints = { from: z.union([projectId, somaId]), to: somaId };
 const assignment = {
   ...endpoints, primary: z.boolean(), weight: z.number().nonnegative().optional(), share: sharing,
 };
-const membership = { id: wallId, goal: somaId, share: sharing };
 const relationships = z.strictObject({
-  history: wallHistory.default([]),
-  memberships: z.array(z.strictObject({ ...membership, fingerprint: z.string() })).default([]),
   assignments: z.array(z.strictObject(assignment)),
   publications: z.array(z.strictObject({ id: somaId, fingerprint: z.string(), share: sharing })),
 });
 const registry = z.strictObject({
   revision: z.int().nonnegative(),
-  projectHistory: wallHistory.default([]),
   projects: z.array(project),
   sources: z.record(z.string().regex(/^[a-f0-9]{64}$/), relationships),
 });
@@ -44,7 +39,7 @@ export const catalogEdit = z.strictObject({
     z.strictObject({ op: z.literal("remove"), ...endpoints }),
   ]),
 });
-type State = z.infer<typeof relationships> & { projectHistory: History; projects: z.infer<typeof project>[] };
+type State = z.infer<typeof relationships> & ReturnType<ReturnType<typeof observationStore>["load"]> & { projects: z.infer<typeof project>[] };
 type Source = Awaited<ReturnType<typeof readWallSoma>>;
 type Edge = Source["links"][number];
 type Change = z.infer<typeof catalogEdit>["change"];
@@ -152,7 +147,7 @@ export function projectWallCatalog(authority: unknown, input: Catalog, now: numb
   const history = visible.audience === "personal" ? input.history.filter(row => ids.has(row.id)) : [];
   const strategy = strategicReadings(allowed, history, now, period.data);
   const measurements = input.coverage.goals === "unavailable" ? "unavailable" as const
-    : strategy.measurements.some(row => row.state === "unavailable") ? "partial" as const : "ready" as const;
+    : strategy.measurements.some(row => row.available === false) ? "partial" as const : "ready" as const;
   return {
     coverage: { ...input.coverage, measurements },
     ...strategy,
@@ -171,10 +166,13 @@ export async function wallCatalog(db: Database, principal: string, options: Wall
   const principalHash = digest(principal.trim().toLowerCase());
   const scope = digest(home ? resolve(home) : null);
   db.run("CREATE TABLE IF NOT EXISTS wall_catalog (principal_hash TEXT PRIMARY KEY, body TEXT NOT NULL)");
+  const observations = observationStore(db, principalHash, scope);
   return db.transaction(() => {
     const result = db.query<{ body: string }, [string]>("SELECT body FROM wall_catalog WHERE principal_hash = ?").get(principalHash);
     const stored = registry.parse(result ? JSON.parse(result.body) : { revision: 0, projects: [], sources: {} });
-    const state: State = { projects: stored.projects, projectHistory: stored.projectHistory, ...(stored.sources[scope] ?? { memberships: [], history: [], assignments: [], publications: [] }) };
+    const state: State = {
+      projects: stored.projects, ...observations.load(), ...(stored.sources[scope] ?? { assignments: [], publications: [] }),
+    };
     const version = () => digest([principalHash, scope, stored.revision, source]);
     if (edit) {
       if (edit.expectedVersion !== version()) return { error: "stale" as const };
@@ -185,8 +183,10 @@ export async function wallCatalog(db: Database, principal: string, options: Wall
       if (!apply(state, source, change, fingerprints)) return { error: "invalid-relationship" as const };
       stored.revision++;
       stored.projects = state.projects;
-      stored.projectHistory = state.projectHistory;
-      stored.sources[scope] = { memberships: state.memberships, history: state.history, assignments: state.assignments, publications: state.publications };
+      if (change.op === "observe") observations.append(change, stored.revision);
+      else if (change.op === "publish-metric") {
+        state.memberships = observations.publish(change.id, state.memberships);
+      } else stored.sources[scope] = { assignments: state.assignments, publications: state.publications };
       db.run("INSERT INTO wall_catalog(principal_hash, body) VALUES (?, ?) ON CONFLICT(principal_hash) DO UPDATE SET body=excluded.body", [principalHash, JSON.stringify(stored)]);
     }
     return { ...catalog(state, source, fingerprints), version: version(), revision: stored.revision, assignments: state.assignments,

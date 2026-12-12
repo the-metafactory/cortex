@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { join } from "node:path";
 import { cp } from "node:fs/promises";
 import { projectChange, publishChange } from "../fixtures/wall-catalog";
 import { at, clock, metric, readingFixture, rule, sample } from "../fixtures/wall-readings";
@@ -158,4 +160,64 @@ test("explicit measurement membership needs a released goal and reveals only a f
   expect(office()).toEqual(released);
   await rig.edit({ ...membership, share: [] });
   expect(office().measurements).toEqual([]);
+});
+
+test("thresholds compare the exact decimal boundary and the adjacent breach in each direction", async () => {
+  for (const [direction, threshold, boundary, breach, age] of [
+    ["lower", 0.7, 0.8, 0.8000000000000002, 3],
+    ["higher", 0.4, 0.3, 0.29999999999999993, 1],
+  ] as const) {
+    await rig.observe({ ...metric, direction, sensor: { name: "service", freshHours: 5 } });
+    await rig.observe({ ...rule, rule: { ...rule.rule, id: direction, threshold, tolerance: 0.1, graceHours: 0 } });
+    await rig.observe(sample(age, boundary));
+    expect(rig.fresh().signal).toBeUndefined();
+    await rig.observe(sample(age - 1, breach));
+    expect(rig.fresh().signal).toBe("at-risk");
+    expect(rig.snapshot().rules[0]?.condition).toBe((direction === "lower" ? "Above " : "Below ") + String(boundary) + " min");
+  }
+});
+
+test("outage and recovery are independent of a missing first measurement", async () => {
+  await rig.observe(metric);
+  const availability = { type: "availability", measurement: "latency" };
+  await rig.observe({ ...availability, available: false, at: at(1) });
+  expect(rig.snapshot().measurements[0]).toMatchObject({ state: "never-measured", available: false });
+  expect(rig.snapshot().coverage.measurements).toBe("partial");
+  await rig.observe({ ...availability, available: true, at: at(0) });
+  expect(rig.snapshot().measurements[0]).toMatchObject({ state: "never-measured", available: true });
+  expect(rig.snapshot().coverage.measurements).toBe("ready");
+});
+
+test("observations append separately from the rollback-compatible registry and share its edit revision", async () => {
+  await rig.edit(projectChange("P1"));
+  await rig.edit(publishChange("G1"));
+  await rig.observe({ type: "review", at: at(1) }, "P1");
+  await rig.observe(metric);
+  const stale = rig.current().version;
+  using db = new Database(join(rig.root, "mc.db"));
+  const registry = () => {
+    const row = db.query<{ body: string }, []>("SELECT body FROM wall_catalog").get();
+    return JSON.parse(row?.body ?? "null") as { revision: number; sources: Record<string, unknown> };
+  };
+  const initial = registry();
+  expect(Object.keys(initial).sort()).toEqual(["projects", "revision", "sources"]);
+  expect(Object.values(initial.sources)).toEqual([{ assignments: [], publications: [expect.anything()] }]);
+  db.run("CREATE TRIGGER no_update BEFORE UPDATE ON wall_observations BEGIN SELECT RAISE(ABORT, 'update'); END");
+  db.run("CREATE TRIGGER no_delete BEFORE DELETE ON wall_observations BEGIN SELECT RAISE(ABORT, 'delete'); END");
+  await rig.observe(sample(1, 12));
+  await rig.edit({ op: "publish-metric", id: "latency", goal: "G1", share: ["office"] });
+  expect(registry()).toEqual({ ...initial, revision: initial.revision + 2 });
+  expect((await rig.request({ expectedVersion: stale, change: projectChange("P2") })).status).toBe(409);
+  expect(db.query("SELECT revision FROM wall_observations ORDER BY revision").all()).toEqual([
+    { revision: 3 }, { revision: 4 }, { revision: 5 },
+  ]);
+  const copy = rig.home + "-copy";
+  await cp(rig.home, copy, { recursive: true });
+  rig.restart(undefined, copy);
+  const other = await rig.view();
+  expect(other.history.map(row => row.id)).toEqual(["P1"]);
+  expect(other.memberships).toEqual([]);
+  expect((await rig.request({ expectedVersion: other.version, change: { op: "delete", id: "P1" } })).status).toBe(409);
+  rig.restart();
+  expect(await rig.view()).toEqual(rig.current());
 });

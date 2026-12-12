@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ruleLimit } from "./wall-limit";
 import { metricEvents, reviewStatus, type History, type Sample } from "./wall-observations";
 
 export const comparisonPeriod = z.enum(["baseline", "previous-week", "previous-month"]);
@@ -33,30 +34,30 @@ function compare(metric: Metric, period: Period, samples: Sample[], latest: Samp
 
 function evaluate(metric: Metric, rule: Rule, samples: Sample[], now: number, freshness: number, since: number) {
   const lower = metric.direction === "lower";
-  const limit = lower ? rule.threshold + rule.tolerance : rule.threshold - rule.tolerance;
-  const condition = (lower ? "Above " : "Below ") + String(limit) + " " + rule.unit;
+  const limit = ruleLimit(rule.threshold, rule.tolerance, lower);
+  const condition = (lower ? "Above " : "Below ") + limit.text + " " + rule.unit;
   let start = now;
   for (const sample of samples.toReversed()) {
     const at = Date.parse(sample.at);
     if (at < since || start - at > freshness || sample.unit !== rule.unit ||
-      !(lower ? sample.value > limit : sample.value < limit)) break;
+      !limit.breached(sample.value)) break;
     start = at;
     if (now - start >= rule.graceHours * hour) return { ...rule, condition, measurement: metric.measurement, approved: true as const };
   }
   return undefined;
 }
 
-function reading(goal: string, events: Event[], metric: Metric, now: number, period: Period, assessment: string) {
+function reading(goal: string, rows: Event[], metric: Metric, now: number, period: Period, assessment: string) {
   const { measurement: id, direction, sensor } = metric;
-  const rows = events.filter(event => event.measurement === id);
   const samples = rows.filter(row => row.type === "sample").filter(row => Date.parse(row.at) <= now)
     .map(({ value, unit, at }) => ({ value, unit, at })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const last = samples.at(-1);
   const availability = rows.filter(row => row.type === "availability").filter(row => Date.parse(row.at) <= now);
   const freshness = sensor ? (sensor.overrideHours ?? sensor.freshHours) * hour : Infinity;
-  const base = { id, goal, direction, source: sensor?.name ?? "manual" };
-  if (availability.at(-1)?.available === false) return { value: { ...base, state: "unavailable" as const, last } };
+  const available = availability.at(-1)?.available;
+  const base = { id, goal, direction, source: sensor?.name ?? "manual", available };
   if (!last) return { value: { ...base, state: "never-measured" as const } };
+  if (available === false) return { value: { ...base, state: "unavailable" as const, last } };
   if (now - Date.parse(last.at) > freshness) return { value: { ...base, state: "stale" as const, last } };
   const approved = rows.findLast(row => row.type === "rule" || (row.type === "metric" && row.direction !== direction));
   const outage = availability.findLastIndex(row => !row.available);
@@ -73,13 +74,17 @@ function reading(goal: string, events: Event[], metric: Metric, now: number, per
 }
 
 export function strategicReadings<T extends { id: string }>(records: T[], history: History, now: number, period: Period) {
+  const byRecord = Map.groupBy(history, row => row.id);
   const rows = records.map(record => {
     const id = record.id;
-    const inputs = history.filter(row => row.id === id).map(row => row.input);
+    const inputs = byRecord.get(id)?.map(row => row.input) ?? [];
     const status = reviewStatus(id, inputs, now);
-    const events = metricEvents(inputs);
-    const metrics = new Map(events.filter(row => row.type === "metric").map(row => [row.measurement, row]));
-    const readings = Array.from(metrics.values(), metric => reading(id, events, metric, now, period, status.assessment));
+    const groups = Map.groupBy(metricEvents(inputs), input => input.measurement);
+    const readings = Array.from(groups.values(), events => {
+      const metric = events.findLast(event => event.type === "metric");
+      if (!metric) throw new Error("Missing Wall metric definition");
+      return reading(id, events, metric, now, period, status.assessment);
+    });
     return { record: { ...record, ...status }, readings };
   });
   const all = rows.flatMap(row => row.readings);
