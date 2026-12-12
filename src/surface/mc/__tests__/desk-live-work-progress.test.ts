@@ -163,7 +163,21 @@ hooks:
       activity: privatePath, transcript, command,
       progress: { ...claim, transcript },
     } as const;
+    const socketUrl = new URL("/ws/desk/live-work", link);
+    socketUrl.protocol = "ws:";
+    const socket = new WebSocket(socketUrl);
+    const opened = await new Promise<boolean>(resolve => {
+      socket.addEventListener("open", () => resolve(true), { once: true });
+      socket.addEventListener("error", () => resolve(false), { once: true });
+    });
+    expect(opened).toBe(true);
+    const nextFrame = () => new Promise<unknown>(resolve => {
+      socket.addEventListener("message", (event: MessageEvent<unknown>) => resolve(event.data), { once: true });
+    });
+    const changed = '{"type":"desk.live-work.changed","version":1}';
+    const releaseFrame = nextFrame();
     publish({ state: "ready", observations: [observed] });
+    expect(await releaseFrame).toBe(changed);
     const response = await fetch(link);
     expect(response.status).toBe(200);
     const raw = await response.text();
@@ -182,10 +196,12 @@ hooks:
     }
 
     revoked = true;
+    const withdrawnFrame = nextFrame();
+    projection.invalidateProgress();
+    expect(await withdrawnFrame).toBe(changed);
     const afterRevocation = await fetch(link).then(result => result.json()) as LiveWorkSnapshot;
     expect(afterRevocation.runs[0]?.criteria).toBeUndefined();
     expect(afterRevocation.runs[0]?.phase).toBe("Verify");
-    projection.invalidateProgress();
     publish({ state: "ready", observations: [observed] });
     const withdrawn = await fetch(link).then(result => result.json()) as LiveWorkSnapshot;
     expect(withdrawn.runs[0]?.criteria).toBeUndefined();

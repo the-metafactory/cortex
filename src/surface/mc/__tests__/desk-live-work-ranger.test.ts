@@ -332,6 +332,37 @@ hooks:
     expect(requests).toBe(0);
   });
 
+  it("polls Ranger for a scoped subscriber before any HTTP snapshot and stops when it closes", async () => {
+    await start();
+    const wall = new WebSocket(`ws://127.0.0.1:${mc?.port}/ws/desk/live-work`);
+    const frames: string[] = [];
+    wall.addEventListener("message", (event: MessageEvent<unknown>) => frames.push(String(event.data)));
+    const waitForFrames = async (count: number) => {
+      const deadline = performance.now() + 5_000;
+      while (frames.length < count && performance.now() < deadline) await Bun.sleep(10);
+      expect(frames).toEqual(Array<string>(count).fill('{"type":"desk.live-work.changed","version":1}'));
+    };
+    try {
+      await waitForFrames(1);
+      expect(requests).toBe(1);
+      body.refreshError = "Fixture outage";
+      await waitForFrames(2);
+      expect(requests).toBe(2);
+      expect(coverage(await snapshot())).toBe("unavailable");
+    } finally {
+      if (wall.readyState !== WebSocket.CLOSED) {
+        const closed = new Promise<void>(resolve => {
+          wall.addEventListener("close", () => resolve(), { once: true });
+        });
+        wall.close();
+        await closed;
+      }
+    }
+    const requestsOnClose = requests;
+    await Bun.sleep(2_100);
+    expect(requests).toBe(requestsOnClose);
+  });
+
   it("binds the unpartitioned local feed to its own principal", async () => {
     await start();
     const other = await get(undefined, { headers: { "cf-access-authenticated-user-email": OTHER } });

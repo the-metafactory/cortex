@@ -31,6 +31,7 @@ export const WS_PROTOCOL_VERSION = 2;
 // Data attached to each WebSocket connection
 export interface WsData {
   clientId: string;
+  liveWorkPrincipal?: string;
 }
 
 // Server → client messages

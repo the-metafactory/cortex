@@ -12,7 +12,7 @@ import { WaitingTasks } from "./desk/sources/waiting";
 import { handleDeskMyDay } from "./api/desk-my-day";
 import { handleDeskCalendars } from "./api/desk-calendars";
 import { DESK_ADAPTER_ASSET_PATH, handleDeskAdapterAssets, type AdapterAssetAccess } from "./api/desk-adapter-assets";
-import { DESK_CONNECTIONS_PATH, handleDeskConnections, type ConnectionSetupAccess } from "./api/desk-connections";
+import { DESK_CONNECTIONS_PATH, handleDeskConnections, stackPrincipalOf, type ConnectionSetupAccess } from "./api/desk-connections";
 import type { GraphScopeAccess } from "./api/desk-graph-repositories";
 import { handleDeskRoutines } from "./api/desk-routines";
 import { handleDeskFlows } from "./api/desk-flows";
@@ -32,6 +32,7 @@ import type { Config } from "./types";
 import type { WsData } from "./ws/types";
 import { WS_PROTOCOL_VERSION } from "./ws/types";
 import { WsClientRegistry } from "./ws/client-registry";
+import { DESK_LIVE_WORK_SOCKET_PATH, DeskLiveWorkSubscribers, type RefreshLiveWork } from "./ws/desk-live-work";
 import { generateId } from "./db/events";
 import type { ApiDeps } from "./api/handlers";
 import type { MaybeNotifyDeps } from "./notifications";
@@ -259,6 +260,7 @@ export interface ServerContext {
   server: Server<WsData>;
   port: number;
   wsRegistry: WsClientRegistry;
+  notifyLiveWorkChange(principal: string): void;
   stop: (closeActive?: boolean) => void;
 }
 
@@ -296,6 +298,7 @@ export interface MissionControlViews {
   balanceSurfaces?: BalanceSurfaceAccess;
   flowSurfaces?: FlowSurfaceAccess;
   liveWork?: LiveWorkAccess;
+  refreshLiveWork?: RefreshLiveWork;
   drafts?: DeskDraftAccess;
   graphDrafts?: GraphDraftSetup;
   balanceDrafts?: BalanceDraftSetup;
@@ -329,6 +332,7 @@ export function startServer(
     : options.flowDrafts ? deskFlowDraftEditor(options.flowDrafts.host, options.flowDrafts.deps, options.flowDrafts.options) : undefined;
   if (editor) options = { ...options, drafts: () => editor };
   const wsRegistry = new WsClientRegistry();
+  const liveWorkSubscribers = new DeskLiveWorkSubscribers(options.refreshLiveWork);
   const deskLedger = new HandledLedger();
   const deskClientMail = options.desk ? new ClientMailLog({ db, config: options.desk.mailActions, ledger: deskLedger, run: spawnWithStdin, now: Date.now, retentionDays: options.desk.mailLog?.retentionDays ?? DEFAULT_MAIL_LOG_RETENTION_DAYS }) : undefined;
   const deskMailRules: MailRuleLoop | undefined = options.desk
@@ -347,6 +351,7 @@ export function startServer(
   const conversationHost = options.conversations?.();
   if (conversationHost?.state === "ready") void conversationHost.host.attachSources(conversationSources({ db, ...(options.lifecycles ? { lifecycles: options.lifecycles } : {}), desk: () => deskRuntime.options, deskItems: () => currentDayItems(db, deskRuntime, deskVigil(options)), listedMail: key => findListedMail(deskRuntime.sourceCache?.cached() ?? [], key), lookupMail: key => resolveListedMail(deskRuntime.sourceCache?.cached() ?? [], key), ledger: deskRuntime.ledger }));
   const maxClients = config.ws.maxClients;
+  const websocketClientCount = () => wsRegistry.size + liveWorkSubscribers.size;
 
   const isLoopback = isLoopbackBind(config.hostname);
   const cfAccess = config.cfAccess;
@@ -434,14 +439,25 @@ export function startServer(
         return handleResult(db, url.pathname.slice(prefix.length), options.results, directory);
       }
 
-      if (req.method === "GET" && url.pathname === "/ws") {
-        if (maxClients > 0 && wsRegistry.size >= maxClients) {
+      const liveWorkSocket = url.pathname === DESK_LIVE_WORK_SOCKET_PATH;
+      if (req.method === "GET" && (liveWorkSocket || url.pathname === "/ws")) {
+        let liveWorkPrincipal: string | undefined;
+        if (liveWorkSocket) {
+          const origin = req.headers.get("origin");
+          if (!guard.isLoopback || (origin !== null && origin !== url.origin)) {
+            return new Response("Forbidden", { status: 403 });
+          }
+          const principal = await stackPrincipalOf(req, guard, "Only this stack's principal can subscribe to Live work.");
+          if (principal instanceof Response) return principal;
+          liveWorkPrincipal = principal.trim().toLowerCase();
+        }
+        if (maxClients > 0 && websocketClientCount() >= maxClients) {
           return new Response("Too many WebSocket clients", { status: 503 });
         }
 
         const clientId = generateId();
         const upgraded = server.upgrade(req, {
-          data: { clientId },
+          data: { clientId, ...(liveWorkPrincipal !== undefined ? { liveWorkPrincipal } : {}) },
         });
         if (!upgraded) {
           return new Response("WebSocket upgrade failed", { status: 400 });
@@ -454,7 +470,7 @@ export function startServer(
           status: options.degraded !== undefined ? "degraded" : "ok",
           version: VERSION,
           uptime: Math.floor((Date.now() - startTime) / 1000),
-          wsClients: wsRegistry.size,
+          wsClients: websocketClientCount(),
           ...(options.degraded !== undefined && { degraded: options.degraded }),
         };
         return Response.json(body);
@@ -533,6 +549,10 @@ export function startServer(
       maxPayloadLength: config.ws.maxPayloadLength,
 
       open(ws: ServerWebSocket<WsData>) {
+        if (ws.data.liveWorkPrincipal !== undefined) {
+          liveWorkSubscribers.add(ws.data.liveWorkPrincipal, ws);
+          return;
+        }
         wsRegistry.add(ws);
         ws.send(
           JSON.stringify({
@@ -545,6 +565,7 @@ export function startServer(
       },
 
       message(ws: ServerWebSocket<WsData>, msg: string | Buffer) {
+        if (ws.data.liveWorkPrincipal !== undefined) return;
         const raw = typeof msg === "string" ? msg : msg.toString();
 
         let parsed: unknown;
@@ -592,6 +613,10 @@ export function startServer(
       },
 
       close(ws: ServerWebSocket<WsData>) {
+        if (ws.data.liveWorkPrincipal !== undefined) {
+          liveWorkSubscribers.remove(ws.data.liveWorkPrincipal, ws);
+          return;
+        }
         wsRegistry.remove(ws);
       },
     },
@@ -616,12 +641,16 @@ export function startServer(
 
   const stop = (closeActive = false) => {
     clearInterval(pingInterval);
+    liveWorkSubscribers.stop();
     deskPushes?.stop();
     deskRuntime.autonomy?.stop();
     void server.stop(closeActive);
   };
 
-  return { server, port: server.port ?? config.port, wsRegistry, stop };
+  return {
+    server, port: server.port ?? config.port, wsRegistry, stop,
+    notifyLiveWorkChange: principal => { liveWorkSubscribers.notify(principal.trim().toLowerCase()); },
+  };
 }
 
 async function handleApi(
