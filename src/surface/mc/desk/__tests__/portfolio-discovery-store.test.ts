@@ -207,16 +207,16 @@ test("a stale operation conflicts before loading observations, while reads valid
   expect(() => discoveryView(db, context)).toThrow("Incomplete discovery observations");
 });
 
+const film = { id: "Pfilm", title: "Film", lifecycle: "active" as const, parent: null, contributesTo: [],
+  addGoals: [], excludeGoals: [], effectiveGoals: [] };
+const catalog = {
+  version: "catalog", revision: 1, records: [], links: [], assignments: [], publications: [], memberships: [], history: [],
+  coverage: { goals: "ready" as const, projects: "ready" as const, missions: "ready" as const },
+};
+
 test("a disabled source removes all dependent progress, history and replay even after re-enabling", async () => {
   using db = fixture();
-  const projects = [{
-    id: "Pfilm", lifecycle: "active" as const, title: "Film", parent: null, contributesTo: [],
-    addGoals: [], excludeGoals: [], effectiveGoals: [],
-  }];
-  const catalog = {
-    version: "catalog", revision: 1, records: [], links: [], assignments: [], publications: [], memberships: [], history: [],
-    coverage: { goals: "ready" as const, projects: "ready" as const, missions: "ready" as const },
-  };
+  const projects = [film];
   const withHealth = { ...context, projects, health: { days: 1, projects, catalog } };
   const read = () => discoveryView(db, withHealth);
   const sendApproved = (action: PortfolioDiscoveryRequest["action"], key: string = crypto.randomUUID(),
@@ -250,12 +250,7 @@ test("a disabled source removes all dependent progress, history and replay even 
 
 test("adding a parent keeps prior readings and tracks membership without changing the discovery format", async () => {
   using db = fixture();
-  const row = { id: "Pfilm", title: "Film", lifecycle: "active" as const, parent: null, contributesTo: [],
-    addGoals: [], excludeGoals: [], effectiveGoals: [] };
-  const catalog = {
-    version: "catalog", revision: 1, records: [], links: [], assignments: [], publications: [], memberships: [], history: [],
-    coverage: { goals: "ready" as const, projects: "ready" as const, missions: "ready" as const },
-  };
+  const row = film;
   const capture = (projects: (Omit<typeof row, "parent"> & { parent: string | null })[], at: number) => {
     const ctx = { ...context, projects, health: { days: 1, projects, catalog } };
     const expectedVersion = discoveryView(db, ctx).discovery.version;
