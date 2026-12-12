@@ -1,0 +1,63 @@
+import { realpath } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
+import { z } from "zod";
+import { runCommand } from "../common/spawn";
+import type { DeskOptions } from "./compose";
+
+const coverage = z.enum(["ready", "unavailable"]);
+const goalId = z.string().regex(/^G\d{1,127}$/);
+const missionId = z.string().regex(/^M\d{1,127}$/);
+const fields = {
+  title: z.string().trim().min(1).regex(/^[^\r\n]+$/),
+  source: z.literal("soma"),
+};
+const record = z.discriminatedUnion("kind", [
+  z.strictObject({ ...fields, id: missionId, kind: z.literal("mission"), lifecycle: z.literal("unknown") }),
+  z.strictObject({
+    ...fields, id: goalId, kind: z.literal("goal"),
+    lifecycle: z.enum(["draft", "active", "paused", "achieved", "dropped"]),
+  }),
+]);
+const catalog = z.strictObject({
+  version: z.literal(1),
+  coverage: z.strictObject({ missions: coverage, goals: coverage }),
+  records: z.array(record).max(2048),
+  links: z.array(z.strictObject({ from: goalId, to: missionId })),
+}).refine(result => {
+  const ids = new Set<string>();
+  const edges = new Set<string>();
+  const counts = { mission: 0, goal: 0 };
+  for (const row of result.records) {
+    if (result.coverage[row.kind === "mission" ? "missions" : "goals"] !== "ready" || ids.has(row.id)) return false;
+    if (++counts[row.kind] > 1024) return false;
+    ids.add(row.id);
+  }
+  for (const { from, to } of result.links) {
+    const key = from + "/" + to;
+    if (!ids.has(from) || !ids.has(to) || edges.has(key)) return false;
+    edges.add(key);
+  }
+  return true;
+});
+
+type Source = z.infer<typeof catalog>;
+const unavailable = (): Source => ({
+  version: 1, coverage: { missions: "unavailable", goals: "unavailable" }, records: [], links: [],
+});
+
+export type WallSomaOptions = Pick<DeskOptions, "catalogHome" | "somaBin">;
+
+export async function readWallSoma({ catalogHome, somaBin }: WallSomaOptions = {}): Promise<Source> {
+  if (!catalogHome || !isAbsolute(catalogHome) || !somaBin) return unavailable();
+  try {
+    const home = resolve(catalogHome);
+    if (await realpath(catalogHome) !== home) return unavailable();
+    const result = await runCommand([somaBin, "goal", "catalog", "--wording", "--soma-home", home],
+      3000, undefined, undefined, true, { maxOutputBytes: 1024 * 1024 });
+    if (result.code !== 0 || result.signal !== null) return unavailable();
+    return catalog.parse(JSON.parse(result.stdout));
+  } catch (error) {
+    if (error instanceof Error) return unavailable();
+    throw error;
+  }
+}

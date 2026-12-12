@@ -1,6 +1,7 @@
 import { wallRoutes } from "./api/wall-routes";
 import { displayRequest, manageDisplays, startWall } from "./api/wall";
 import { DESK_LIVE_WORK_PATH, DESK_PLACEMENT_PATH } from "../../desk-api/routes";
+import { handleWallCatalog } from "./api/wall-catalog";
 import { handleDeskLiveWork, handleDeskPlacement, type PlacementAccess } from "./api/desk-live-work";
 import type { LiveWorkAccess } from "./desk/live-work";
 import { handleDeskAdapterFrames, type AdapterFrameAccess } from "./api/desk-adapter-frames";
@@ -696,6 +697,7 @@ async function handleApi(
   if (pathname === "/api/conversations" || pathname.startsWith("/api/conversations/")) return handleConversations(req, url, guard, conversations, { db, runtime: desk });
 
   if (pathname === DESK_PLACEMENT_PATH) return handleDeskPlacement(req, guard, views.placement);
+  if (pathname === wallRoutes.catalog) return handleWallCatalog(req, guard, db, desk?.options);
   if (pathname === DESK_LIVE_WORK_PATH) return handleDeskLiveWork(req, guard, views.liveWork);
 
   if (pathname === DESK_BALANCE_READ_PATH) return handleDeskBalanceRead(req, guard, views.balanceConnection);
