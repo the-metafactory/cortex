@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.10.0";
+export declare const DESK_API_VERSION = "2.11.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2783,6 +2783,62 @@ export interface WallOperational {
 	liveWork: LiveWorkSnapshot | null;
 	placement: PlacementSnapshot | null;
 }
+export interface HealthPreference {
+	project: string;
+	thresholds: {
+		minimumProgress: number;
+		maxIdleDays: number;
+		maxBlockers: number;
+		graceDays: number;
+		minimumGoalShare: number;
+	};
+	milestoneDueAt: number | null;
+	lastActivityAt: number | null;
+	blockers: number | null;
+}
+export type HealthStatus = "on-track" | "at-risk" | "off-track" | "unknown";
+export interface ProjectHealth {
+	id: string;
+	status: HealthStatus;
+	progress: number | null;
+	signals: {
+		kind: "progress" | "activity" | "blockers" | "milestone" | "goals";
+		status: HealthStatus;
+		value: number | null;
+		threshold: number;
+	}[];
+}
+export interface PortfolioHealth {
+	preferences: HealthPreference[];
+	current: ProjectHealth[];
+	rollups: {
+		id: string;
+		total: number;
+		completed: number;
+		unknown: number;
+		progress: number | null;
+	}[] | null;
+	events: {
+		at: number;
+		requestId: string;
+		kind: "refresh" | "rule" | "override" | "review" | "health";
+		membershipChanged: string[];
+	}[];
+	history: {
+		at: number;
+		projects: ProjectHealth[];
+	}[];
+	comparison: {
+		from: number;
+		to: number;
+		changes: {
+			id: string;
+			before: HealthStatus;
+			after: HealthStatus;
+			delta: number | null;
+		}[];
+	} | null;
+}
 export interface DiscoveryRule {
 	source: string;
 	project: string;
@@ -2834,6 +2890,9 @@ export interface PortfolioDiscoveryRequest {
 	expectedVersion: string;
 	approved: true;
 	action: {
+		kind: "health";
+		preference: HealthPreference;
+	} | {
 		kind: "refresh";
 		repositories: string[];
 		desk: boolean;
@@ -2855,6 +2914,7 @@ export interface PortfolioDiscoveryRequest {
 	};
 }
 export interface PortfolioDiscoveryResponse {
+	health?: PortfolioHealth;
 	receipt: {
 		requestId: string;
 		at: number;
@@ -3035,6 +3095,7 @@ export interface WallCatalog {
 		};
 		work?: PortfolioWork[] | null;
 		discovery?: PortfolioDiscovery;
+		health?: PortfolioHealth;
 	};
 	reviewSchedules?: WallReviewSchedule[];
 	version: string;

@@ -206,3 +206,44 @@ test("a stale operation conflicts before loading observations, while reads valid
   expect(await send(db, refresh, undefined, version)).toEqual({ error: "conflict" });
   expect(() => discoveryView(db, context)).toThrow("Incomplete discovery observations");
 });
+
+test("a disabled source removes all dependent progress, history and replay even after re-enabling", async () => {
+  using db = fixture();
+  const projects = [{
+    id: "Pfilm", lifecycle: "active" as const, title: "Film", parent: null, contributesTo: [],
+    addGoals: [], excludeGoals: [], effectiveGoals: [],
+  }];
+  const catalog = {
+    version: "catalog", revision: 1, records: [], links: [], assignments: [], publications: [], memberships: [], history: [],
+    coverage: { goals: "ready" as const, projects: "ready" as const, missions: "ready" as const },
+  };
+  const withHealth = { ...context, projects, health: { days: 1, projects, catalog } };
+  const read = () => discoveryView(db, withHealth);
+  const sendApproved = (action: PortfolioDiscoveryRequest["action"], key: string = crypto.randomUUID(),
+    version = read().discovery.version) => submitDiscovery(db, withHealth, { approved: true, action, expectedVersion: version }, key, 100, run);
+  const approval = {
+    kind: "health" as const, preference: {
+      project: "Pfilm", milestoneDueAt: 1, blockers: 0, lastActivityAt: 200,
+      thresholds: { minimumProgress: 0.8, maxIdleDays: 2, maxBlockers: 0, graceDays: 1, minimumGoalShare: 1 },
+    },
+  };
+  expect(await send(db, approval)).toEqual({ error: "forbidden" });
+  expect(await sendApproved(approval)).toEqual({ error: "invalid" });
+  expect(read().health?.events).toHaveLength(0);
+  await sendApproved(refresh);
+  const action = { kind: "rule" as const, rule: { source: ref, project: "Pfilm" }, enabled: true };
+  const request = crypto.randomUUID();
+  const version = read().discovery.version;
+  await sendApproved(action, request, version);
+  expect(read().health?.rollups).toMatchObject([{ total: 1, progress: 0 }]);
+  expect(read().health?.events).toHaveLength(2);
+  await sendApproved(action, request, version);
+  expect(read().health?.events).toHaveLength(2);
+  expect(discoveryView(db, context).health).toBeUndefined();
+  const hidden = { rollups: null, history: [], events: [], comparison: null };
+  setGraphRepositoryEnabled(db, ref, false, 2);
+  expect(read().health).toMatchObject(hidden);
+  expect(await sendApproved(action, request, version)).toMatchObject({ health: hidden });
+  setGraphRepositoryEnabled(db, ref, true, 3);
+  expect(read().health).toMatchObject(hidden);
+});

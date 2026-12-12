@@ -1,3 +1,4 @@
+import { healthContext } from "../desk/portfolio-health-view";
 import type { Database } from "bun:sqlite";
 import type { DeskOptions } from "../desk/compose";
 import { discoveryRequest } from "../desk/portfolio-discovery";
@@ -19,7 +20,7 @@ export async function handleDiscovery(req: Request, guard: MutationGuardContext,
     if (catalog.error) return unavailable();
     const portfolio = portfolioFrom(projects, catalog, true);
     if (!portfolio.editor) return unavailable();
-    const result = await submitDiscovery(db, { principal, desk, projects: portfolio.projects }, edit, requestId, Date.now());
+    const result = await submitDiscovery(db, { principal, desk, projects: portfolio.projects, health: healthContext(req, portfolio.projects, catalog) }, edit, requestId, Date.now());
     if (!("error" in result)) return reply(200, result);
     switch (result.error) {
       case "invalid": return fail(400, "Invalid discovery change.");

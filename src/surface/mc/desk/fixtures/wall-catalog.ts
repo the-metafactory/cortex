@@ -1,3 +1,5 @@
+import { DEFAULT_SETTINGS } from "../../../../balance";
+import { saveBalanceState } from "../balance-store";
 import { DESK_PROJECTS_PATH } from "../../../../desk-api/routes";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -67,3 +69,13 @@ export const assignmentChange = (from: string, to: string, primary = true) => ({
   op: "assign", from, to, primary, confirmed: true, weight: 0.5, share: ["office"],
 });
 export const publishChange = (id: string) => ({ op: "publish", id, share: ["office"] });
+
+export function seedDiscoveryTask(db: Parameters<typeof saveBalanceState>[0], done = false) {
+  const row = { title: "Demo", weight: 50, ordering: "parallel" as const };
+  const task = { ...row, id: "entry", done, title: "Review draft", children: [] };
+  saveBalanceState(db, {
+    outline: { ...row, id: "base", children: [{ ...row, id: "area:demo", children: [task] }] },
+    log: [], dayState: null, settings: DEFAULT_SETTINGS, history: { deficits: {}, lastSurfaced: {} },
+  });
+  return task;
+}

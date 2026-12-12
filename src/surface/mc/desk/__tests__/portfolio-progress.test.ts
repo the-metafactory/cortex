@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { unregistered, wallDisplay, wallNow } from "../fixtures/wall-audience";
-import { portfolioProgress } from "../portfolio-progress";
+import { portfolioProgress, privateProgress } from "../portfolio-progress";
 
 const publishedTo = ["personal", "office", "public"];
 const privateOnly = ["personal"];
@@ -120,4 +120,20 @@ test("invalid weights preserve counts and make only weighted progress unknown", 
     activity.links[1] = link("P2", "P0", weight);
     expect(read(activity)).toEqual(read(fixture()));
   }
+});
+
+test("private reading reuses distinct work, weighted children and effective goals without display grants", () => {
+  const projects = [
+    { ...project("P0"), mode: "weighted" as const },
+    { ...project("P1", "P0"), weights: { P0: 1 } },
+    { ...project("P2", "P0", [], []), weights: { P0: 3 } },
+  ];
+  const totals = privateProgress(projects, [{ id: "G1", kind: "goal" }, { id: "M1", kind: "mission" }],
+    [{ from: "G1", to: "M1" }], [
+      { id: "shared", completed: true, projects: ["P1", "P2"] },
+      { id: "excluded", completed: false, projects: ["P2"] },
+    ]);
+  expect(totals?.find(row => row.id === "P0")).toMatchObject({ total: 2, completed: 1, progress: 0.625 });
+  expect(totals?.find(row => row.id === "G1")).toMatchObject({ total: 1, completed: 1, progress: 1 });
+  expect(totals?.find(row => row.id === "M1")).toMatchObject({ total: 1, completed: 1, progress: 1 });
 });

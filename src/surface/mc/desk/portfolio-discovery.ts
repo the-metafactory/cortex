@@ -1,3 +1,4 @@
+import { healthPreference, healthLog } from "./portfolio-health";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { PortfolioDiscovery, PortfolioWork } from "../../../desk-api/wire/portfolio-discovery";
@@ -23,6 +24,7 @@ const timestamp = z.int().nonnegative();
 export const discoveryRequest = z.strictObject({
   expectedVersion: opaque, approved: z.literal(true),
   action: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("health"), preference: healthPreference }),
     z.strictObject({ kind: z.literal("refresh"), repositories: z.array(discoveryRepository).max(4), desk: z.boolean(), more: z.boolean().optional() })
       .refine(value => (value.desk || value.repositories.length > 0) && !(value.desk && value.more)
         && new Set(value.repositories).size === value.repositories.length),
@@ -40,6 +42,7 @@ export const discoveryPage = z.strictObject({
   partial: z.boolean(), rows: z.array(row),
 });
 export const discoveryState = z.strictObject({
+  health: healthLog.optional(),
   sources: z.array(discoveryPage), rules: z.array(rule), overrides: z.array(override),
   decisions: z.array(z.strictObject({ suggestion, ...choice, requestId: z.uuid(), at: timestamp })),
 });

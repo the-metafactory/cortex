@@ -206,3 +206,39 @@ does not grant display access, modify strategic records or schedule work.
 
 Use `bun scripts/probe-portfolio-discovery.ts` for a synthetic HTTP
 check with an isolated home and a stand-in forge.
+
+## Private Portfolio health and comparisons
+
+Include `X-Desk-Health: 1` with both Portfolio and Discovery opt-ins to
+read `portfolio.health`. Values `7` and `30` select a different interval in
+UTC days. Read the discovery version with the same opt-ins before submitting
+an action. Health is available only to the principal in the Day workspace
+when strategic project editing is enabled.
+
+A confirmed discovery request with the health header records one snapshot
+and event. Use the action `{ kind: "health", preference }` to set a project's
+evidence and thresholds. Set `project` to its ID. Enter `lastActivityAt` and
+`milestoneDueAt` in epoch milliseconds and `blockers` as a count. Use null
+for missing inputs. Set `thresholds.minimumProgress` and
+`thresholds.minimumGoalShare` to fractions between zero and one. Set
+`maxIdleDays`, `maxBlockers` and `graceDays` to nonnegative whole numbers.
+
+The current reading shows the evidence and threshold behind each signal.
+An overdue milestone beyond its grace period takes precedence, followed by
+other risks, missing evidence and finally on-track status. A project without
+a preference has unknown health. Goal share measures effective goals with
+no active warnings. Every linked goal needs fresh measurements with matching
+approved rules. Missing evidence makes that share unknown.
+
+Rollups count each distinct work item once per project, goal or mission.
+Unobserved or incomplete sources leave rollups unavailable. Changes to direct
+work membership, canonical parent, additional contributions or effective goals
+appear on the next approved capture. Reads and retries never append history.
+The last 90 captures retain their original evidence and preferences. Changes
+in source authorization or publication scope suppress incompatible history
+before replay. Comparisons use the last captures on the latest observed UTC
+day and the selected prior day. A missing comparison day leaves the result
+null. Progress deltas are differences in fractions.
+
+Run `bun scripts/probe-portfolio-health.ts` to exercise a two-day comparison,
+restart, release revocation and display denial in an isolated home.
