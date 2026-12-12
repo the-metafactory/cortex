@@ -26,7 +26,7 @@ type Status = Map<string, boolean | null>;
 interface Part { progress: number | null; weight?: number }
 type Audience = NonNullable<ReturnType<typeof permittedAudience>>;
 
-function orderedProjects(projects: Project[]) {
+export function orderedProjects(projects: Project[]) {
   const ids = new Set(projects.map(row => row.id));
   if (ids.size !== projects.length) return null;
   const parents = new Map<string, string[]>();

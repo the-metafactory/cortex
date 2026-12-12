@@ -263,3 +263,40 @@ test("review history does not add inaccessible records to schedules during a sou
   expect(offline.reviewSchedules?.map(row => row.id)).toEqual(["M1", "M2", "P1"]);
   expect(offline.reviewSchedules?.map(row => row.id)).toEqual(offline.records.map(row => row.id));
 });
+
+const hierarchyHeader = { "X-Desk-Portfolio": "1" };
+
+async function hierarchy() {
+  const response = await fixture.request(undefined, hierarchyHeader);
+  expect(response.status).toBe(200);
+  return (await response.json() as WallCatalog).portfolio;
+}
+
+test("only an opted-in principal read can see the separate strategic hierarchy", async () => {
+  await goal();
+  const parent = { id: "P1", title: "Garden", lifecycle: "active" as const, parent: null,
+    contributesTo: [], addGoals: ["G1"], excludeGoals: [], effectiveGoals: ["G1"] };
+  const child = { ...parent, id: "P2", parent: "P1", addGoals: [], title: "Seeds" };
+  const answer = (projects: unknown[]) => writeFile(fixture.home + "/projects", JSON.stringify({
+    version: 1, coverage: { projects: "ready" }, projects,
+  }));
+  await answer([parent, child]);
+  expect(await fixture.view()).not.toHaveProperty("portfolio");
+  expect((await fixture.request(undefined, { ...hierarchyHeader, authorization: "Bearer wall1_example" })).status).toBe(403);
+  expect((await fixture.request(undefined, { ...hierarchyHeader, origin: "https://foreign.invalid" })).status).toBe(403);
+  expect(await hierarchy()).toEqual({ status: "ready", projects: [parent, child], work: null });
+  const unavailable = { status: "unavailable" as const, projects: [], work: null };
+  for (const projects of [[parent, parent], [child], [{ ...parent, parent: "P2" }, child],
+    [parent, { ...child, contributesTo: ["P1"] }], [parent, { ...child, effectiveGoals: [] }],
+    [{ ...parent, addGoals: ["G7"], effectiveGoals: ["G7"] }]]) {
+    await answer(projects);
+    expect(await hierarchy()).toEqual(unavailable);
+  }
+  await answer([parent, child]);
+  await apply(projectChange("P1"));
+  expect(await hierarchy()).toEqual(unavailable);
+  await answer([]);
+  expect(await hierarchy()).toEqual({ status: "ready", projects: [], work: null });
+  fixture.restart(undefined, "");
+  expect(await hierarchy()).toEqual(unavailable);
+});

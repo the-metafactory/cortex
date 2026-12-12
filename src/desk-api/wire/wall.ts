@@ -61,7 +61,18 @@ export interface WallReviewSchedule {
   once?: string;
   overdue: boolean;
 }
+interface StrategicProject extends WallProject {
+  parent: string | null;
+  contributesTo: string[];
+  addGoals: string[];
+  excludeGoals: string[];
+  effectiveGoals: string[];
+  mode?: "activity" | "equal" | "weighted";
+  directWeight?: number;
+  weights?: Record<string, number>;
+}
 export interface WallCatalog {
+  portfolio?: { status: WallReady; projects: StrategicProject[]; work: null };
   reviewSchedules?: WallReviewSchedule[];
   version: string;
   revision: number;

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { DeskOptions } from "../desk/compose";
+import { readPortfolio } from "../desk/portfolio-reader";
 import { reviewSchedules } from "../desk/wall-observations";
 import { catalogEdit, wallCatalog } from "../desk/wall-catalog";
 import { fail, notAllowed, reply } from "./conversations";
@@ -27,8 +28,10 @@ export async function handleWallCatalog(req: Request, guard: MutationGuardContex
   try {
     const result = await wallCatalog(db, principal, desk, edit);
     if (result.error) return fail(409, result.error);
-    if (req.headers.get("X-Desk-Wall-Reviews") !== "1") return reply(200, result);
-    return reply(200, { ...result, reviewSchedules: reviewSchedules(result, Date.now()) });
+    const view = req.headers.get("X-Desk-Wall-Reviews") === "1"
+      ? { ...result, reviewSchedules: reviewSchedules(result, Date.now()) } : result;
+    if (req.method !== "GET" || req.headers.get("X-Desk-Portfolio") !== "1") return reply(200, view);
+    return reply(200, { ...view, portfolio: await readPortfolio(desk, result) });
   } catch (error) {
     process.stderr.write(error instanceof Error ? "Wall catalog storage failed\n" : "Wall catalog rejected\n");
     return fail(503, "Catalog unavailable.");

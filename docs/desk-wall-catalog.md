@@ -114,3 +114,23 @@ Exceptions rank critical (missed deadline or off-track), warning (blocked, overd
 Each rollup counts distinct descendant goals, projects and work, even across multiple paths. The global totals count each selected record once. Primary links appear first. Only released explicit direct weights enter the sum. Zero counts, omitted weights have no default, and an overflowing sum is null. No weight is propagated through ancestors or converted to progress.
 
 Use `bun scripts/check-wall-strategy.ts` to compare Public, Office and Personal with a synthetic catalog and fixed clock. The probe compares UTC with Zurich over a daylight saving transition and checks hidden work, a shared project, masked readings and disagreement. The focused test command is `bun run test src/surface/mc/desk/__tests__/wall-`.
+
+## Private strategic hierarchy
+
+On a personal workspace GET, send `X-Desk-Portfolio: 1` to request
+`portfolio` alongside the existing catalog. This can be combined with
+`X-Desk-Wall-Reviews: 1`. Omission means the extension was not requested
+or is unsupported. POST responses and display snapshots omit this field.
+
+The configured Soma command reads `goal projects --wording --soma-home`
+with the same explicit home and output bounds as the goals catalog. A
+ready response carries projects with a single primary parent, additional
+contributions and effective goals. Only the primary parent passes goals
+down. A missing source, malformed hierarchy, unknown goal or ID collision
+with a Desk project yields unavailable status and an empty list. A valid
+empty file with a version and an empty project array yields ready status.
+Work is null until an authoritative work source is connected.
+
+Keep the hierarchy separate from Desk-owned project records. The existing
+catalog version covers Desk edits only. Never use it to authorize a
+strategic edit. No project or sharing change follows from this read.
