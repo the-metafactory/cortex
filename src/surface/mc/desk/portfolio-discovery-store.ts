@@ -17,10 +17,14 @@ type View = Omit<PortfolioDiscoveryResponse, "receipt">;
 type Action = PortfolioDiscoveryRequest["action"];
 interface Rejection { error: "invalid" | "conflict" | "unavailable" | "forbidden" }
 
-function authority(db: Database, context: Context) {
-  const { desk, principal, projects } = context;
+export function portfolioScope({ desk, principal }: Pick<Context, "desk" | "principal">) {
   if (!desk.catalogHome || !principal.trim()) throw new Error("Missing private discovery scope");
-  const scope = discoveryHash([principal.trim().toLowerCase(), resolve(desk.catalogHome)]);
+  return discoveryHash([principal.trim().toLowerCase(), resolve(desk.catalogHome)]);
+}
+
+function authority(db: Database, context: Context) {
+  const { desk, projects } = context;
+  const scope = portfolioScope(context);
   const stored = db.query<{ revision: number }, [string]>(
     "SELECT revision FROM desk_portfolio_discovery WHERE scope = ?",
   ).get(scope);

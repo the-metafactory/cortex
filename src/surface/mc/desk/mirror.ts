@@ -64,13 +64,18 @@ function calendarReview(args: { now: number; week: MirrorWeek; events: MirrorCal
   });
   return { sources: snapshots, areas: [...byArea].map(([id, intervals]) => ({ id, hours: unionDuration(intervals) / 3_600_000 })), withoutDuration, allDay, available: snapshots.some(s => s.status === "snapshot" || s.status === "stale") };
 }
-export function buildWeeklyMirror(args: { now: number; desk: DeskOptions; state: AppState | null; studio: StudioView | null; readings: SourceReading[]; events: MirrorCalendarEvent[]; calendarSources?: string[]; dmarc?: DmarcWeek | null; mail?: MailMirror | null }): WeeklyMirror {
-  const { now, desk, state, studio } = args;
+export function weeklyBalance(now: number, desk: DeskOptions, state: AppState | null) {
   const week = mirrorWeek(now);
   const configured = new Set(desk.areas.map(a => `area:${a.id}`));
   const scoped = state ? { ...state, outline: { ...state.outline, children: state.outline.children.filter(a => configured.has(a.id)) } } : null;
   const events = scoped?.log.filter(e => e.date >= week.from && e.date <= localDay(now)) ?? [];
   const balance = scoped ? completionReview(scoped, events, localDay(now).slice(0, 7)) : null;
+  return { week, scoped, events, balance };
+}
+
+export function buildWeeklyMirror(args: { now: number; desk: DeskOptions; state: AppState | null; studio: StudioView | null; readings: SourceReading[]; events: MirrorCalendarEvent[]; calendarSources?: string[]; dmarc?: DmarcWeek | null; mail?: MailMirror | null }): WeeklyMirror {
+  const { now, desk, state, studio } = args;
+  const { week, scoped, events, balance } = weeklyBalance(now, desk, state);
   const effort = events.reduce((sum, e) => sum + e.effort, 0);
   const studioEffort = events.filter(e => e.taskId.startsWith("studio-response:")).reduce((sum, e) => sum + e.effort, 0);
   const threads = studio ? [...studio.active, ...studio.parked, ...studio.closed] : [];
