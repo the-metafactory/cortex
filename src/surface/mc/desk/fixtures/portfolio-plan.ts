@@ -1,3 +1,4 @@
+import { loadBalanceState, saveBalanceState } from "../balance-store";
 import { releasedPlanAttention } from "../portfolio-plan-store";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -102,6 +103,20 @@ esac
     assert.equal(after.scenario, null);
     const display = await fetch(new URL(DESK_PORTFOLIO_PLAN_PATH, fixture.projectsUrl()), { headers: { cookie: "__Host-cortex-wall=display" } });
     assert.equal(display.status, 403);
+    const db = fixture.database();
+    const balance = loadBalanceState(db);
+    const area = balance?.outline.children[0];
+    assert(balance && area);
+    area.children = [{ id: "folder", title: "Film/TV", ordering: "parallel", weight: 50, children: area.children }];
+    saveBalanceState(db, balance);
+    const partial = await call({ expectedVersion: version, approved: true,
+      action: { kind: "refresh", desk: true, repositories: [] } }, undefined, DESK_DISCOVERY_PATH);
+    assert.equal(partial.status, 200);
+    const discovery = await partial.json() as PortfolioDiscoveryResponse;
+    assert.equal(discovery.discovery.sources[0]?.status, "partial");
+    assert.equal(discovery.work?.[0]?.id, workId);
+    assert.equal((await read()).handoff, null);
+    assert.equal((await read(approved, requestId)).handoff, null);
   } finally {
     await fixture.close();
   }
