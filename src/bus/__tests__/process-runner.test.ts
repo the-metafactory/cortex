@@ -262,11 +262,11 @@ describe("createProcessRunner", () => {
     await flush();
 
     const [first, firstFinish, second, secondFinish] = events(published);
-    expect(first).toEqual(expect.objectContaining({ run_id: expect.any(String), started_at: expect.any(String) }));
-    expect(firstFinish).toMatchObject({ run_id: first?.run_id, started_at: first?.started_at });
-    expect(second).toEqual(expect.objectContaining({ run_id: expect.any(String), started_at: expect.any(String) }));
-    expect(secondFinish).toMatchObject({ run_id: second?.run_id, started_at: second?.started_at });
-    expect(second?.run_id).not.toBe(first?.run_id);
+    expect(first).toEqual(expect.objectContaining({ attempt_id: expect.any(String), started_at: expect.any(String) }));
+    expect(firstFinish).toMatchObject({ attempt_id: first?.attempt_id, started_at: first?.started_at });
+    expect(second).toEqual(expect.objectContaining({ attempt_id: expect.any(String), started_at: expect.any(String) }));
+    expect(secondFinish).toMatchObject({ attempt_id: second?.attempt_id, started_at: second?.started_at });
+    expect(second?.attempt_id).not.toBe(first?.attempt_id);
   });
 
   // glossary-ignore: path, node

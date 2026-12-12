@@ -322,6 +322,6 @@ export async function registerObservabilityProjection(options: {
   options.router.register(createObservabilityProjectionRenderer(options.db, options.wsRegistry));
   if (!options.runtime.enabled) return;
   const subject = `local.${options.principal}.${options.stack}.system.bus.process`;
-  const subscriber = await options.runtime.subscribe?.(subject);
+  const subscriber = await options.runtime.subscribe?.(subject, { reuseCovering: true });
   if (!subscriber) throw new Error("Mission Control process audit subscription is unavailable");
 }

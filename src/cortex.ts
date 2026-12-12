@@ -103,7 +103,7 @@ import { provisionLedgerStream } from "./bus/jetstream/provision";
 import { createNetworkResolver } from "./bus/network-resolver";
 import type { SystemEventSource } from "./bus/system-events";
 // R26 P1 (cortex#1371) — the substrate admission gate + its loud degrade event.
-import { createSystemAdmissionDegradedEvent } from "./bus/system-events";
+import { cortexLifecycleSource, createSystemAdmissionDegradedEvent } from "./bus/system-events";
 import {
   AdmissionGate,
   admissionBucketName,
@@ -4130,7 +4130,7 @@ export async function startCortex(
         : join(homedir(), ".config", "cortex", "processes"));
     handlers.process = createProcessRunner({
       runtime,
-      source: { ...systemEventSource, agent: derivedStack.stack, instance: "cortex" },
+      source: cortexLifecycleSource(systemEventSource, derivedStack.stack),
       processesDir,
     });
     reflexActivationListener = new ReflexActivationListener({
@@ -5142,6 +5142,7 @@ export async function startCortex(
             projection: liveWorkProjection,
             identity: createLiveWorkIdentity(mcDb, liveWorkPrincipal),
             runtime,
+            router,
             ...(studio && rangerCli.bin ? { readStudio: () => readThinking(studio.dir, rangerCli) } : {}),
           });
           await backgroundLiveWork.start();

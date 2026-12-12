@@ -42,6 +42,7 @@ import {
 // signer. Import discipline matches B.1c: the constrained `/identity`
 // subpath keeps tsc out of myelin's full source tree.
 import { signEnvelope } from "@the-metafactory/myelin/identity";
+import { subjectMatchesPattern } from "@the-metafactory/myelin/transport";
 // M3 (cortex#1241, ADR-0019) — per-network payload sealing on the OUTBOUND
 // publish path. Encrypt-then-sign: seal `payload` with the network key FIRST,
 // then the existing `signEnvelope` below signs the ciphertext. Dormant unless a
@@ -285,12 +286,8 @@ export interface MyelinRuntime {
    * `subscribePull`. Callers MUST treat an undefined property as
    * equivalent to a `null` return.
    */
-  subscribe?(pattern: string): Promise<MyelinSubscriber | null>;
-  observeLocal?(
-    patterns: readonly string[],
-    observe: EnvelopeHandler,
-    onConnection: (connected: boolean) => void,
-  ): Promise<{ stop(): Promise<void> } | null>;
+  subscribe?(pattern: string, options?: { reuseCovering: boolean }): Promise<MyelinSubscriber | null>;
+  watchConnection?(listener: (connected: boolean) => void): () => void;
   /**
    * Resolve a narrow provisioning capability against the underlying
    * link, or `null` when the runtime is disabled (no NATS configured
@@ -2185,6 +2182,7 @@ export async function startMyelinRuntime(
   // contract violation; caller should surface via its own try/catch).
   const subscribePushEnabled = async (
     pattern: string,
+    options?: { reuseCovering: boolean },
   ): Promise<MyelinSubscriber | null> => {
     if (stopped) {
       throw new Error("myelin-runtime: subscribe called after stop()");
@@ -2198,7 +2196,12 @@ export async function startMyelinRuntime(
     // link (design §3.5 — broad-pattern push is primary-only; per-network
     // inbound is the boot-time per-leaf loop above). Primary delivery is never
     // spoof-checked, so a self-subscribed handler sees `sourceLink: "primary"`.
-    const sub = bindPushPattern(primary, pattern);
+    const covering = options?.reuseCovering
+      ? [...primary.boundByPattern.keys()].find(bound =>
+          (!pattern.endsWith(">") || bound.endsWith(">")) && subjectMatchesPattern(pattern, bound),
+        )
+      : undefined;
+    const sub = bindPushPattern(primary, covering ?? pattern);
     if (sub === null) return null;
     // Await readiness on every call (including the deduped return): the
     // already-bound subscriber's `ready` promise resolves immediately when
@@ -2206,36 +2209,6 @@ export async function startMyelinRuntime(
     // holds whether this call created the subscriber or reused it.
     await sub.ready;
     return sub;
-  };
-
-  const observeLocal = async (
-    patterns: readonly string[],
-    observe: EnvelopeHandler,
-    onConnection: (connected: boolean) => void,
-  ): Promise<{ stop(): Promise<void> } | null> => {
-    if (stopped || patterns.some(pattern => !pattern.startsWith(`local.${myPrincipal}.`))) return null;
-    const observers: MyelinSubscriber[] = [];
-    try {
-      for (const pattern of patterns) {
-        const subscriber = MyelinSubscriber.start(link, {
-          pattern, onEnvelope: (envelope, subject) => { observe(envelope, subject, primary.linkId); },
-        });
-        observers.push(subscriber);
-        subscribers.push(subscriber);
-      }
-      await Promise.all(observers.map(observer => observer.ready));
-      const unwatch = link.watchConnection(onConnection);
-      return {
-        stop: async () => {
-          unwatch();
-          await Promise.all(observers.map(observer => observer.stop()));
-        },
-      };
-    } catch (error) {
-      console.error("myelin-runtime: local observer could not subscribe", error);
-      await Promise.all(observers.map(observer => observer.stop()));
-      return null;
-    }
   };
 
   // cortex#338 — expose the live JetStreamManager so the boot path can
@@ -2274,7 +2247,7 @@ export async function startMyelinRuntime(
     publishDurable: publishDurableEnabled,
     subscribePull: subscribePullEnabled,
     subscribe: subscribePushEnabled,
-    observeLocal,
+    watchConnection: listener => link.watchConnection(listener),
     jetstreamManager: jetstreamManagerEnabled,
     ledgerStream: async () => createLedgerStream(primaryJetstreamClient(), await jetstreamManagerEnabled()),
     kvBucket: kvBucketEnabled,

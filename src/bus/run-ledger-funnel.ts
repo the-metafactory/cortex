@@ -1,5 +1,6 @@
 import { createExecutionRunFinished, type MyelinEnvelope } from "@the-metafactory/myelin";
 import { createEnvelope } from "@the-metafactory/myelin/envelope";
+import { isUuid } from "../common/types/uuid";
 import {
   deriveNatsSubject,
   type Envelope,
@@ -68,7 +69,7 @@ export function createRunLedgerFunnel(options: RunLedgerFunnelOptions): SurfaceA
     const mapping = DISPATCH_TERMINAL[envelope.type as keyof typeof DISPATCH_TERMINAL];
     const taskId = requiredString(envelope.payload, "task_id");
     return {
-      run_id: optionalString(envelope.payload, "run_id") ?? taskId,
+      run_id: taskId,
       ran: { kind: "dispatch", ref: requiredString(envelope.payload, "agent_id") },
       outcome: mapping.outcome,
       started_at: requiredString(envelope.payload, "started_at"),
@@ -79,14 +80,13 @@ export function createRunLedgerFunnel(options: RunLedgerFunnelOptions): SurfaceA
 
   const processRun = (envelope: Envelope, outcome: RunOutcome): TerminalRun => {
     const activationCorrelation = optionalString(envelope.payload, "correlation_id") ?? envelope.correlation_id;
-    const runId = optionalString(envelope.payload, "run_id") ?? envelope.id;
     return {
-      run_id: runId,
+      run_id: envelope.id,
       ran: { kind: "job", ref: requiredString(envelope.payload, "process") },
       outcome,
       started_at: requiredString(envelope.payload, "started_at"),
       ended_at: envelope.timestamp,
-      correlation_id: activationCorrelation ?? runId,
+      correlation_id: activationCorrelation ?? envelope.id,
     };
   };
 
@@ -114,8 +114,10 @@ export function createRunLedgerFunnel(options: RunLedgerFunnelOptions): SurfaceA
           sovereignty: envelope.sovereignty,
           payload: { ...execution, producer: "cortex" },
         });
+        const attemptId = optionalString(envelope.payload, "attempt_id");
         await options.publish(createEnvelope({
           ...event.input,
+          ...(attemptId !== undefined && isUuid(attemptId) && { extensions: { attempt_id: attemptId } }),
           sovereignty: envelope.sovereignty,
         }), event.subject);
       } catch (error) {

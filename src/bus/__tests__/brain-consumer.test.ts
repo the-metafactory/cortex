@@ -474,10 +474,10 @@ describe("BrainConsumer — happy path", () => {
 
     const posts = published(runtime, "dispatch.task.post");
     expect(posts.length).toBe(1);
-    const started = published(runtime, "dispatch.task.started")[0]?.payload.run_id;
+    const started = published(runtime, "dispatch.task.started")[0]?.payload.attempt_id;
     expect(typeof started).toBe("string");
-    expect(posts[0]?.payload.run_id).toBe(started);
-    expect(published(runtime, "dispatch.task.completed")[0]?.payload.run_id).toBe(started);
+    expect(posts[0]?.payload.attempt_id).toBe(started);
+    expect(published(runtime, "dispatch.task.completed")[0]?.payload.attempt_id).toBe(started);
     const p = posts[0]?.payload as { text?: string; response_routing?: unknown; triggered_by?: string };
     expect(p.text).toBe("Composed the flow.");
     expect(p.response_routing).toEqual({

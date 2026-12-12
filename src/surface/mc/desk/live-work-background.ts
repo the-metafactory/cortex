@@ -1,10 +1,12 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Envelope } from "../../../bus/myelin/envelope-validator";
 import { stackFromEnvelope } from "../../../bus/myelin/envelope-validator";
 import type { MyelinRuntime } from "../../../bus/myelin/runtime";
+import { registerLocalSurface, type SurfaceRouter } from "../../../bus/surface-router";
 import { DISPATCH_TERMINAL, PROCESS_TYPE } from "../../../bus/run-ledger-funnel";
 import { LIVE_WORK_OUTCOMES, type LiveWorkRun } from "../../../desk-api/wire/live-work";
 import type { StudioThinking } from "../../../desk-api/wire/studio";
-import { MAX_SNAPSHOT_ITEMS, WORKING_MS, completionDeadline } from "./live-work";
+import { MAX_SNAPSHOT_ITEMS, completionDeadline } from "./live-work";
 import type { createLiveWorkIdentity } from "./live-work-identity";
 import type { createLiveWorkProjection } from "./live-work-projection";
 
@@ -23,10 +25,13 @@ interface BackgroundOptions {
   stack: string;
   projection: Pick<ReturnType<typeof createLiveWorkProjection>, "update">;
   identity: ReturnType<typeof createLiveWorkIdentity>;
-  runtime: Pick<MyelinRuntime, "enabled" | "observeLocal">;
+  runtime: Pick<MyelinRuntime, "enabled" | "subscribe" | "watchConnection">;
+  router: Pick<SurfaceRouter, "register">;
   readStudio?: () => Promise<StudioThinking>;
   scheduleStudioRefresh?: (refresh: () => void) => () => void;
   now?: () => number;
+  capacity?: number;
+  scheduleCapacityCheck?: (at: number, check: () => void) => () => void;
 }
 
 function text(value: unknown): string | undefined {
@@ -53,7 +58,13 @@ function scheduleStudioPoll(refresh: () => void): () => void {
 const TITLES = { dispatch: "Dispatch", job: "Background job", studio: "Studio thinking" } as const;
 
 export function createBackgroundLiveWork({
-  principal, busPrincipal, stack, projection, identity, runtime, readStudio, scheduleStudioRefresh = scheduleStudioPoll, now = Date.now,
+  principal, busPrincipal, stack, projection, identity, runtime, router, readStudio, scheduleStudioRefresh = scheduleStudioPoll,
+  now = Date.now, capacity = RUN_LIMIT,
+  scheduleCapacityCheck = (at, check) => {
+    const timer = setTimeout(check, Math.max(0, at - now()));
+    timer.unref();
+    return () => { clearTimeout(timer); };
+  },
 }: BackgroundOptions) {
   const prefix = `local.${busPrincipal}.${stack}.`;
   const stackId = `${busPrincipal}/${stack}`;
@@ -63,12 +74,14 @@ export function createBackgroundLiveWork({
   let studioRuns = new Map<string, LiveWorkRun>();
   let busOnline = false;
   let studioOnline = false;
-  let busOverflowUntil = 0;
+  let omittedCompletionUntil = 0;
+  let lostUnresolvedAttempt = false;
+  let capacityCheck: { at: number; cancel: () => void } | undefined;
   let studioOverflow = false;
   const lifetime = new AbortController();
   const isStopped = () => lifetime.signal.aborted;
   let revision = 0;
-  let observer: { stop(): Promise<void> } | null = null;
+  let unregister: (() => void) | null = null;
   let cancelStudioRefresh: (() => void) | undefined;
 
   const runId = (origin: Origin, upstreamId: string) => identity(SOURCE, "run", JSON.stringify([origin, upstreamId]));
@@ -81,10 +94,27 @@ export function createBackgroundLiveWork({
 
   function remember(runs: Map<string, LiveWorkRun>, run: LiveWorkRun) {
     const previous = runs.get(run.id);
-    if (previous?.state === "completed") return;
+    if (previous?.state === "completed") return false;
     if (run.state !== "completed" && previous?.lastEvidenceAt !== undefined &&
-        previous.lastEvidenceAt >= (run.lastEvidenceAt ?? -1)) return;
+        previous.lastEvidenceAt >= (run.lastEvidenceAt ?? -1)) return false;
+    if (isDeepStrictEqual(previous, run)) return false;
     runs.set(run.id, run);
+    return true;
+  }
+
+  function scheduleCapacityRecovery(at: number, runs: readonly LiveWorkRun[]): void {
+    let next = omittedCompletionUntil > at ? omittedCompletionUntil : Infinity;
+    if (runs.length > capacity) {
+      for (const run of runs) if (run.state === "completed") next = Math.min(next, completionDeadline(run.endedAt));
+    }
+    if (capacityCheck?.at === next) return;
+    capacityCheck?.cancel();
+    capacityCheck = Number.isFinite(next) && busOnline && !lostUnresolvedAttempt
+      ? { at: next, cancel: scheduleCapacityCheck(next, () => {
+        capacityCheck = undefined;
+        publish();
+      }) }
+      : undefined;
   }
 
   function publish() {
@@ -100,7 +130,9 @@ export function createBackgroundLiveWork({
     for (const [id, completion] of studioLedger) {
       if (at >= completionDeadline(completion.endedAt)) studioLedger.delete(id);
     }
-    const ready = (runtime.enabled ? busOnline : studioOnline) && !studioOverflow && at >= busOverflowUntil && runs.length <= RUN_LIMIT;
+    scheduleCapacityRecovery(at, runs);
+    const ready = (runtime.enabled ? busOnline : studioOnline) && !studioOverflow &&
+      !lostUnresolvedAttempt && at >= omittedCompletionUntil && runs.length <= capacity;
     const rev = ++revision;
     if (ready) {
       projection.update({ principal, source: SOURCE, state: "ready", revision: rev, observations: runs.map(run => ({ revision: rev, run })) });
@@ -110,121 +142,138 @@ export function createBackgroundLiveWork({
     }
   }
 
-  function complete(origin: Origin, upstreamId: string, completion: Completion, session?: string): void {
-    if (now() >= completionDeadline(completion.endedAt)) return;
+  function complete(origin: Origin, upstreamId: string, completion: Completion, session?: string): boolean {
+    if (now() >= completionDeadline(completion.endedAt)) return false;
     const id = runId(origin, upstreamId);
     const previous = busRuns.get(id);
     const row = facts(origin, upstreamId, session);
     if (previous?.state === "completed") {
       if (session && !terminalSessions.has(id) && previous.endedAt === completion.endedAt && previous.outcome === completion.outcome) {
         terminalSessions.add(id);
-        busRuns.set(id, { ...previous, sessionId: row.sessionId });
+        if (previous.sessionId !== row.sessionId) {
+          busRuns.set(id, { ...previous, sessionId: row.sessionId });
+          return true;
+        }
       }
-      return;
+      return false;
     }
     if (session) terminalSessions.add(id);
-    remember(busRuns, {
+    return remember(busRuns, {
       ...row,
       ...(!session && previous ? { sessionId: previous.sessionId } : {}),
       ...completion, state: "completed", lastEvidenceAt: completion.endedAt,
     });
   }
 
-  function onLedger(payload: Envelope["payload"], at: number): void {
+  function onLedger({ payload, extensions }: Envelope, at: number): boolean {
     const { ran, producer } = payload;
-    const id = text(payload.run_id);
+    const id = (producer === "cortex" ? text(extensions?.attempt_id) : undefined) ?? text(payload.run_id);
     const outcome = LIVE_WORK_OUTCOMES.find(value => value === payload.outcome);
-    if (!id || !outcome) return;
-    if (typeof ran !== "object" || ran === null || !("kind" in ran)) return;
+    if (!id || !outcome) return false;
+    if (typeof ran !== "object" || ran === null || !("kind" in ran)) return false;
     const startedAt = time(payload.started_at, at);
-    if (startedAt === undefined) return;
+    if (startedAt === undefined) return false;
     const completion = terminal(time(payload.ended_at, at), outcome, startedAt);
-    if (!completion || at >= completionDeadline(completion.endedAt)) return;
+    if (!completion || at >= completionDeadline(completion.endedAt)) return false;
     if (producer === "cortex" && (ran.kind === "dispatch" || ran.kind === "job")) {
-      complete(ran.kind, id, completion);
+      return complete(ran.kind, id, completion);
     } else if (producer === "ranger" && ran.kind === "job") {
       const key = runId("studio", id);
-      if (!studioLedger.has(key)) studioLedger.set(key, completion);
+      if (studioLedger.has(key)) return false;
+      studioLedger.set(key, completion);
+      if (studioLedger.size > capacity) studioLedger.delete(studioLedger.keys().next().value ?? key);
       const previous = studioRuns.get(key);
-      if (previous) remember(studioRuns, { ...previous, ...completion, state: "completed", lastEvidenceAt: completion.endedAt });
-      if (studioLedger.size > RUN_LIMIT) studioLedger.delete(studioLedger.keys().next().value ?? key);
+      return previous ? remember(studioRuns, { ...previous, ...completion, state: "completed", lastEvidenceAt: completion.endedAt }) : false;
     }
+    return false;
   }
 
-  function onProcess(envelope: Envelope, at: number): void {
+  function onProcess(envelope: Envelope, at: number): boolean {
     const { payload } = envelope;
     const startedAt = time(payload.started_at, at);
-    if (startedAt === undefined) return;
-    const id = text(payload.run_id);
+    if (startedAt === undefined) return false;
+    const id = text(payload.attempt_id);
     const evidenceAt = time(envelope.timestamp, at);
     if (payload.outcome === "started" && payload.spawned !== false && id && evidenceAt !== undefined && evidenceAt >= startedAt) {
-      remember(busRuns, { ...facts("job", id), state: "working", startedAt, lastEvidenceAt: evidenceAt, phase: "Running" });
-      return;
+      return remember(busRuns, { ...facts("job", id), state: "working", startedAt, lastEvidenceAt: evidenceAt, phase: "Running" });
     }
-    if (payload.outcome !== "completed" && payload.outcome !== "failed") return;
+    if (payload.outcome !== "completed" && payload.outcome !== "failed") return false;
     const completion = terminal(evidenceAt, payload.outcome === "completed" ? "succeeded" : "failed", startedAt);
-    if (completion) complete("job", id ?? envelope.id, completion);
+    return completion ? complete("job", id ?? envelope.id, completion) : false;
   }
 
-  function onDispatch(envelope: Envelope, at: number): void {
+  function onDispatch(envelope: Envelope, at: number): boolean {
     const { type, payload } = envelope;
-    const explicitAttempt = text(payload.run_id);
+    const explicitAttempt = text(payload.attempt_id);
     const id = explicitAttempt ?? text(payload.task_id);
-    if (!id) return;
+    if (!id) return false;
     const session = text(payload.cc_session_id);
     const row = facts("dispatch", id, session);
     if (Object.hasOwn(DISPATCH_TERMINAL, type)) {
       const mapping = DISPATCH_TERMINAL[type as keyof typeof DISPATCH_TERMINAL];
       const completion = terminal(time(payload[mapping.endedAt], at), mapping.outcome, time(payload.started_at, at));
-      if (completion) complete("dispatch", id, completion, session);
+      return completion ? complete("dispatch", id, completion, session) : false;
     } else if (type === "dispatch.task.started" && explicitAttempt) {
       const startedAt = time(payload.started_at, at);
-      if (startedAt === undefined) return;
-      remember(busRuns, { ...row, state: "dormant", startedAt, phase: "Starting" });
+      if (startedAt === undefined) return false;
+      return remember(busRuns, { ...row, state: "dormant", startedAt, phase: "Starting" });
     } else if (type === "dispatch.task.post" && explicitAttempt) {
       const previous = busRuns.get(row.id);
       const activityAt = time(envelope.timestamp, at);
       if (activityAt !== undefined && (previous?.startedAt ?? 0) <= activityAt) {
-        remember(busRuns, { ...row, ...previous, state: "working", phase: "Running", lastEvidenceAt: activityAt, activity: "Published an update" });
+        return remember(busRuns, { ...row, ...previous, state: "working", phase: "Running", lastEvidenceAt: activityAt, activity: "Published an update" });
       }
     } else if (explicitAttempt && type === "dispatch.task.dispatched" && !busRuns.has(row.id)) {
       const queuedAt = time(envelope.timestamp, at);
-      if (queuedAt !== undefined) remember(busRuns, { ...row, state: "dormant", phase: "Queued" });
+      if (queuedAt !== undefined) return remember(busRuns, { ...row, state: "dormant", phase: "Queued" });
+    }
+    return false;
+  }
+
+  function enforceBusCapacity(): void {
+    if (busRuns.size <= capacity) return;
+    let evicted: LiveWorkRun | undefined;
+    for (const run of busRuns.values()) {
+      if (!evicted || (run.state === "completed" && (evicted.state !== "completed" || run.endedAt < evicted.endedAt))) evicted = run;
+    }
+    if (!evicted) return;
+    busRuns.delete(evicted.id);
+    terminalSessions.delete(evicted.id);
+    if (evicted.state === "completed") {
+      omittedCompletionUntil = Math.max(omittedCompletionUntil, completionDeadline(evicted.endedAt));
+    } else {
+      lostUnresolvedAttempt = true;
     }
   }
 
   function observe(envelope: Envelope, subject: string): void {
-    if (isStopped() || subject !== prefix + envelope.type || envelope.sovereignty.classification !== "local" ||
+    if (isStopped() || !busOnline || subject !== prefix + envelope.type || envelope.sovereignty.classification !== "local" ||
         stackFromEnvelope(envelope) !== stackId) return;
     const at = now();
-    if (envelope.type === LEDGER_TYPE) onLedger(envelope.payload, at);
-    else if (envelope.type === PROCESS_TYPE) onProcess(envelope, at);
-    else if (envelope.type.startsWith("dispatch.task.")) onDispatch(envelope, at);
-    if (busRuns.size > RUN_LIMIT) {
-      const oldest = busRuns.values().next().value;
-      if (oldest) {
-        busRuns.delete(oldest.id);
-        terminalSessions.delete(oldest.id);
-        const deadline = oldest.state === "completed" ? completionDeadline(oldest.endedAt) :
-          (oldest.lastEvidenceAt ?? 0) + WORKING_MS;
-        busOverflowUntil = Math.max(busOverflowUntil, deadline);
-      }
-    }
+    const changed = envelope.type === LEDGER_TYPE ? onLedger(envelope, at) :
+      envelope.type === PROCESS_TYPE ? onProcess(envelope, at) :
+      envelope.type.startsWith("dispatch.task.") && onDispatch(envelope, at);
+    if (!changed) return;
+    enforceBusCapacity();
+    publish();
+  }
+
+  function setStudioFacts(online: boolean, overflow: boolean, runs: Map<string, LiveWorkRun>): void {
+    if (studioOnline === online && studioOverflow === overflow && isDeepStrictEqual(studioRuns, runs)) return;
+    studioOnline = online;
+    studioOverflow = overflow;
+    studioRuns = runs;
     publish();
   }
 
   function updateStudio(reading: StudioThinking): void {
     if (reading.kind === "unavailable") {
-      studioOnline = false;
-      studioOverflow = false;
-      studioRuns = new Map([...studioRuns].filter(([, run]) => run.state === "completed"));
-      publish();
+      setStudioFacts(false, false, new Map([...studioRuns].filter(([, run]) => run.state === "completed")));
       return;
     }
-    studioOnline = true;
     const at = now();
     const next = new Map<string, LiveWorkRun>();
-    studioOverflow = false;
+    let overflow = false;
     for (const entry of reading.runs) {
       const row = facts("studio", entry.runUuid);
       const startedAt = time(entry.startedAt, at);
@@ -244,13 +293,12 @@ export function createBackgroundLiveWork({
       } else if (entry.status === "queued" && queuedAt !== undefined) {
         remember(next, { ...row, state: "dormant", phase: "Queued" });
       }
-      if (next.size > RUN_LIMIT) {
-        studioOverflow = true;
+      if (next.size > capacity) {
+        overflow = true;
         break;
       }
     }
-    studioRuns = next;
-    publish();
+    setStudioFacts(true, overflow, next);
   }
 
   async function refreshStudio(): Promise<void> {
@@ -271,26 +319,38 @@ export function createBackgroundLiveWork({
 
   async function start(): Promise<void> {
     if (readStudio) void refreshStudio();
-    observer = await runtime.observeLocal?.([`${prefix}dispatch.task.*`, prefix + PROCESS_TYPE, prefix + LEDGER_TYPE], observe, connected => {
+    unregister = await registerLocalSurface(router, runtime, {
+      id: "desk-live-work-background",
+      subjects: [`${prefix}dispatch.task.*`, prefix + PROCESS_TYPE, prefix + LEDGER_TYPE],
+      render(envelope, _signal, subject) {
+        if (subject) observe(envelope, subject);
+        return Promise.resolve();
+      },
+    }, connected => {
       if (isStopped()) return;
       if (!connected) {
-        busOverflowUntil = 0;
+        lostUnresolvedAttempt = false;
+        omittedCompletionUntil = 0;
+        capacityCheck?.cancel();
+        capacityCheck = undefined;
         for (const [id, run] of busRuns) if (run.state !== "completed") busRuns.delete(id);
         studioLedger.clear();
       }
       busOnline = connected;
       publish();
-    }) ?? null;
-    if (isStopped()) await observer?.stop();
-    else if (!observer) publish();
+    });
+    if (isStopped()) unregister?.();
+    else if (!unregister) publish();
   }
 
   return {
     start,
-    stop: async () => {
+    stop: () => {
       lifetime.abort();
       cancelStudioRefresh?.();
-      await observer?.stop();
+      capacityCheck?.cancel();
+      unregister?.();
+      return Promise.resolve();
     },
   };
 }

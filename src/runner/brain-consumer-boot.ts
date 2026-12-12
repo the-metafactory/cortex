@@ -91,7 +91,7 @@ import {
   makeSubstrateComposeFn,
 } from "./brain-compose";
 import type { CCSessionFactory } from "../substrates/claude-code/harness";
-import type { SystemEventSource } from "../bus/system-events";
+import { cortexLifecycleSource, type SystemEventSource } from "../bus/system-events";
 import { DORMANT_RUNTIME_DIAGNOSIS } from "../bus/myelin/runtime";
 import type { MyelinRuntime } from "../bus/myelin/runtime";
 import type { AgentPresenceProducer } from "./agent-presence-producer";
@@ -470,7 +470,7 @@ export function wireBrainConsumers(
 
       const baseConsumerOpts = {
         agent: consumerAgent,
-        source: { ...opts.systemEventSource, agent: opts.stack, instance: "cortex" },
+        source: cortexLifecycleSource(opts.systemEventSource, opts.stack),
         runtime: opts.runtime,
         ...(personaText !== undefined && { persona: personaText }),
         ...(opts.surfacePrincipalGate !== undefined && {

@@ -292,6 +292,38 @@ export interface SurfaceRouter {
   ): Promise<void>;
 }
 
+export async function registerLocalSurface(
+  router: Pick<SurfaceRouter, "register">,
+  runtime: Pick<MyelinRuntime, "enabled" | "subscribe" | "watchConnection">,
+  adapter: SurfaceAdapter,
+  onConnection: (connected: boolean) => void,
+): Promise<(() => void) | null> {
+  const { subscribe, watchConnection } = runtime;
+  if (!runtime.enabled || !subscribe || !watchConnection) return null;
+  if (adapter.subjects.some(subject => !subject.startsWith("local."))) {
+    throw new Error("Local surface requires local subjects");
+  }
+
+  const { unregister } = router.register(adapter);
+  try {
+    const subscriptions = await Promise.all(adapter.subjects.map(subject =>
+      subscribe.call(runtime, subject, { reuseCovering: true }),
+    ));
+    if (subscriptions.some(subscription => subscription === null)) {
+      unregister();
+      return null;
+    }
+    const unwatch = watchConnection.call(runtime, onConnection);
+    return () => {
+      unwatch();
+      unregister();
+    };
+  } catch (error) {
+    unregister();
+    throw error;
+  }
+}
+
 // =============================================================================
 // Subject-pattern matching (NATS-style)
 // =============================================================================

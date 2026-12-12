@@ -549,7 +549,7 @@ export class BrainConsumer {
     //    backpressure rejection returned ABOVE (before this line), so a
     //    backpressure-rejected dispatch is NEVER enqueued — there is no work item
     //    to record for a task we did not accept (cortex#1720 S3 design decision).
-    const attempt = { runId: crypto.randomUUID(), startedAt: this.clock() };
+    const attempt = { attemptId: crypto.randomUUID(), startedAt: this.clock() };
     await this.safePublish(
       createDispatchTaskStartedEvent({
         source: this.source,
@@ -644,7 +644,7 @@ export class BrainConsumer {
   private async runOne(
     envelope: Envelope,
     capability: string,
-    attempt: { runId: string; startedAt: Date },
+    attempt: { attemptId: string; startedAt: Date },
     correlationId: string,
   ): Promise<AckDecision> {
     if (this.stopped) {
@@ -672,7 +672,7 @@ export class BrainConsumer {
 
     let result: ResultEffect;
     try {
-      const run = await this.runBrainTask(task, this.makeHooks(source, attempt.runId));
+      const run = await this.runBrainTask(task, this.makeHooks(source, attempt.attemptId));
       result = run.result;
     } catch (err) {
       // The runner has a non-throwing contract (it synthesizes a failed result
@@ -779,7 +779,7 @@ export class BrainConsumer {
    * Each hook performs the host action under policy; the runner owns
    * task_id correlation + scratch confinement BEFORE these are called.
    */
-  private makeHooks(source: TaskSource, runId: string): BrainTaskHooks {
+  private makeHooks(source: TaskSource, attemptId: string): BrainTaskHooks {
     const brainPostSource: BrainPostSource = {
       surface: source.surface,
       channel: source.channel,
@@ -802,7 +802,7 @@ export class BrainConsumer {
             taskId: crypto.randomUUID(),
             agentId: this.agent.id,
             correlationId: post.task_id,
-            runId,
+            attemptId,
             text: post.text,
             taskSource: brainPostSource,
             ...(post.attachment !== undefined && {
@@ -840,7 +840,7 @@ export class BrainConsumer {
             taskId: crypto.randomUUID(),
             agentId: this.agent.id,
             correlationId: post.task_id,
-            runId,
+            attemptId,
             text: post.text,
             taskSource: {
               surface: source.surface,
@@ -966,7 +966,7 @@ export class BrainConsumer {
   private async publishFailed(
     correlationId: string,
     reason: DispatchTaskFailedReason,
-    attempt?: { runId: string; startedAt: Date },
+    attempt?: { attemptId: string; startedAt: Date },
   ): Promise<boolean> {
     const now = this.clock();
     return this.safePublish(
@@ -976,7 +976,7 @@ export class BrainConsumer {
         agentId: this.agent.id,
         correlationId,
         startedAt: attempt?.startedAt ?? now,
-        runId: attempt?.runId,
+        attemptId: attempt?.attemptId,
         failedAt: now,
         errorSummary: failedSummary(reason),
         reason,

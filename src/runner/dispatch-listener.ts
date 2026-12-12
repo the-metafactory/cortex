@@ -94,6 +94,7 @@ import type {
   SystemEventSource,
 } from "../bus/system-events";
 import {
+  cortexLifecycleSource,
   createSystemAccessAllowedEvent,
   createSystemAccessDeniedEvent,
   createSystemAdmissionThrottledEvent,
@@ -2378,7 +2379,7 @@ async function handleDispatchEnvelope(
     receivingAgentId !== undefined
       ? agentRuntimesById?.get(receivingAgentId)
       : undefined;
-  const lifecycleSource = stack ? { ...source, agent: stack, instance: "cortex" } : source;
+  const lifecycleSource = stack ? cortexLifecycleSource(source, stack) : source;
   const harnessResolver = new DefaultHarnessResolver({
     source: lifecycleSource,
     ccSessionFactory,
@@ -2421,7 +2422,7 @@ async function handleDispatchEnvelope(
   // dispatch source carried no `response_routing` (bus-peer / Offer): the
   // envelope passes through verbatim, exactly as before this change.
   const responseRouting = payload.response_routing;
-  const runId = crypto.randomUUID();
+  const attemptId = crypto.randomUUID();
   let firstYield = true;
   try {
     for await (const env of harness.dispatch(req)) {
@@ -2433,7 +2434,7 @@ async function handleDispatchEnvelope(
         trace(traceDispatch, runtime, source, "started", "info", traceCtx);
       }
       const lifecycle = env.type.startsWith("dispatch.task.")
-        ? { ...env, payload: { ...env.payload, run_id: runId } }
+        ? { ...env, payload: { ...env.payload, attempt_id: attemptId } }
         : env;
       await runtime.publish(echoResponseRouting(lifecycle, responseRouting));
     }

@@ -69,6 +69,20 @@ describe("run-ledger funnel", () => {
     expect(logs).toEqual([]);
   });
 
+  test("dispatch retry preserves the ledger task ID and carries an attempt ID", async () => {
+    const { funnel, published } = harness();
+    const first = createDispatchTaskCompletedEvent({ ...common, completedAt: endedAt, attemptId: crypto.randomUUID() });
+    const retry = createDispatchTaskCompletedEvent({ ...common, completedAt: endedAt, attemptId: crypto.randomUUID() });
+    await funnel.render(first);
+    await funnel.render(retry);
+    expect(published.map(event => event.envelope.payload.run_id)).toEqual([common.taskId, common.taskId]);
+    expect(published.map(event => event.envelope.extensions?.attempt_id)).toEqual([
+      first.payload.attempt_id,
+      retry.payload.attempt_id,
+    ]);
+    expect(published.every(event => validateExecutionRunFinished(event.envelope).valid)).toBe(true);
+  });
+
   test.each([
     ["failed with policy_denied", () => createDispatchTaskFailedEvent({
       ...common, failedAt: endedAt, errorSummary: "denied",
