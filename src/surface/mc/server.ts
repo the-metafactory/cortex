@@ -1,3 +1,4 @@
+import { displayRequest, displaysPath, manageDisplays, startWall } from "./api/wall";
 import { DESK_LIVE_WORK_PATH, DESK_PLACEMENT_PATH } from "../../desk-api/routes";
 import { handleDeskLiveWork, handleDeskPlacement, type PlacementAccess } from "./api/desk-live-work";
 import type { LiveWorkAccess } from "./desk/live-work";
@@ -257,6 +258,7 @@ async function externalUiResponse(root: string, name: string, headers?: HeadersI
 const SERVER_PING_INTERVAL_MS = 30_000;
 
 export interface ServerContext {
+  wallOrigin?: string;
   server: Server<WsData>;
   port: number;
   wsRegistry: WsClientRegistry;
@@ -410,12 +412,15 @@ export function startServer(
       }
     : null;
 
+  let wall: ReturnType<typeof startWall> | undefined;
   const server = Bun.serve<WsData>({
     port: config.port,
     hostname: config.hostname,
 
     async fetch(req, server) {
       const url = new URL(req.url);
+      const shell = ["/", "/index.html", CONSOLE_PATH, `${CONSOLE_PATH}/`, `${CONSOLE_PATH}/index.html`].includes(url.pathname);
+      if (displayRequest(req, !!wall, shell)) return new Response(null, { status: 403 });
       const viaAccessHostname = arrivesViaAccessHostname(req, accessHostnames);
       const guard = guardForRequest(
         { ...guardBase, listenPort: server.port ?? config.port },
@@ -507,6 +512,7 @@ export function startServer(
           authorizer,
           deskRuntime,
           { ...options, vigil: deskVigil(options) },
+          wall?.registry,
         )));
       }
 
@@ -623,6 +629,15 @@ export function startServer(
     },
   });
 
+  if (config.wall) {
+    try {
+      wall = startWall(db, config.wall);
+    } catch (error) {
+      void server.stop(true);
+      throw error;
+    }
+  }
+
   const pingInterval = setInterval(() => {
     wsRegistry.broadcast({ type: "ping" });
   }, SERVER_PING_INTERVAL_MS);
@@ -641,6 +656,7 @@ export function startServer(
   }
 
   const stop = (closeActive = false) => {
+    wall?.stop();
     clearInterval(pingInterval);
     liveWorkSubscribers.stop();
     deskPushes?.stop();
@@ -649,6 +665,7 @@ export function startServer(
   };
 
   return {
+    wallOrigin: wall?.origin,
     server, port: server.port ?? config.port, wsRegistry, stop,
     notifyLiveWorkChange: principal => { liveWorkSubscribers.notify(principal.trim().toLowerCase()); },
   };
@@ -670,6 +687,7 @@ async function handleApi(
   authorizer: Authorizer | null = null,
   desk?: DeskRuntime,
   views: MissionControlViews = {},
+  wall?: ReturnType<typeof startWall>["registry"],
 ): Promise<Response> {
   const { conversations, connectionSetup, adapterAssets, graphScope, graphSurfaces, balanceSurfaces, flowSurfaces, vigil } = views;
   const { pathname } = url;
@@ -720,6 +738,8 @@ async function handleApi(
     const stepUpDenial = enforceStepUp(req, { enrollment });
     if (stepUpDenial) return stepUpDenial;
   }
+
+  if (pathname === displaysPath) return manageDisplays(req, guard, wall);
 
   if (pathname === "/api/desk") {
     if (req.method !== "GET") return methodNotAllowed(["GET"]);
