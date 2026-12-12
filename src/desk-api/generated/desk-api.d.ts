@@ -2758,14 +2758,12 @@ export interface WallAttention {
 	id: string;
 	kind: "decision" | "grilling" | "escalation" | "agent-failed" | "agent-blocked" | "mail-handoff" | "task-handoff" | "thread" | "run";
 	title: string;
-	review?: string;
 }
 export interface WallTodo {
 	id: string;
 	title: string;
 	dueDate?: string;
 	context: string[];
-	review?: string;
 }
 export interface WallOperational {
 	coverage: Record<"desk" | "calendar" | "myDay" | "studio" | "live" | "placement", WallOperationalCoverage>;
@@ -2779,7 +2777,6 @@ export interface WallOperational {
 		title: string;
 		start: number;
 		end: number;
-		review?: string;
 	} | (WallTodo & {
 		kind: "todo";
 	}))[];

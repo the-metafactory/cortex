@@ -7,7 +7,6 @@ interface WallAttention {
   id: string;
   kind: "decision" | "grilling" | "escalation" | "agent-failed" | "agent-blocked" | "mail-handoff" | "task-handoff" | "thread" | "run";
   title: string;
-  review?: string;
 }
 
 interface WallTodo {
@@ -15,7 +14,6 @@ interface WallTodo {
   title: string;
   dueDate?: string;
   context: string[];
-  review?: string;
 }
 
 export interface WallOperational {
@@ -23,7 +21,7 @@ export interface WallOperational {
   needsYou: WallAttention[];
   now: (WallTodo & { selection: "manual" | "suggested" | "unverified" }) | null;
   comingUp: (
-    | { id: string; kind: "meeting"; title: string; start: number; end: number; review?: string }
+    | { id: string; kind: "meeting"; title: string; start: number; end: number }
     | (WallTodo & { kind: "todo" })
   )[];
   liveWork: LiveWorkSnapshot | null;
