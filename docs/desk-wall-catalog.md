@@ -135,3 +135,30 @@ work totals.
 Keep the hierarchy separate from Desk-owned project records. The existing
 catalog version covers Desk edits only. Never use it to authorize a
 strategic edit. No project or sharing change follows from this read.
+
+## Approved project changes
+
+The existing home setting grants read access. To allow approved changes,
+configure `mc.desk.soma.projectEdits` as true, use an absolute Soma binary
+and provide a canonical catalog home. Use a Soma version with
+`goal project-edit`. Keep these requests on the trusted personal workspace.
+
+An opted-in GET now returns `portfolio.editor.revision` when editing is
+available, including for a missing file with a valid goal source. An
+unavailable source grants no write capability. Use the legacy catalog for
+existing Desk records only. New project IDs belong to the strategic editor
+while it is enabled. Existing Desk projects are never imported or overwritten.
+
+Show the proposed changes before sending a confirmed
+`POST /api/desk/portfolio/projects`. Include a fresh UUID in `X-Request-Id`,
+`expectedRevision`, `confirmed: true` and the editable project fields in
+the JSON body. Omit computed effective goals. When the reader reports
+`requiresUpgrade: 1`, require separate consent before sending
+`upgradeFrom: 1`. The upgraded file requires a reader supporting storage
+version 2. Reading never upgrades a file.
+
+Keep the same request ID and payload for an exact retry. A successful
+response contains an applied or replayed receipt. Refresh the catalog after
+submission. A 409 requires reviewing fresh data. A 503 can mean the response
+was lost after a write, so check the current state before retrying. The edit
+does not publish projects to displays or alter scheduling policy.

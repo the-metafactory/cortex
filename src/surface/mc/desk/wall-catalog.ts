@@ -179,6 +179,9 @@ export function catalogFromSource(db: Database, principal: string, options: Wall
     };
     if (edit) {
       const change = edit.change;
+      if (options.projectEdits === true && change.op === "project" && !state.projects.some(row => row.id === change.project.id)) {
+        return { error: "use-strategic-editor" as const };
+      }
       if (change.op === "delete" && Object.values(stored.sources).some(rows => rows.assignments.some(edge => edge.from === change.id))) {
         return { error: "linked-project" as const };
       }

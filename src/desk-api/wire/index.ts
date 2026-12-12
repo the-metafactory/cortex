@@ -18,4 +18,4 @@ export type { LiveWorkSource, LiveWorkCoverage, LiveWorkCriterionState, LiveWork
 export type { PlacementMode, PlacementState, PlacementReason, PlacementTarget, PlacementBudget, PlacementObservation, PlacementSnapshot } from "./placement";
 export type { WallPanelId, WallPreset, WallRectangle, WallLayout, WallLayoutDocument, WallLayoutRequest, WallLayoutResponse } from "./wall-layout";
 export type { WallOperational } from "./wall-operational";
-export type { WallAudience, WallDisplays, WallCommand, WallApproval, WallSelection, WallObservation, WallReviewSchedule, WallCatalog, WallCatalogEdit, WallStrategy, WallSignal, WallSnapshot } from "./wall";
+export type { WallAudience, WallDisplays, WallCommand, WallApproval, WallSelection, WallObservation, WallReviewSchedule, StrategicEdit, StrategicResult, WallCatalog, WallCatalogEdit, WallStrategy, WallSignal, WallSnapshot } from "./wall";

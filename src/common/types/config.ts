@@ -582,7 +582,7 @@ export const DeskSchema = z.object({
   ranger: z
     .object({ url: z.string().default(""), bin: z.string().default(""), config: z.string().default("") })
     .default({ url: "", bin: "", config: "" }),
-  soma: z.object({ bin: z.string().default(""), catalogHome: z.string().min(1).optional() }).default({ bin: "" }),
+  soma: z.object({ bin: z.string().default(""), catalogHome: z.string().min(1).optional(), projectEdits: z.boolean().optional() }).default({ bin: "" }),
   areas: z
     .array(
       z.object({

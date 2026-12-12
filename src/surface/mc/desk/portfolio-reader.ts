@@ -18,6 +18,12 @@ const project = projectFields.extend({
   directWeight: weight.optional(),
   weights: z.record(wallProjectId, weight).optional(),
 });
+export const strategicInput = project.omit({ effectiveGoals: true });
+export const revision = z.string().regex(/^[0-9a-f]{64}$/);
+const snapshot = z.strictObject({
+  version: z.literal(1), status: z.enum(["missing", "ready"]), revision,
+  projects: z.array(project).max(1024), requiresUpgrade: z.literal(1).optional(),
+});
 const source = z.strictObject({
   version: z.literal(1),
   coverage: z.strictObject({ projects: z.literal("ready") }),
@@ -49,9 +55,17 @@ function consistent(rows: Project[], records: WallCatalog["records"]) {
   });
 }
 
-export function portfolioFrom(input: unknown, catalog: Pick<WallCatalog, "records" | "coverage">): Portfolio {
+export function portfolioFrom(input: unknown, catalog: Pick<WallCatalog, "records" | "coverage">, editing: boolean): Portfolio {
   const unavailable: Portfolio = { status: "unavailable", projects: [] };
   if (catalog.coverage.goals !== "ready" || catalog.coverage.projects !== "ready") return unavailable;
+  if (editing) {
+    const result = snapshot.safeParse(input);
+    if (!result.success) return unavailable;
+    const { status, projects, revision, requiresUpgrade } = result.data;
+    if (status === "missing" && (projects.length || requiresUpgrade)) return unavailable;
+    if (!consistent(projects, catalog.records)) return unavailable;
+    return { status: "ready", projects, editor: { revision, requiresUpgrade } };
+  }
   const parsed = source.safeParse(input);
   if (!parsed.success || !consistent(parsed.data.projects, catalog.records)) return unavailable;
   return { status: "ready", projects: parsed.data.projects };
