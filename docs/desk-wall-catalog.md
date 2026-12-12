@@ -152,13 +152,13 @@ while it is enabled. Existing Desk projects are never imported or overwritten.
 Show the proposed changes before sending a confirmed
 `POST /api/desk/portfolio/projects`. Include a fresh UUID in `X-Request-Id`,
 `expectedRevision`, `confirmed: true` and the editable project fields in
-the JSON body. Omit computed effective goals. When the reader reports
+the JSON request. Omit computed effective goals. When the reader reports
 `requiresUpgrade: 1`, require separate consent before sending
 `upgradeFrom: 1`. The upgraded file requires a reader supporting storage
 version 2. Reading never upgrades a file.
 
 Keep the same request ID and payload for an exact retry. A successful
 response contains an applied or replayed receipt. Refresh the catalog after
-submission. A 409 requires reviewing fresh data. A 503 can mean the response
+submission. A 409 requires reviewing the latest catalog. A 503 can mean the response
 was lost after a write, so check the current state before retrying. The edit
 does not publish projects to displays or alter scheduling policy.

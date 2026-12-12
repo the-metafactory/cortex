@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { parsePortfolioEdit } from "./portfolio-input";
 import { z } from "zod";
 import type { DeskOptions } from "../desk/compose";
-import { revision, strategicInput } from "../desk/portfolio-reader";
+import { portfolioFrom, revision, strategicInput } from "../desk/portfolio-reader";
 import { wallCatalog } from "../desk/wall-catalog";
 import { somaCatalogCommand } from "../desk/wall-soma";
 import { fail, notAllowed, reply } from "./conversations";
@@ -30,7 +30,7 @@ export async function handleProjectEdit(req: Request, guard: MutationGuardContex
   if (desk?.projectEdits !== true) return fail(403, "Project edits disabled.");
   if (req.method !== "POST") return notAllowed("POST");
   if (new URL(req.url).search) return fail(400, "Unexpected parameters.");
-  if (req.headers.get("content-type")?.split(";")[0] !== "application/json") return fail(415, "Expected JSON.");
+  if (req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return fail(415, "Expected JSON.");
   const id = z.uuid().safeParse(req.headers.get("X-Request-Id"));
   const edit = await parsePortfolioEdit(req, change);
   if (!id.success || !edit) return fail(400, "Invalid project request.");
@@ -39,8 +39,11 @@ export async function handleProjectEdit(req: Request, guard: MutationGuardContex
   if (Buffer.byteLength(input) > 256 * 1024) return fail(413, "Project request too large.");
   const unavailable = () => fail(503, "Check project status before retrying.");
   try {
-    const catalog = await wallCatalog(db, principal, desk);
-    if (catalog.error || catalog.coverage.goals !== "ready") return unavailable();
+    const [catalog, snapshot] = await Promise.all([
+      wallCatalog(db, principal, desk),
+      somaCatalogCommand(desk, { input: JSON.stringify({ version: 1, op: "read" }) }),
+    ]);
+    if (catalog.error || !portfolioFrom(snapshot, catalog, true).editor) return unavailable();
     if (catalog.records.some(row => row.id === edit.project.id)) return fail(409, "Project ID already in use.");
     const response = await somaCatalogCommand(desk, { input });
     const refused = failure.safeParse(response);

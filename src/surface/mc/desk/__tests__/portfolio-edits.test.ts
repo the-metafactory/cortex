@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { writeFile, readFile } from "node:fs/promises";
 import { catalogFixture, projectChange } from "../fixtures/wall-catalog";
-import { DESK_PROJECTS_PATH } from "../../../../desk-api/routes";
 
 let fixture: Awaited<ReturnType<typeof catalogFixture>>;
 const expectedRevision = "a".repeat(64);
@@ -34,7 +33,7 @@ exec cat "$5/result"
 afterEach(async () => { await fixture.close(); });
 
 test("project edits require a separate opt-in and unambiguous confirmed principal input", async () => {
-  expect(new URL(fixture.projectsUrl()).pathname).toBe(DESK_PROJECTS_PATH);
+  expect(new URL(fixture.projectsUrl()).pathname).toBe("/api/desk/portfolio/projects");
   expect((await submit()).status).toBe(403);
   fixture.restart(undefined, fixture.home, true);
   expect((await submit(change, { authorization: "Bearer wall1_example" })).status).toBe(403);
@@ -60,4 +59,22 @@ test("an approved edit passes its request identity to Soma and returns only a ma
   expect((await submit()).status).toBe(503);
   await writeFile(fixture.home + "/result", JSON.stringify({ version: 1, status: "conflict" }));
   expect((await submit()).status).toBe(409);
+});
+
+test("an inconsistent hierarchy withholds the editor and never reaches the write command", async () => {
+  fixture.restart(undefined, fixture.home, true);
+  await writeFile(fixture.home + "/snapshot", JSON.stringify({
+    version: 1, status: "ready", revision: expectedRevision,
+    projects: [{ ...project, parent: "Pmissing", effectiveGoals: [] }],
+  }));
+  const catalog = await fixture.request(undefined, { "X-Desk-Portfolio": "1" });
+  expect(await catalog.json()).toMatchObject({ portfolio: { status: "unavailable", projects: [] } });
+  expect((await submit()).status).toBe(503);
+  expect(await Bun.file(fixture.home + "/submission").exists()).toBe(false);
+});
+
+test("JSON media types accept case and whitespace but reject other formats", async () => {
+  fixture.restart(undefined, fixture.home, true);
+  expect((await submit(change, { "Content-Type": "text/plain" })).status).toBe(415);
+  expect((await submit(change, { "Content-Type": "Application/JSON ; charset=utf-8" })).status).toBe(200);
 });
