@@ -13,8 +13,9 @@ import { evaluatePlan, planHandoff, planObservation, planRequest, portfolioPlan 
 
 type Projects = NonNullable<WallCatalog["portfolio"]>["projects"];
 interface Context { desk: DeskOptions; principal: string; projects: Projects }
+const identity = z.uuid().refine(id => !id.startsWith("00000000-0000-0000-0000-"));
 const approval = z.strictObject({
-  kind: z.enum(["approve", "observe"]), at: z.int().nonnegative(), requestId: z.uuid(),
+  kind: z.enum(["approve", "observe"]), at: z.int().nonnegative(), requestId: identity,
   operation: revision, subject: z.string().min(1).max(128),
 });
 const stored = z.strictObject({
@@ -118,7 +119,7 @@ function record(context: Current, input: Input, at: number, operation: string): 
 
 export function portfolioPlanning(db: Database, context: Context, at: number, input?: Input) {
   const transaction = db.transaction((): PortfolioPlanResponse | Rejection => {
-    if (context.desk.projectEdits !== true || (input && (!z.uuid().safeParse(input.requestId).success ||
+    if (context.desk.projectEdits !== true || (input && (!identity.safeParse(input.requestId).success ||
       !planRequest.safeParse(input.edit).success))) return { error: "invalid" };
     const snapshot = current(db, context, at);
     if (!input) return view(snapshot, at);

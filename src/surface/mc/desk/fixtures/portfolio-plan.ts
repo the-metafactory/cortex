@@ -67,6 +67,7 @@ esac
     assert.equal((await call(approval)).status, 400);
     const requestId = crypto.randomUUID();
     const approved = { ...approval, approved: true };
+    assert.equal((await call(approved, "00000000-0000-0000-0000-000000000000")).status, 400);
     const saved = await read(approved, requestId);
     assert.equal(saved.handoff?.entries[0]?.approvalId, requestId);
     assert.equal(saved.enforcement, false);
