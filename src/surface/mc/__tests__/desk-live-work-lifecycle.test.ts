@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { LiveWorkRun, LiveWorkSnapshot } from "../../../desk-api/wire/live-work";
 import { DEFAULT_CONFIG } from "../config";
 import { initDatabase } from "../db/init";
-import { MAX_SNAPSHOT_ITEMS } from "../desk/live-work";
+import { MAX_SNAPSHOT_ITEMS, completionDeadline } from "../desk/live-work";
 import { MAX_ATTEMPT_HISTORIES, createLiveWorkProjection } from "../desk/live-work-projection";
 import { startServer } from "../server";
 import example from "./fixtures/desk-live-work-v1.json";
@@ -18,6 +18,7 @@ function controlledClock(now: number) {
       callbacks.set(callback, at);
       return () => { callbacks.delete(callback); };
     },
+    moveTo(to: number) { now = to; },
     advance(to: number) {
       now = to;
       for (const [callback, at] of callbacks) {
@@ -42,11 +43,11 @@ describe("Desk Live work lifecycle", () => {
     for (const dispose of cleanup.splice(0).reverse()) dispose();
   });
 
-  function start() {
+  function start(archiveCapacity?: number) {
     const clock = controlledClock(FIXTURE.observedAt);
     const changes: { principal: string; at: number }[] = [];
     const projection = createLiveWorkProjection({
-      principal: PRINCIPAL, clock, onChange: principal => changes.push({ principal, at: clock.now() }),
+      principal: PRINCIPAL, clock, archiveCapacity, onChange: principal => changes.push({ principal, at: clock.now() }),
     });
     const db = initDatabase(":memory:");
     cleanup.push(projection.dispose, () => db.close());
@@ -332,6 +333,61 @@ describe("Desk Live work lifecycle", () => {
     expect(oversized.runs).toEqual(aggregated.runs);
   });
 
+  for (const previouslyObserved of [false, true]) {
+    it(`excludes ${previouslyObserved ? "overdue retained" : "already expired incoming"} completions from the aggregate budget`, async () => {
+      const rig = start();
+      const terminal = {
+        id: "expired-0", source: "claude", sessionId: "session", state: "completed",
+        endedAt: rig.clock.now(), outcome: "failed",
+      } as const;
+      const completions = Array.from({ length: 1_100 }, (_, index) => ({ ...terminal, id: `expired-${index}` }));
+      if (previouslyObserved) rig.update("claude", 1, completions);
+      rig.clock.moveTo(completionDeadline(terminal.endedAt));
+
+      const active = Array.from({ length: 1_100 }, (_, index) =>
+        working(`active-${index}`, { lastEvidenceAt: rig.clock.now() }));
+      rig.update("codex", 1, active);
+      if (!previouslyObserved) rig.update("claude", 1, completions);
+      const snapshot = await rig.get();
+      expect(snapshot.sources.filter(({ source }) => source === "codex" || source === "claude")
+        .map(({ state }) => state)).toEqual(["ready", "ready"]);
+      expect(snapshot.runs).toHaveLength(active.length);
+
+      rig.update("claude", 2, [working(terminal.id, { source: "claude", lastEvidenceAt: rig.clock.now() })]);
+      expect((await rig.get()).runs).toEqual(snapshot.runs);
+    });
+  }
+
+  it("reports unavailable and rejects all replays once the attempt archive is full", async () => {
+    const rig = start(1);
+    const old = working("old");
+    rig.update("codex", 1, [old]);
+    const batchSize = Math.floor(MAX_SNAPSHOT_ITEMS / 2);
+    const batches = Math.ceil(MAX_ATTEMPT_HISTORIES / batchSize);
+    for (let batchIndex = 0; batchIndex < batches; batchIndex++) {
+      const count = Math.min(batchSize, MAX_ATTEMPT_HISTORIES - batchIndex * batchSize);
+      const batch = Array.from({ length: count }, (_, index) => working(`batch-${batchIndex}-${index}`));
+      rig.update("codex", 2 + batchIndex, batch);
+    }
+    const ready = await rig.get();
+    expect(ready.sources.find(({ source }) => source === "codex")?.state).toBe("ready");
+    expect(ready.runs.length).toBeGreaterThan(0);
+    expect(rig.clock.scheduled).toBe(1);
+    rig.update("codex", 2 + batches, [working("overflow")]);
+
+    const exhausted = await rig.get();
+    expect(exhausted.sources.every(({ state }) => state === "unavailable")).toBe(true);
+    expect(exhausted.runs).toEqual([]);
+    expect(exhausted.spotlightRunId).toBeNull();
+    expect(rig.clock.scheduled).toBe(0);
+
+    const changes = rig.changes.length;
+    rig.update("codex", 3 + batches, [old], 1);
+    rig.update("soma", 1, [working("new", { source: "soma" })]);
+    expect(await rig.get()).toEqual(exhausted);
+    expect(rig.changes).toHaveLength(changes);
+  });
+
   it("rejects stale activity and replacement completions after history is evicted", async () => {
     const rig = start();
     const terminal = {
@@ -487,6 +543,8 @@ describe("Desk Live work lifecycle", () => {
       expect((await rig.get()).runs).toHaveLength(0);
 
       rig.update("ranger", 1, [{ ...terminal, endedAt: rig.clock.now(), outcome: "succeeded" }], 3);
+      expect((await rig.get()).runs).toEqual([]);
+      rig.update("ranger", 2, [terminal], 3);
       expect((await rig.get()).runs).toMatchObject([terminal]);
       rig.clock.advance(terminal.endedAt + 600_000);
       expect((await rig.get()).runs).toHaveLength(0);

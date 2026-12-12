@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { Database, SQLiteError } from "bun:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   LIVE_WORK_SOURCES,
@@ -36,6 +36,7 @@ type SourceUpdate = {
 );
 
 export const MAX_ATTEMPT_HISTORIES = 2 * MAX_SNAPSHOT_ITEMS;
+const MAX_ARCHIVED_ATTEMPTS = 100_000;
 
 type Terminal = Pick<Extract<LiveWorkRun, { state: "completed" }>, "endedAt" | "outcome">;
 
@@ -71,26 +72,33 @@ interface Clock {
 interface ProjectionOptions {
   principal: string;
   clock?: Clock;
+  archiveCapacity?: number;
   onChange?: (principal: string) => void;
 }
 
-function openAttemptHistory() {
+function openAttemptHistory(capacity: number) {
   const db = new Database(":memory:");
-  db.run(`
-    PRAGMA temp_store = FILE;
-    PRAGMA temp.cache_size = -1024;
-    PRAGMA temp.cache_spill = 256;
-    CREATE TEMP TABLE attempt_history (
-      id TEXT PRIMARY KEY,
-      source TEXT NOT NULL,
-      ownerOutageOrder INTEGER NOT NULL,
-      revision INTEGER NOT NULL,
-      sessionId TEXT NOT NULL,
-      ownerReportedSession INTEGER NOT NULL,
-      endedAt INTEGER,
-      outcome TEXT
-    ) WITHOUT ROWID;
-  `);
+  try {
+    db.run(`
+      PRAGMA temp_store = FILE;
+      PRAGMA temp.cache_size = -1024;
+      PRAGMA temp.cache_spill = 256;
+      CREATE TEMP TABLE attempt_history (
+        id TEXT PRIMARY KEY,
+        source TEXT NOT NULL,
+        ownerOutageOrder INTEGER NOT NULL,
+        revision INTEGER NOT NULL,
+        sessionId TEXT NOT NULL,
+        ownerReportedSession INTEGER NOT NULL,
+        endedAt INTEGER,
+        outcome TEXT
+      ) WITHOUT ROWID;
+    `);
+  } catch (error) {
+    db.close();
+    if (error instanceof SQLiteError && error.code === "SQLITE_FULL") return undefined;
+    throw error;
+  }
   const select = db.query<{
     id: string;
     source: LiveWorkSource;
@@ -110,7 +118,10 @@ function openAttemptHistory() {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  let hasRows = false;
+  const countExisting = db.query<{ count: number }, [string]>(`
+    SELECT count(*) AS count FROM attempt_history WHERE id IN (SELECT value FROM json_each(?))
+  `);
+  let rowCount = 0;
   const write = db.transaction((histories: ReadonlyMap<string, AttemptHistory>) => {
     for (const [id, { source, ownerOutageOrder, revision, sessionId, ownerReportedSession, terminal }] of histories) {
       upsert.run(id, source, ownerOutageOrder, revision, sessionId, Number(ownerReportedSession), terminal?.endedAt ?? null, terminal?.outcome ?? null);
@@ -118,20 +129,34 @@ function openAttemptHistory() {
   });
 
   return {
-    readMissing(ids: Iterable<string>, cached: ReadonlyMap<string, AttemptHistory>): ReadonlyMap<string, AttemptHistory> {
+    readMissing(ids: Iterable<string>, cached: ReadonlyMap<string, AttemptHistory>): ReadonlyMap<string, AttemptHistory> | undefined {
       const found = new Map<string, AttemptHistory>();
-      if (!hasRows) return found;
+      if (rowCount === 0) return found;
       const missing = Array.from(ids).filter(id => !cached.has(id));
       if (missing.length === 0) return found;
-      for (const { id, source, ownerOutageOrder, revision, sessionId, ownerReportedSession, endedAt, outcome } of select.all(JSON.stringify(missing))) {
-        const terminal = endedAt !== null && outcome !== null ? { endedAt, outcome } : undefined;
-        found.set(id, { source, ownerOutageOrder, revision, sessionId, ownerReportedSession: ownerReportedSession === 1, terminal });
+      try {
+        for (const { id, source, ownerOutageOrder, revision, sessionId, ownerReportedSession, endedAt, outcome } of select.all(JSON.stringify(missing))) {
+          const terminal = endedAt !== null && outcome !== null ? { endedAt, outcome } : undefined;
+          found.set(id, { source, ownerOutageOrder, revision, sessionId, ownerReportedSession: ownerReportedSession === 1, terminal });
+        }
+      } catch (error) {
+        if (error instanceof SQLiteError && error.code === "SQLITE_FULL") return undefined;
+        throw error;
       }
       return found;
     },
-    write(histories: ReadonlyMap<string, AttemptHistory>) {
-      write(histories);
-      hasRows = true;
+    write(histories: ReadonlyMap<string, AttemptHistory>): boolean {
+      try {
+        const existing = rowCount === 0 ? 0 : countExisting.get(JSON.stringify([...histories.keys()]))?.count ?? 0;
+        const nextCount = rowCount + histories.size - existing;
+        if (nextCount > capacity) return false;
+        write(histories);
+        rowCount = nextCount;
+        return true;
+      } catch (error) {
+        if (error instanceof SQLiteError && error.code === "SQLITE_FULL") return false;
+        throw error;
+      }
     },
     close() {
       db.close();
@@ -169,10 +194,10 @@ function applyTerminal(run: ReturnType<typeof Run.parse>, terminal: Terminal): L
 function preserveFact(previous: StoredObservation | undefined, next: StoredObservation): StoredObservation {
   if (previous?.run.source !== next.run.source ||
       (next.run.state === "completed" && previous.run.state !== "completed")) return next;
-  if (previous.revision >= next.revision) return previous;
-  if (previous.run.state !== "completed") return next;
-  const { endedAt, outcome } = previous.run;
-  return { ...next, run: applyTerminal(next.run, { endedAt, outcome }) };
+  if (previous.revision >= next.revision || (previous.run.state === "completed" && next.run.state !== "completed")) {
+    return previous;
+  }
+  return next;
 }
 
 function readObservations(
@@ -289,14 +314,14 @@ function project(
 
 function discardExpiredCompletions(
   readings: Map<LiveWorkSource, SourceReading>,
-  histories: ReadonlyMap<string, AttemptHistory>,
+  historyFor: (id: string) => AttemptHistory | undefined,
   now: number,
 ): void {
   for (const [source, reading] of readings) {
     const retained = new Map(reading.observations);
     for (const [id, { run }] of retained) {
       if (run.state !== "completed") continue;
-      const endedAt = histories.get(id)?.terminal?.endedAt ?? run.endedAt;
+      const endedAt = historyFor(id)?.terminal?.endedAt ?? run.endedAt;
       if (now >= completionDeadline(endedAt)) retained.delete(id);
     }
     if (retained.size < reading.observations.size) readings.set(source, { ...reading, observations: retained });
@@ -421,10 +446,12 @@ function acceptObservation(fact: StoredObservation, context: AcceptanceContext):
       return undefined;
     }
     if (run.state === "completed") {
-      if (history.terminal && revision <= history.revision) {
-        if (!confirmsTerminal(run, history.terminal) ||
-            !hasIndependentConfirmation(run, history.terminal, reporter, readings)) return undefined;
-        return { fact: { ...fact, run: minimalCompletion(run), confirmationOnly: true }, history };
+      if (history.terminal) {
+        if (!confirmsTerminal(run, history.terminal)) return undefined;
+        if (revision <= history.revision) {
+          if (!hasIndependentConfirmation(run, history.terminal, reporter, readings)) return undefined;
+          return { fact: { ...fact, run: minimalCompletion(run), confirmationOnly: true }, history };
+        }
       }
     } else if (revision < history.revision ||
         (revision === history.revision && !observesCanonicalFact(readings, run.id, history))) {
@@ -471,9 +498,9 @@ function withinReadingBudget(readings: ReadonlyMap<LiveWorkSource, SourceReading
 function pruneHistories(
   histories: Map<string, AttemptHistory>,
   retained: ReadonlySet<string>,
-  archive: ReturnType<typeof openAttemptHistory>,
-): void {
-  if (histories.size <= MAX_ATTEMPT_HISTORIES) return;
+  archive: NonNullable<ReturnType<typeof openAttemptHistory>>,
+): boolean {
+  if (histories.size <= MAX_ATTEMPT_HISTORIES) return true;
   const evicted = new Map<string, AttemptHistory>();
   for (const [id, history] of histories) {
     if (histories.size <= MAX_ATTEMPT_HISTORIES) break;
@@ -481,21 +508,27 @@ function pruneHistories(
     evicted.set(id, history);
     histories.delete(id);
   }
-  archive.write(evicted);
+  return archive.write(evicted);
 }
 
-export function createLiveWorkProjection({ principal, clock = systemClock, onChange }: ProjectionOptions) {
-  const readings = new Map<LiveWorkSource, SourceReading>();
+export function createLiveWorkProjection({
+  principal, clock = systemClock, onChange, archiveCapacity = MAX_ARCHIVED_ATTEMPTS,
+}: ProjectionOptions) {
+  if (!validRevision(archiveCapacity) || archiveCapacity > MAX_ARCHIVED_ATTEMPTS) {
+    throw new RangeError("Invalid Live work archive capacity");
+  }
+  let readings = new Map<LiveWorkSource, SourceReading>();
   const ownerOutages = new Map<LiveWorkSource, number>();
   let histories = new Map<string, AttemptHistory>();
-  const archive = openAttemptHistory();
+  const archive = openAttemptHistory(archiveCapacity);
   let current = project(readings, histories, clock.now());
   let timer: { at: number; cancel: () => void } | undefined;
   let disposed = false;
+  let archiveUnavailable = false;
   let updateOrder = 0;
 
   function refresh(now: number): void {
-    discardExpiredCompletions(readings, histories, now);
+    discardExpiredCompletions(readings, id => histories.get(id), now);
     const next = project(readings, histories, now);
     const changed = !isDeepStrictEqual(next, current);
     current = next;
@@ -515,8 +548,17 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
     if (changed) onChange?.(principal);
   }
 
+  function failArchive(now: number): void {
+    archiveUnavailable = true;
+    readings.clear();
+    ownerOutages.clear();
+    histories.clear();
+    archive?.close();
+    refresh(now);
+  }
+
   function update(input: SourceUpdate): void {
-    if (disposed || input.principal !== principal || !LIVE_WORK_SOURCES.includes(input.source) || !validRevision(input.revision)) return;
+    if (disposed || !archive || archiveUnavailable || input.principal !== principal || !LIVE_WORK_SOURCES.includes(input.source) || !validRevision(input.revision)) return;
     const { source, revision } = input;
     const previous = readings.get(source);
     if (previous && revision <= previous.revision) return;
@@ -537,6 +579,10 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
     const prior = previous?.observations ?? new Map<string, StoredObservation>();
     const observations = input.observations === undefined ? prior : readObservations(input.observations, prior, now, order);
     const archived = observations && archive.readMissing(observations.keys(), histories);
+    if (archived === undefined) {
+      failArchive(now);
+      return;
+    }
     const incomingHistories = new Map<string, AttemptHistory>();
     const authorized = new Map<string, StoredObservation>();
     for (const [id, fact] of observations ?? []) {
@@ -549,14 +595,18 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
     }
     const reading = { revision, state: "ready", observations: authorized } as const;
     const nextReadings = new Map(readings).set(source, reading);
+    discardExpiredCompletions(nextReadings, id => incomingHistories.get(id) ?? histories.get(id), now);
     if (observations && withinReadingBudget(nextReadings)) {
       const nextHistories = new Map(histories);
       for (const [id, history] of incomingHistories) {
         nextHistories.delete(id);
         nextHistories.set(id, history);
       }
-      pruneHistories(nextHistories, observedAttemptIds(nextReadings), archive);
-      readings.set(source, reading);
+      if (!pruneHistories(nextHistories, observedAttemptIds(nextReadings), archive)) {
+        failArchive(now);
+        return;
+      }
+      readings = nextReadings;
       histories = nextHistories;
     } else {
       ownerOutages.set(source, order);
@@ -583,7 +633,7 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
       readings.clear();
       ownerOutages.clear();
       histories.clear();
-      archive.close();
+      if (!archiveUnavailable) archive?.close();
       current = project(readings, histories, clock.now());
     },
   };
