@@ -1,6 +1,16 @@
-/** Ranger's dashboard state (`GET <ranger>/api/state`), reduced to what the Desk reads. */
+import { readCappedResponse } from "../../../../common/read-capped-response";
 
-export interface RangerNeedsYou {
+interface RangerAttemptFacts {
+  attemptId?: unknown;
+  sessionId?: unknown;
+  lastEvidenceAt?: unknown;
+  waitingOn?: unknown;
+  prNumber?: unknown;
+}
+
+export interface RangerNeedsYou extends RangerAttemptFacts {
+  phase?: string;
+  prLabel?: string;
   key: string;
   repo: string;
   nodeId: string;
@@ -14,13 +24,14 @@ export interface RangerNeedsYou {
   actions?: { resume?: boolean; queueResume?: { offered: boolean; why?: string } };
 }
 
-export interface RangerCurrent {
+export interface RangerCurrent extends RangerAttemptFacts {
   repo: string;
   nodeId: string;
   title: string;
   status: string;
   phase?: string;
   prLabel?: string;
+  stale?: boolean;
   reviewRound?: number;
   startedAt?: string;
 }
@@ -44,7 +55,9 @@ export interface RangerMap {
   decisions?: RangerMapNode[];
 }
 
+/** Ranger's dashboard state (`GET <ranger>/api/state`), reduced to what the Desk reads. */
 export interface RangerState {
+  liveWorkVersion?: number;
   generatedAt?: string;
   refreshError?: string | null;
   current: RangerCurrent[];
@@ -71,6 +84,8 @@ export function safeHttpUrl(raw: string | undefined): string | undefined {
 
 const withSafeUrl = <T extends { url?: string }>(x: T): T => ({ ...x, url: safeHttpUrl(x.url) });
 
+const MAX_LIVE_WORK_RESPONSE_BYTES = 4 * 1024 * 1024;
+
 export type RangerFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /**
@@ -80,13 +95,28 @@ export type RangerFetch = (url: string, init: RequestInit) => Promise<Response>;
 export async function readRangerState(
   baseUrl: string,
   fetchImpl: RangerFetch = fetch,
-  timeoutMs = 3000,
+  { timeoutMs = 3000, liveWorkMaxEntries }: { timeoutMs?: number; liveWorkMaxEntries?: number } = {},
 ): Promise<RangerState> {
   const res = await fetchImpl(new URL("/api/state", baseUrl).toString(), {
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`ranger answered HTTP ${res.status}`);
-  const body = (await res.json()) as Partial<RangerState> & { gates?: { laneHolders?: RangerState["laneHolders"] } };
+  type Body = Partial<RangerState> & { gates?: { laneHolders?: RangerState["laneHolders"] } };
+  const body = (liveWorkMaxEntries === undefined ? await res.json() : await readLiveWorkBody(res)) as Body;
+  if (liveWorkMaxEntries !== undefined) {
+    const current = Array.isArray(body.current) ? body.current : undefined;
+    const needsYou = Array.isArray(body.needsYou) ? body.needsYou : undefined;
+    const validCoverage = current !== undefined && needsYou !== undefined &&
+      current.length + needsYou.length <= liveWorkMaxEntries;
+    return {
+      generatedAt: body.generatedAt,
+      refreshError: body.refreshError,
+      liveWorkVersion: validCoverage ? body.liveWorkVersion : undefined,
+      current: validCoverage ? current : [],
+      needsYou: validCoverage ? needsYou : [],
+      maps: [],
+    };
+  }
   return {
     laneHolders: body.gates?.laneHolders ?? body.laneHolders,
     generatedAt: body.generatedAt,
@@ -97,6 +127,12 @@ export async function readRangerState(
       ? body.maps.map((m) => ({ ...m, grillings: m.grillings?.map(withSafeUrl), decisions: m.decisions?.map(withSafeUrl) }))
       : [],
   };
+}
+
+async function readLiveWorkBody(response: Response): Promise<unknown> {
+  const text = await readCappedResponse(response, MAX_LIVE_WORK_RESPONSE_BYTES);
+  if (text === null) throw new Error("Ranger Live work response exceeded its byte budget");
+  return JSON.parse(text);
 }
 
 /** The Desk item key for a Ranger node ref such as `owner/repo#12`. */

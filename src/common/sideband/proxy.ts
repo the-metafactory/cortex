@@ -25,6 +25,7 @@
  *    honestly and surface the `deep_link` when the sideband supplied one.
  */
 
+import { readCappedResponse } from "../read-capped-response";
 import { checkLoopbackSideband } from "./loopback";
 
 /**
@@ -215,7 +216,7 @@ export async function proxySideband(
   // Read the body with a hard size cap. We buffer (Tier-3 payloads are small
   // and bounded — §9 "no pagination; single-task queries return everything")
   // but refuse to let an unbounded body OOM the daemon.
-  const bodyText = await readCapped(upstreamResp, maxBodyBytes);
+  const bodyText = await readCappedResponse(upstreamResp, maxBodyBytes);
   if (bodyText === null) {
     return errorResponse(
       {
@@ -235,61 +236,4 @@ export async function proxySideband(
     passHeaders["retry-after"] = retryAfter;
   }
   return new Response(bodyText, { status: upstreamResp.status, headers: passHeaders });
-}
-
-/**
- * Read a response body as text, refusing once it exceeds `maxBytes`. Returns
- * `null` on overflow. Streams chunk-by-chunk so an oversized body is rejected
- * without first buffering the whole thing.
- */
-async function readCapped(resp: Response, maxBytes: number): Promise<string | null> {
-  // Fast reject via Content-Length when the server declares an oversized body.
-  const declared = resp.headers.get("content-length");
-  if (declared !== null) {
-    const n = Number(declared);
-    if (Number.isFinite(n) && n > maxBytes) {
-      // Drain to free the socket, then signal overflow.
-      try {
-        await resp.body?.cancel();
-      } catch {
-        // Best-effort cancel; the socket closes regardless. Safe to ignore.
-      }
-      return null;
-    }
-  }
-
-  if (resp.body === null) {
-    return "";
-  }
-
-  const reader = resp.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      // `value` is a Uint8Array for every non-final read of a byte stream.
-      total += value.byteLength;
-      if (total > maxBytes) {
-        try {
-          await reader.cancel();
-        } catch {
-          // Best-effort; ignore.
-        }
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.byteLength;
-  }
-  return new TextDecoder().decode(merged);
 }
