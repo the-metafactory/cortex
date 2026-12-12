@@ -227,11 +227,14 @@ describe("worker start writer", () => {
     if (brief.state !== "created") throw new Error("missing brief");
     expect(read).toMatchObject({ handoff: { url: brief.url } });
     expect(JSON.stringify(read)).not.toContain(detail);
-    expect(JSON.stringify(readWorkerRecord(h.db, NODE))).not.toContain(detail);
+    const stored = () => h.db.query("SELECT * FROM desk_worker_handoffs WHERE node = ?").get(NODE);
+    expect(stored()).toMatchObject({ state: "running", generation: 6 });
+    expect(JSON.stringify(stored())).not.toContain(detail);
     h.answer("stop-node", JSON.stringify({ generation: 6, state: "stopped", reason: detail }));
     const stop = { ...request({ node: NODE, generation: "6" }, "stop"), type: "work-cancel" as const };
     expect((await workCancelWriter(configured).create(stop)).state).toBe("created");
-    expect(readWorkerRecord(h.db, NODE)).toMatchObject({ state: "cancelled", reason: "Generation 6 stopped." });
+    expect(stored()).toMatchObject({ state: "cancelled", reason: "Generation 6 stopped." });
+    expect(JSON.stringify(stored())).not.toContain(detail);
   });
 
   test("a previously saved diagnostic cannot reappear during placed recovery", async () => {
