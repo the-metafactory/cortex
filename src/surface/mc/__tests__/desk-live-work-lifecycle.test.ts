@@ -190,6 +190,44 @@ describe("Desk Live work lifecycle", () => {
     expect((await rig.get()).runs).toHaveLength(0);
   });
 
+  it("accepts a first terminal report older than an omitted working observation", async () => {
+    const rig = start();
+    rig.update("codex", 1, [working("a")], 2);
+    rig.update("codex", 2, []);
+    expect((await rig.get()).runs).toEqual([]);
+
+    const terminal = {
+      id: "a", source: "codex", sessionId: "session", state: "completed", endedAt: rig.clock.now(), outcome: "failed",
+    } as const;
+    rig.update("soma", 1, [terminal], 1);
+    expect((await rig.get()).runs).toEqual([terminal]);
+
+    rig.update("codex", 3, [working("a"), working("retry")], 3);
+    expect((await rig.get()).runs).toEqual([working("retry"), terminal]);
+  });
+
+  it("rejects activity and replacement completions after terminal history is evicted", async () => {
+    const rig = start();
+    const terminal = {
+      id: "finished", source: "codex", sessionId: "session", state: "completed", endedAt: rig.clock.now(), outcome: "failed",
+    } as const;
+    rig.update("codex", 1, [terminal]);
+    expect((await rig.get()).runs).toEqual([terminal]);
+    rig.clock.advance(terminal.endedAt + 600_000);
+
+    for (let revision = 2; revision <= 6; revision++) {
+      const batch = Array.from({ length: 1_000 }, (_, index) =>
+        working(`batch-${revision}-${index}`, { lastEvidenceAt: rig.clock.now() }));
+      rig.update("codex", revision, batch);
+    }
+
+    const retry = working("retry", { lastEvidenceAt: rig.clock.now() });
+    rig.update("codex", 7, [working(terminal.id, { lastEvidenceAt: rig.clock.now() }), retry]);
+    expect(await rig.get()).toMatchObject({ spotlightRunId: retry.id, runs: [retry] });
+    rig.update("soma", 1, [{ ...terminal, endedAt: rig.clock.now(), outcome: "succeeded" }], 8);
+    expect((await rig.get()).runs).toEqual([retry]);
+  });
+
   it("uses fresh links and the canonical session for equal revisions", async () => {
     const rig = start();
     const first = working("first", { source: "ranger", sessionId: "canonical", parentRunId: "parent", projectId: "p1" });

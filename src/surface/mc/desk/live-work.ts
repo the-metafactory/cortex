@@ -18,7 +18,7 @@ export type LiveWorkAccess = (authorizedPrincipal: string, signal: AbortSignal) 
 
 export const MAX_SNAPSHOT_ITEMS = 2_048;
 export const WORKING_MS = 5 * 60 * 1_000;
-export const COMPLETED_MS = 10 * 60 * 1_000;
+const COMPLETED_MS = 10 * 60 * 1_000;
 const Id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const Timestamp = z.number().int().nonnegative();
 const ReleasedText = z.string().trim().min(1).max(512).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u);
@@ -105,11 +105,15 @@ export function validRunFacts(run: LiveWorkRun, observedAt: number): boolean {
     (lastEvidenceAt === undefined || lastEvidenceAt <= run.endedAt);
 }
 
+export function completionDeadline(endedAt: number): number {
+  return endedAt + COMPLETED_MS;
+}
+
 function validRun(run: LiveWorkRun, observedAt: number, sourceState: LiveWorkCoverage | undefined): boolean {
   if (!validRunFacts(run, observedAt)) return false;
   if (run.state === "working") return sourceState === "ready" && observedAt - run.lastEvidenceAt < WORKING_MS;
   if (run.state === "waiting") return sourceState === "ready";
-  return run.state !== "completed" || observedAt - run.endedAt < COMPLETED_MS;
+  return run.state !== "completed" || observedAt < completionDeadline(run.endedAt);
 }
 
 function validParents(runs: ReadonlyMap<string, LiveWorkRun>): boolean {

@@ -8,10 +8,10 @@ import {
   type LiveWorkSourceReading,
 } from "../../../desk-api/wire/live-work";
 import {
-  COMPLETED_MS,
   MAX_SNAPSHOT_ITEMS,
   Run,
   WORKING_MS,
+  completionDeadline,
   sourcesWithCoverage,
   validRunFacts,
   withinRunBudget,
@@ -142,7 +142,7 @@ function foldAttempt(observations: ReportedObservation[], now: number, history: 
   let released = first.run;
   if (released.state === "completed") {
     const terminal = history?.terminal ?? { endedAt: released.endedAt, outcome: released.outcome };
-    if (now - terminal.endedAt >= COMPLETED_MS) return undefined;
+    if (now >= completionDeadline(terminal.endedAt)) return undefined;
     released = applyTerminal(released, terminal);
   } else if (history?.terminal || (history && first.revision < history.revision)) {
     return undefined;
@@ -236,7 +236,7 @@ function discardExpiredCompletions(
     for (const [id, { run }] of retained) {
       if (run.state !== "completed") continue;
       const endedAt = histories.get(id)?.terminal?.endedAt ?? run.endedAt;
-      if (now - endedAt >= COMPLETED_MS) retained.delete(id);
+      if (now >= completionDeadline(endedAt)) retained.delete(id);
     }
     if (retained.size < reading.observations.size) readings.set(source, { ...reading, observations: retained });
   }
@@ -246,7 +246,7 @@ function nextTransition(runs: readonly LiveWorkRun[]): number {
   let at = Infinity;
   for (const run of runs) {
     if (run.state === "working") at = Math.min(at, run.lastEvidenceAt + WORKING_MS);
-    if (run.state === "completed") at = Math.min(at, run.endedAt + COMPLETED_MS);
+    if (run.state === "completed") at = Math.min(at, completionDeadline(run.endedAt));
   }
   return at;
 }
@@ -294,8 +294,17 @@ function authorizedCompletions(
   return completions;
 }
 
+function observedAttemptIds(readings: ReadonlyMap<LiveWorkSource, SourceReading>): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const { observations } of readings.values()) {
+    for (const id of observations.keys()) ids.add(id);
+  }
+  return ids;
+}
+
 function recordHistory(
   histories: Map<string, AttemptHistory>,
+  completedAttemptIds: Set<string>,
   readings: ReadonlyMap<LiveWorkSource, SourceReading>,
   observations: ReadonlyMap<string, Observation>,
 ): void {
@@ -305,9 +314,10 @@ function recordHistory(
     const terminal = previous?.terminal ?? (fact.run.state === "completed"
       ? { endedAt: fact.run.endedAt, outcome: fact.run.outcome }
       : undefined);
+    if (terminal) completedAttemptIds.add(id);
     histories.set(id, { revision: Math.max(previous?.revision ?? -1, fact.revision), terminal });
   }
-  const retained = new Set(Array.from(readings.values()).flatMap(reading => Array.from(reading.observations.keys())));
+  const retained = observedAttemptIds(readings);
   for (const id of histories.keys()) {
     if (histories.size <= 2 * MAX_SNAPSHOT_ITEMS) break;
     if (!retained.has(id)) histories.delete(id);
@@ -317,6 +327,7 @@ function recordHistory(
 export function createLiveWorkProjection({ principal, clock = systemClock, onChange }: ProjectionOptions) {
   const readings = new Map<LiveWorkSource, SourceReading>();
   const histories = new Map<string, AttemptHistory>();
+  const completedAttemptIds = new Set<string>();
   let current = project(readings, histories, clock.now());
   let timer: { at: number; cancel: () => void } | undefined;
   let disposed = false;
@@ -349,6 +360,11 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
     const previous = readings.get(source);
     if (previous && revision <= previous.revision) return;
     const now = clock.now();
+    if (input.state === "ready" && input.observations === undefined && previous?.state === "ready") {
+      readings.set(source, { ...previous, revision });
+      if (timer && now >= timer.at) refresh(now);
+      return;
+    }
     const order = ++updateOrder;
     if (input.state === "unavailable") {
       const completions = authorizedCompletions(source, previous, current.runs, histories, input.authorizedCompletedRunIds, order);
@@ -358,11 +374,12 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
     }
     const prior = previous?.observations ?? new Map<string, StoredObservation>();
     const observations = input.observations === undefined ? prior : readObservations(input.observations, prior, now, order);
-    const present = new Set(Array.from(readings.values()).flatMap(reading => Array.from(reading.observations.keys())));
+    const present = observedAttemptIds(readings);
     const authorized = observations && new Map(Array.from(observations).filter(([id, fact]) => {
       const history = histories.get(id);
-      const stillObserved = present.has(id);
-      if (history && fact.revision <= history.revision && !stillObserved) return false;
+      if (!history && completedAttemptIds.has(id)) return false;
+      const firstCompletion = fact.run.state === "completed" && !history?.terminal;
+      if (history && !firstCompletion && fact.revision <= history.revision && !present.has(id)) return false;
       if (history && fact.revision < history.revision && fact.run.state !== "completed") return false;
       return fact.run.source === source || readings.get(fact.run.source)?.state !== "unavailable";
     }));
@@ -370,7 +387,7 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
       .flatMap(([, reading]) => Array.from(reading.observations.values(), ({ run }) => run));
     if (authorized && withinRunBudget([...otherRuns, ...Array.from(authorized.values(), ({ run }) => run)])) {
       readings.set(source, { revision, state: "ready", observations: authorized });
-      recordHistory(histories, readings, authorized);
+      recordHistory(histories, completedAttemptIds, readings, authorized);
     } else {
       purgeSource(readings, source, revision);
     }
@@ -393,6 +410,7 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
       timer = undefined;
       readings.clear();
       histories.clear();
+      completedAttemptIds.clear();
       current = project(readings, histories, clock.now());
     },
   };
