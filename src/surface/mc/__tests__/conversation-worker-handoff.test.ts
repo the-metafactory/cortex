@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import type { CreateRequest, CreateResult } from "../../../conversations/types";
 import { releasedTo } from "../../../common/residency";
+import { McSchema } from "../../../common/types/config";
 import type { WorkerHandoffOptions } from "../../../common/types/desk-workers";
 import type { DeskOptions } from "../desk/compose";
 import { initDatabase } from "../db/init";
@@ -53,10 +54,17 @@ const BRIEF: Record<string, string> = {
 
 const deps = (h: Harness, desk: DeskOptions = DESK) => ({ db: h.db, desk: () => desk, run: h.run, now: () => NOW });
 
-async function filed(h: Harness): Promise<CreateResult> {
+const placementDesk = () => ({ ...DESK, workers: { ...WORKERS, supportsPlacement: true } });
+const placement = '{"target":"auto","prefer":["worker-a"],"exclude":["laptop"]}';
+const placedReply = { nodeId: "30", repo: "example/maps", root: 12, pid: 42, generation: 6, placementDigest: "d3f6e5fa78074cad8983884079df44b6805db8c5d167a42828c8ed0f26df7710" };
+const startRequest = (choice = placement, id = "start") => ({
+  ...request({ node: NODE, placement: choice }, id), type: "work-start" as const,
+});
+
+async function filed(h: Harness, choice?: string): Promise<CreateResult> {
   setGraphRepositoryEnabled(h.db, "example/maps", true, NOW);
   h.answer("add", '{"repo":"example/maps","node":"30"}');
-  return await workBriefWriter(deps(h)).create(request(BRIEF));
+  return await workBriefWriter(deps(h, choice ? placementDesk() : DESK)).create(request(choice ? { ...BRIEF, placement: choice } : BRIEF));
 }
 
 describe("worker brief writer", () => {
@@ -92,6 +100,44 @@ describe("worker brief writer", () => {
     expect(args.join(" ")).toContain("--once");
   });
 
+  test("only the digest of confirmed placement enters the graph and supplied markers are refused", async () => {
+    setGraphRepositoryEnabled(h.db, "example/maps", true, NOW);
+    h.answer("add", '{"repo":"example/maps","node":"30"}');
+    let body = "";
+    const run: WriterRunner = async (argv, stdin, timeoutMs) => {
+      body = await Bun.file(argv[argv.indexOf("--body-file") + 1]!).text();
+      return h.run(argv, stdin, timeoutMs);
+    };
+    const writer = workBriefWriter({ ...deps(h, placementDesk()), run });
+    const marker = "<!-- ranger-placement-v1: " + placedReply.placementDigest + " -->";
+    for (const fields of [BRIEF, { ...BRIEF, placement }]) {
+      expect((await writer.create(request({ ...fields, body: (BRIEF.body ?? "") + marker }))).state).toBe("failed");
+    }
+    expect(h.calls).toHaveLength(0);
+    expect((await writer.create(request({ ...BRIEF, placement }))).state).toBe("created");
+    expect(body.split(marker)).toHaveLength(2);
+    expect(body).not.toMatch(/worker-a|laptop|prefer|exclude/);
+  });
+
+  test("the marker name is ordinary prose in a brief outside a reserved comment", async () => {
+    setGraphRepositoryEnabled(h.db, "example/maps", true, NOW);
+    h.answer("add", '{"repo":"example/maps","node":"30"}');
+    const writer = workBriefWriter(deps(h, placementDesk()));
+    const body = "Document ranger-placement-v1 in the guide.";
+    expect((await writer.create(request({ ...BRIEF, body, placement }))).state).toBe("created");
+  });
+
+  test("placement must be valid and supported before filing, including on direct owner requests", async () => {
+    setGraphRepositoryEnabled(h.db, "example/maps", true, NOW);
+    const legacy = workBriefWriter(deps(h));
+    expect((await legacy.create(request({ ...BRIEF, placement }))).state).toBe("failed");
+    const configured = workBriefWriter(deps(h, placementDesk()));
+    for (const choice of ["", "{}", '{"target":"worker-a","exclude":["worker-a"]}', '{"target":"a","private":"secret"}']) {
+      expect((await configured.create(request({ ...BRIEF, placement: choice }))).state).toBe("failed");
+    }
+    expect(h.calls).toHaveLength(0);
+  });
+
   test("a failed soma call records nothing, so a retry cannot look like a start", async () => {
     h.answer("add", "", 1, "soma graph add: the parent is not on this map\n");
     expect((await workBriefWriter(deps(h)).create(request(BRIEF))).state).toBe("failed");
@@ -103,6 +149,153 @@ describe("worker start writer", () => {
   let h: Harness;
   beforeEach(() => { h = harness(); });
   afterEach(() => { h.db.close(); });
+
+  test("placement support is opt-in and a configured start cannot smuggle a second choice", () => {
+    const mc = (workers: WorkerHandoffOptions) => McSchema.parse({ desk: { workers } }).desk?.workers;
+    expect(mc(WORKERS)).toEqual(WORKERS);
+    const { workers } = placementDesk();
+    expect(mc(workers)?.supportsPlacement).toBe(true);
+    for (const flag of ["--placement", "--placement=other", "--"]) {
+      expect(() => mc({ ...workers, start: [...workers.start, flag] })).toThrow();
+      if (flag !== "--") expect(() => mc({ ...WORKERS, start: [...WORKERS.start, flag] })).toThrow();
+    }
+  });
+
+  test("placed work requires current cloud policy while filing and after the status read", async () => {
+    const desk = placementDesk();
+    const local = () => { desk.areas = desk.areas.map(area => ({ ...area, policy: "local" })); };
+    setGraphRepositoryEnabled(h.db, "example/maps", true, NOW);
+    local();
+    const configured = deps(h, desk);
+    expect((await workBriefWriter(configured).create(request({ ...BRIEF, placement }))).state).toBe("failed");
+    expect(h.calls).toHaveLength(0);
+    await filed(h, placement);
+    expect((await workStartWriter(configured).create(startRequest())).state).toBe("failed");
+    desk.areas = DESK.areas;
+    const run: WriterRunner = async (...args) => {
+      local();
+      return await h.run(...args);
+    };
+    expect((await workStartWriter({ ...configured, run }).create(startRequest())).state).toBe("failed");
+    expect(h.calls.filter(call => call.argv.includes("build-now"))).toHaveLength(0);
+  });
+
+  test.each([
+    { placementDigest: undefined }, { placementDigest: "0".repeat(64) },
+    { repo: undefined }, { root: undefined }, { nodeId: undefined }, { generation: 9 },
+  ])("an explicit start with unbound reply %j remains uncertain without a second dispatch", async change => {
+    await filed(h, placement);
+    const start = workStartWriter(deps(h, placementDesk()));
+    h.answer("status-command", '{"state":"prepared","generation":5}');
+    h.answer("build-now", JSON.stringify({ ...placedReply, ...change }));
+    await expect(start.create(startRequest())).rejects.toThrow("confirm");
+    expect(readWorkerRecord(h.db, NODE)?.state).toBe("prepared");
+    expect((await start.create(startRequest(placement, "new"))).state).toBe("accepted");
+    expect(h.calls.filter(call => call.argv.includes("build-now"))).toHaveLength(1);
+  });
+
+  test("placed status refuses mismatched identity and withholds private adapter diagnostics", async () => {
+    await filed(h, placement);
+    const configured = deps(h, placementDesk());
+    const owner = workerOwner(configured);
+    const secret = "/private/receiver-host";
+    h.answer("status-command", "", 1, secret);
+    expect(JSON.stringify(await owner.read(session, NODE))).not.toContain(secret);
+    const throwing = workerOwner({ ...configured, run: () => Promise.reject(new Error(secret)) });
+    expect(JSON.stringify(await throwing.read(session, NODE))).not.toContain(secret);
+    for (const data of [{ nodeId: 29 }, { root: 13 }, { map: "example/maps#99" }, { repo: "another/repo" },
+      { placementDigest: "0".repeat(64) }, { state: secret }]) {
+      h.answer("status-command", JSON.stringify({ ...placedReply, state: "running", ...data }));
+      const seen = await owner.read(session, NODE);
+      expect(JSON.stringify(seen)).not.toContain(secret);
+      expect(readWorkerRecord(h.db, NODE)?.state).toBe("prepared");
+    }
+    h.answer("status-command", JSON.stringify({ ...placedReply, state: "running" }));
+    expect(await owner.read(session, NODE)).toMatchObject({ state: "available", handoff: { state: "running" } });
+  });
+
+  test("placed status keeps state and generation without storing or releasing adapter strings", async () => {
+    const brief = await filed(h, placement);
+    const configured = deps(h, placementDesk());
+    const detail = "adapter-diagnostic";
+    const url = "https://adapter-diagnostic.invalid/demo";
+    h.answer("status-command", JSON.stringify({
+      ...placedReply, state: "running", reason: detail, result: detail, pr: detail, url, prUrl: url,
+    }));
+    const read = await workerOwner(configured).read(session, NODE);
+    expect(read).toMatchObject({ state: "available", handoff: { state: "running", generation: 6 } });
+    if (brief.state !== "created") throw new Error("missing brief");
+    expect(read).toMatchObject({ handoff: { url: brief.url } });
+    expect(JSON.stringify(read)).not.toContain(detail);
+    const stored = () => h.db.query("SELECT * FROM desk_worker_handoffs WHERE node = ?").get(NODE);
+    expect(stored()).toMatchObject({ state: "running", generation: 6 });
+    expect(JSON.stringify(stored())).not.toContain(detail);
+    h.answer("stop-node", JSON.stringify({ generation: 6, state: "stopped", reason: detail }));
+    const stop = { ...request({ node: NODE, generation: "6" }, "stop"), type: "work-cancel" as const };
+    expect((await workCancelWriter(configured).create(stop)).state).toBe("created");
+    expect(stored()).toMatchObject({ state: "cancelled", reason: "Generation 6 stopped." });
+    expect(JSON.stringify(stored())).not.toContain(detail);
+  });
+
+  test("a previously saved diagnostic cannot reappear during placed recovery", async () => {
+    await filed(h, placement);
+    const detail = "prior-diagnostic";
+    const url = "https://prior-diagnostic.invalid/demo";
+    recordWorkerState(h.db, NODE, { state: "running", generation: 2, reason: detail, result: detail, pr: detail, url, prUrl: url }, NOW);
+    h.answer("status-command", "", 1);
+    const read = await workerOwner(deps(h, placementDesk())).read(session, NODE);
+    expect(read).toMatchObject({ state: "available", handoff: { state: "running", generation: 2 } });
+    expect(JSON.stringify(read)).not.toContain(detail);
+  });
+
+  test("placed start and stop process errors stay private while the outcome is uncertain", async () => {
+    await filed(h, placement);
+    const run: WriterRunner = () => Promise.reject(new Error("private-worker-path"));
+    const configured = { ...deps(h, placementDesk()), run };
+    await expect(workStartWriter(configured).create(startRequest())).rejects.toThrow("could not be confirmed");
+    recordWorkerState(h.db, NODE, { state: "running", generation: 6, reason: null, result: null, pr: null }, NOW);
+    const stop = { ...request({ node: NODE, generation: "6" }, "stop"), type: "work-cancel" as const };
+    await expect(workCancelWriter(configured).create(stop)).rejects.toThrow("could not be confirmed");
+    h.answer("stop-node", '{"generation":6,"state":"refused","reason":"private-worker-path"}');
+    expect(JSON.stringify(await workCancelWriter(deps(h, placementDesk())).create(stop))).not.toContain("private-worker-path");
+  });
+
+  test("placement survives the recorded handoff and reaches only the authorized start as one literal argument", async () => {
+    expect((await filed(h, placement)).state).toBe("created");
+    const configured = deps(h, placementDesk());
+    expect(await workerOwner(configured).read(session, NODE)).toMatchObject({
+      state: "available", handoff: { placement: { target: "auto", prefer: ["worker-a"], exclude: ["laptop"] } },
+    });
+    h.answer("build-now", JSON.stringify(placedReply));
+    const start = workStartWriter(configured);
+    expect((await start.create(startRequest())).state).toBe("created");
+    expect(h.calls.at(-1)?.argv).toEqual(["builder", "build-now", "30", "--map", MAP, "--placement", placement]);
+    expect((await start.create(startRequest(placement, "retry"))).state).toBe("created");
+    h.answer("stop-node", '{"generation":6,"state":"stopped"}');
+    const stop = { ...request({ node: NODE, generation: "6" }, "stop"), type: "work-cancel" as const };
+    expect((await workCancelWriter(configured).create(stop)).state).toBe("created");
+    expect(h.calls.filter(call => call.argv.includes(placement))).toHaveLength(1);
+  });
+
+  test("placement cannot be removed, overridden or sent after support is revoked during the baseline read", async () => {
+    await filed(h, placement);
+    const desk = placementDesk();
+    const configured = deps(h, desk);
+    const start = workStartWriter(configured);
+    expect((await start.create({ ...request({ node: NODE }, "start"), type: "work-start" })).state).toBe("failed");
+    expect((await start.create(startRequest('{"target":"worker-b"}'))).state).toBe("failed");
+    expect((await workStartWriter(deps(h)).create(startRequest())).state).toBe("failed");
+    desk.workers.start = [...WORKERS.start, "--placement=other"];
+    expect((await start.create(startRequest())).state).toBe("failed");
+    desk.workers.start = WORKERS.start;
+    const run: WriterRunner = async (...args) => {
+      desk.workers.supportsPlacement = false;
+      return await h.run(...args);
+    };
+    h.answer("build-now", '{"pid":42}');
+    expect((await workStartWriter({ ...configured, run }).create(startRequest())).state).toBe("failed");
+    expect(h.calls.some(call => call.argv.includes("build-now"))).toBe(false);
+  });
 
   test("starts the exact recorded node with the configured map and records the worker", async () => {
     await filed(h);
@@ -283,6 +476,27 @@ describe("worker handoff recovery and authority", () => {
     const result = await workCancelWriter(deps(h)).create({ ...request({ node: NODE, generation: "4" }, "op-stop"), type: "work-cancel" });
     expect(result.state).toBe("failed");
     expect(h.calls.filter(call => call.argv.includes("stop-node"))).toHaveLength(0);
+  });
+
+  test("placement remains bound after a lost filing reply, including an altered retry and an uncertain start", async () => {
+    setGraphRepositoryEnabled(h.db, "example/maps", true, NOW);
+    const configured = deps(h, placementDesk());
+    const uncertain: WriterRunner = async (argv, stdin, timeoutMs) => {
+      if (argv.includes("add") && !argv.includes("--dry-run")) throw new Error("lost brief");
+      return await h.run(argv, stdin, timeoutMs);
+    };
+    await expect(workBriefWriter({ ...configured, run: uncertain }).create(request({ ...BRIEF, placement }))).rejects.toThrow("lost brief");
+    const writer = workBriefWriter(configured);
+    expect((await writer.create(request(BRIEF))).state).toBe("failed");
+    expect(h.calls).toHaveLength(0);
+    h.answer("--dry-run", '{"found":true,"repo":"example/maps","node":"30","parent":"example/maps#12"}');
+    await writer.readback({ operationId: "op-1", conversationId: "c", proposalId: "p", revision: 1, owner: "work-brief", state: "uncertain", history: [] });
+    expect(await workerOwner(configured).read(session, NODE)).toMatchObject({ state: "available", handoff: { placement: { target: "auto" } } });
+    const start = workStartWriter(configured);
+    h.answer("build-now", "", 1, "lost start");
+    await expect(start.create(startRequest())).rejects.toThrow("did not confirm");
+    expect((await start.create(startRequest(placement, "again"))).state).toBe("accepted");
+    expect(h.calls.filter(call => call.argv.includes("build-now"))).toHaveLength(1);
   });
 
   test("a lost brief response restores its provenance and permits status after reconciliation", async () => {
@@ -489,6 +703,21 @@ describe("start command exits", () => {
     await expect(writer.create({ ...request({ node: NODE }, "start"), type: "work-start" })).rejects.toThrow("did not confirm whether work started");
     expect((await writer.create({ ...request({ node: NODE }, "retry"), type: "work-start" })).state).toBe("accepted");
     expect(h.calls.filter(call => call.argv.includes("build-now"))).toHaveLength(1);
+  });
+
+  test("a placement refusal withholds private receiver diagnostics and allows the same confirmed choice", async () => {
+    const choice = '{"target":"worker-a"}';
+    await filed(h, choice);
+    h.answer("build-now", "", 1, "ranger build-now: #30 on example/maps#12: private-receiver.example unavailable");
+    const start = workStartWriter(deps(h, placementDesk()));
+    const rejected = await start.create(startRequest(choice));
+    expect(rejected.state).toBe("failed");
+    expect(JSON.stringify(rejected)).not.toContain("private-receiver");
+    expect((await start.create(startRequest(placement, "altered"))).state).toBe("failed");
+    h.answer("build-now", JSON.stringify({ ...placedReply, placementDigest: "ac8f162cbefc4dc89016434eaeca2c966734797882002785e172d46391c47185" }));
+    expect((await start.create(startRequest(choice, "retry"))).state).toBe("created");
+    expect(h.calls.filter(call => call.argv.includes("build-now")).map(call => call.argv.slice(-2)))
+      .toEqual([["--placement", choice], ["--placement", choice]]);
   });
 
   test("the exact node and map pre-dispatch refusal stays explicit and permits a later authorized retry", async () => {

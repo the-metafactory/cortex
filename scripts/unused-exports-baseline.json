@@ -304,7 +304,7 @@
   "src/conversations/tools/web.ts": 3,
   "src/conversations/tools/work-context.ts": 1,
   "src/conversations/tools/work-graph.ts": 1,
-  "src/conversations/tools/worker-handoff.ts": 4,
+  "src/conversations/tools/worker-handoff.ts": 3,
   "src/conversations/types.ts": 3,
   "src/desk-adapter-sdk/conformance/actions.ts": 3,
   "src/desk-adapter-sdk/conformance/network.ts": 1,

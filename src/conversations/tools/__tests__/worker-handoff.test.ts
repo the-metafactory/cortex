@@ -76,6 +76,33 @@ const brief = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe("worker brief", () => {
+  test("placement is confirmed separately from public graph text and carried from the handoff into start", async () => {
+    const r = rig();
+    const placement = { target: "auto", prefer: ["worker-a"], exclude: ["laptop"] };
+    const expected = '{"target":"auto","prefer":["worker-a"],"exclude":["laptop"]}';
+    const result = await r.call("worker_brief", brief({ placement }));
+    expect(result.json.status).toBe("pending");
+    expect(r.proposed[0]?.fields.placement).toBe(expected);
+    expect(r.proposed[0]?.fields.body).not.toContain("worker-a");
+    r.handoff.placement = placement;
+    await r.call("worker_start", { node: NODE, proposalId: randomUUID() });
+    expect(r.proposed[1]?.fields).toEqual({ node: NODE, placement: expected });
+  });
+
+  test("placement rejects unsafe, contradictory or unbounded choices before proposal", async () => {
+    const r = rig();
+    for (const placement of [
+      { target: "worker-a", prefer: ["worker-b"] }, { target: "worker-a", exclude: ["worker-a"] },
+      { target: "auto", prefer: ["auto"] }, { target: "auto", exclude: ["auto"] },
+      { target: "auto", prefer: ["a", "a"] }, { target: "auto", exclude: Array.from({ length: 33 }, (_, i) => "x" + String(i)) },
+      { target: "worker-a", alias: "secret" }, { target: "ssh://host" }, { target: "a".repeat(49) }, { target: "1" }, {},
+    ]) await r.call("worker_brief", brief({ placement }));
+    await r.call("worker_start", { node: NODE, proposalId: randomUUID(), placement: { target: "worker-b" } });
+    expect(r.proposed).toHaveLength(0);
+    await r.call("worker_brief", brief({ placement: { target: "auto", prefer: ["a"], exclude: ["a"] } }));
+    expect(r.proposed[0]?.fields.placement).toBe('{"target":"auto","prefer":["a"],"exclude":["a"]}');
+  });
+
   test("files a concrete brief through the creation proposal path and starts nothing", async () => {
     const r = rig();
     const { json } = await r.call("worker_brief", brief({ probes: ['{"type":"artifact-exists","path":"src/digest.ts"}'], blockedBy: ["example/maps#30"] }));

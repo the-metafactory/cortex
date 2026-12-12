@@ -143,6 +143,41 @@ describe("conversation creation proposals", () => {
     expect(owner.effects).toHaveLength(1);
   });
 
+  test("placement sent through generic proposals is validated before display and confirmation", async () => {
+    const { creation, start } = await setup(owner => ({ "work-brief": owner.writer }));
+    const id = await start();
+    const type = "work-brief";
+    for (const placement of ["oops", '{"target":"a","token":"secret"}', '{"target":"a","target":"b"}', '{"target":"a","exclude":["a"]}']) {
+      await refused(creation.propose(id, { proposalId: randomUUID(), type, fields: { placement } }, web), 400);
+    }
+    const { view } = await creation.propose(id, { proposalId: randomUUID(), type, fields: { placement: '{"target":"auto"}' } }, web);
+    expect(view.sentence).toContain('{"target":"auto"}');
+  });
+
+  test("placement requires fresh confirmation even with standing permission and cannot grant it", async () => {
+    const { owner, creation, start } = await setup(fixture => ({ "work-start": fixture.writer }));
+    const id = await start();
+    const type = "work-start";
+    const fields = { node: "example/demo#22" };
+    const ordinary = await creation.propose(id, { proposalId: randomUUID(), type, fields }, web);
+    await creation.confirm(id, ordinary.view.proposal.proposalId, { ...confirmOf(ordinary.view), grant: { scope: "conversation" } }, web);
+    const proposalId = randomUUID();
+    const placement = '{"target":"worker-a"}';
+    const choice = { proposalId, type, fields: { ...fields, placement } };
+    const { view } = await creation.propose(id, choice, web);
+    expect(view.sentence).toContain(placement);
+    expect(view.feedback).toBe("proposed");
+    expect(owner.effects).toHaveLength(1);
+    await refused(creation.confirm(id, proposalId, confirmOf(ordinary.view), web), 409);
+    const confirmed = await creation.confirm(id, proposalId, { ...confirmOf(view), grant: { scope: "global" } }, web);
+    expect(confirmed.operation?.authority?.kind).toBe("confirmation");
+    expect(confirmed.proposal.grantNotice).toContain("not granted");
+    expect((await creation.grants(PRINCIPAL)).length).toBe(1);
+    expect((await creation.propose(id, choice, web)).duplicate).toBe(true);
+    await refused(creation.propose(id, { ...choice, fields }, web), 409);
+    expect(owner.effects).toHaveLength(2);
+  });
+
   test("standing permission defaults to this conversation and type, a global grant is explicit, and revoking keeps history and created objects", async () => {
     const { owner, host, creation, start } = await setup();
     const here = await start();

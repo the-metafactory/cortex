@@ -1,3 +1,4 @@
+import { readWorkerPlacement } from "../../../common/types/desk-workers";
 import type { Database } from "bun:sqlite";
 import { repositoryOf, type WorkerHandoff, type WorkerOwner, type WorkerRead } from "../../../conversations/tools/worker-handoff";
 import type { ToolSession } from "../../../conversations/tools/capabilities";
@@ -35,7 +36,9 @@ export function workerOwner(deps: WorkerOwnerDeps): WorkerOwner {
     const latest = readWorkerRecord(deps.db, node);
     if (!latest || !allowed(session, latest)) return { state: "unauthorized" };
     const current = status?.observed ? recordWorkerState(deps.db, latest.node, status.view, now()) ?? latest : latest;
-    const handoff = view(deps, current);
+    const placement = readWorkerPlacement(current.placement);
+    if (placement === null) return { state: "unavailable", reason: "Recorded placement is invalid." };
+    const handoff = { ...view(deps, current), ...(placement && { placement }) };
     return { state: "available", handoff: status && !status.observed && status.view.reason ? { ...handoff, reason: status.view.reason } : handoff };
   };
   return {
