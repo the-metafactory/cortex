@@ -33,3 +33,34 @@ With a Soma checkout containing the catalog command and its dependencies, use `b
 ```sh
 bun run test src/surface/mc/desk/__tests__/wall-catalog.test.ts
 ```
+
+## Record observations and reviews
+
+Use the same personal catalog POST and current `expectedVersion`. For example, send `{"op":"observe","id":"G1","input":{"type":"review","at":"2024-01-31T10:00:00Z"}}` as the change. GET includes append-only `history` for management. SQLite stores observations and measurement releases separately from the version 6.50 catalog registry. Each edit updates the catalog revision in the same transaction. Earlier versions can read the registry while leaving those separate tables untouched. The principal records observations against an existing source identity. These annotations leave Soma and Threva lifecycle unchanged. Project history follows the principal across homes. Archive a project with history to preserve its identity. Mission and goal history stays with its Soma home.
+
+| Purpose | Example input |
+| --- | --- |
+| Set cadence and next one-off date | `{"type":"schedule","cadence":"weekly","once":"2024-03-08"}` |
+| Record an actual review | `{"type":"review","at":"2024-03-09T11:00:00Z"}` |
+| Record a qualitative assessment | `{"type":"assessment","status":"on-track","at":"2024-03-09T11:00:00Z"}` |
+| Configure a manual goal metric | `{"type":"metric","measurement":"score","direction":"higher"}` |
+| Configure a sensor and goal override | `{"type":"metric","measurement":"latency","direction":"lower","sensor":{"name":"service","freshHours":24,"overrideHours":6},"baselineAt":"2024-03-02T09:00:00Z"}` |
+| Enter a manual or sensor sample | `{"type":"sample","measurement":"latency","value":12,"unit":"min","at":"2024-03-09T09:00:00Z"}` |
+| Report a sensor outage | `{"type":"availability","measurement":"latency","available":false,"at":"2024-03-09T10:00:00Z"}` |
+| Approve a rule | `{"type":"rule","measurement":"latency","confirmed":true,"rule":{"id":"slow","unit":"min","threshold":10,"tolerance":1,"graceHours":2,"signal":"at-risk"}}` |
+
+All times and calendar dates use UTC. Review, availability and assessment events advance in time. Samples allow backfill with distinct timestamps. Future events are refused. Assessments accept on-track, at-risk, off-track or null to clear. A goal can have an assessment without any metric.
+
+A schedule replaces earlier settings. Omit cadence to use quarterly for missions, monthly for goals and weekly for projects. A one-off date lasts until the next recorded review. Recurrence starts from the actual review, clamping to the last day of the target month when necessary. Without a review or one-off date there is no due date. A review becomes overdue the day after its due date.
+
+A metric belongs to one goal and one source. Reconfigure it with the same identity to change direction, baseline or freshness. Manual samples have no expiry. Sensor age can equal the effective freshness limit. An outage lasts until explicitly cleared with `available: true`. Stale and unavailable readings retain the last authorized sample and timestamp without generating a trend or signal. A configured metric without a sample reports never-measured even during an outage. The independent `available` flag reflects the latest explicit sensor report, if any.
+
+Use `projectWallCatalog(authority, view, now, comparison)` after loading the catalog. The default `baseline` compares to the exact earlier sample at `baselineAt`. For `previous-week` or `previous-month`, count back seven days or one calendar month from the latest sample and use the latest sample at or before that boundary, less than seven or 31 days earlier respectively. Missing or incompatible units give insufficient-history. Delta is latest minus baseline in the original unit.
+
+Only a confirmed rule can trigger. Thresholds, tolerances and samples compare as the decimal representations of their parsed JSON numbers. Equality at the boundary never triggers. For lower, the sample must exceed threshold plus tolerance. For higher, it must fall below threshold minus tolerance. Require matching units and uninterrupted evidence through the grace period. A gap exceeding freshness or an outage breaks continuity. The result names the triggering rule, condition, signal and any disagreement with a known assessment. A clear condition implies no signal. Replace a rule with a new ID or submit a confirmed null rule to clear it. Changing direction invalidates the earlier rule. No completion percentage is derived.
+
+Observations and their derived facts are personal only. Publishing the record releases none of this history to Office or Public. The display receives only projected fields. The synthetic clock probe is `bun scripts/check-wall-readings.ts`. Regression tests live in `src/surface/mc/desk/__tests__/wall-readings.test.ts`.
+
+To release membership alone, send `{"op":"publish-metric","id":"latency","goal":"G1","share":["office"]}`. The audience must also have an active release for that exact goal. The result contains only `{"id":"latency","goal":"G1","masked":true}`. A masked metric says nothing about availability or measurement history. An empty share list revokes membership, including during source loss.
+
+Cortex stores these observations as principal-supplied facts. A configured sensor name identifies the reported source. The principal submits its samples and availability through the same authorized route as manual observations. Cortex neither executes a sensor command nor reads or updates Soma's native sensor or `reviewBy` through catalog v1. A rule suggestion has no authority. The stack principal must explicitly confirm the rule on the management route.

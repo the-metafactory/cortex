@@ -2,12 +2,13 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { z } from "zod";
+import { membership, observationStore, sharing, somaId } from "./wall-history";
+import { appendObservation, observe } from "./wall-observations";
+import { comparisonPeriod, strategicReadings } from "./wall-readings";
 import { projectWall } from "./wall-audience";
 import { readWallSoma, type WallSomaOptions } from "./wall-soma";
 
-const sharing = z.array(z.enum(["public", "office"])).max(2);
 const projectId = z.string().regex(/^P[A-Za-z0-9_-]{1,127}$/);
-const somaId = z.string().regex(/^[MG]\d{1,127}$/);
 const project = z.strictObject({
   id: projectId, title: z.string().trim().min(1).max(512),
   lifecycle: z.enum(["draft", "active", "paused", "completed", "archived"]),
@@ -29,6 +30,8 @@ const registry = z.strictObject({
 export const catalogEdit = z.strictObject({
   expectedVersion: z.string().length(64),
   change: z.discriminatedUnion("op", [
+    observe,
+    z.strictObject({ op: z.literal("publish-metric"), ...membership }),
     z.strictObject({ op: z.literal("project"), project }),
     z.strictObject({ op: z.literal("delete"), id: projectId }),
     z.strictObject({ op: z.literal("publish"), id: somaId, share: sharing }),
@@ -36,7 +39,7 @@ export const catalogEdit = z.strictObject({
     z.strictObject({ op: z.literal("remove"), ...endpoints }),
   ]),
 });
-type State = z.infer<typeof relationships> & { projects: z.infer<typeof project>[] };
+type State = z.infer<typeof relationships> & ReturnType<ReturnType<typeof observationStore>["load"]> & { projects: z.infer<typeof project>[] };
 type Source = Awaited<ReturnType<typeof readWallSoma>>;
 type Edge = Source["links"][number];
 type Change = z.infer<typeof catalogEdit>["change"];
@@ -47,12 +50,27 @@ type Fingerprints = ReadonlyMap<string, string>;
 
 function apply(state: State, source: Source, change: Change, fingerprints: Fingerprints) {
   switch (change.op) {
+    case "observe": {
+      const { id, input } = change;
+      const project = state.projects.some(row => row.id === id);
+      if (!project && !fingerprints.has(id)) return false;
+      return appendObservation(project ? state.projectHistory : state.history, { id, input }, Date.now());
+    }
+    case "publish-metric": {
+      const { id, goal, share } = change;
+      const fingerprint = fingerprints.get(goal);
+      if (!state.history.some(row => row.id === goal && row.input.type === "metric" && row.input.measurement === id)) return false;
+      if (!fingerprint && share.length) return false;
+      state.memberships = state.memberships.filter(row => row.id !== id);
+      if (fingerprint && share.length) state.memberships.push({ id, goal, share, fingerprint });
+      return true;
+    }
     case "project":
       state.projects = state.projects.filter(row => row.id !== change.project.id);
       state.projects.push(change.project);
       return true;
     case "delete":
-      if (!state.projects.some(row => row.id === change.id)) return false;
+      if (state.projectHistory.some(row => row.id === change.id) || !state.projects.some(row => row.id === change.id)) return false;
       state.projects = state.projects.filter(row => row.id !== change.id);
       return true;
     case "publish": {
@@ -104,22 +122,37 @@ function catalog(state: State, source: Source, fingerprints: Fingerprints) {
     })),
     ...state.assignments.filter(edge => edge.from.startsWith("P")).map(edge => ({ ...edge, origin: "confirmed" as const })),
   ].filter(edge => ids.has(edge.from) && ids.has(edge.to));
-  return { coverage: { ...source.coverage, projects: "ready" as const }, records, links };
+  const memberships = state.memberships.map(({ id, goal, share, fingerprint }) => ({
+    id, goal, share, active: fingerprint === fingerprints.get(goal),
+  }));
+  return { memberships, history: [...state.history, ...state.projectHistory], coverage: { ...source.coverage, projects: "ready" as const }, records, links };
 }
 
 type Catalog = ReturnType<typeof catalog>;
 
-export function projectWallCatalog(authority: unknown, input: Catalog, now: number) {
+export function projectWallCatalog(authority: unknown, input: Catalog, now: number, comparison: unknown = "baseline") {
+  const period = comparisonPeriod.safeParse(comparison);
+  if (!period.success) return null;
   const release = <T extends { share: string[] }>({ share, ...row }: T) => ({ ...row, publishedTo: ["personal", ...share] });
   const records = input.records.map(release);
   const links = input.links.map(release);
-  const visible = projectWall(authority, { records, links, measurements: [] }, now);
+  const grants = input.memberships.filter(row => row.active)
+    .map(({ id, goal, share }) => ({ id, goal, publishedTo: share }));
+  const visible = projectWall(authority, { records, links, measurements: grants }, now);
   if (!visible) return null;
   const ids = new Set(visible.records.map(row => row.id));
   const edges = new Set(visible.links.map(key));
+  const allowed = records.filter(row => ids.has(row.id))
+    .map(({ id, title, kind, source, lifecycle }) => ({ id, title, kind, source, lifecycle }));
+  const history = visible.audience === "personal" ? input.history.filter(row => ids.has(row.id)) : [];
+  const strategy = strategicReadings(allowed, history, now, period.data);
+  const measurements = input.coverage.goals === "unavailable" ? "unavailable" as const
+    : strategy.measurements.some(row => row.available === false) ? "partial" as const : "ready" as const;
   return {
-    coverage: input.coverage,
-    records: records.filter(row => ids.has(row.id)).map(({ id, title, kind, source, lifecycle }) => ({ id, title, kind, source, lifecycle })),
+    coverage: { ...input.coverage, measurements },
+    ...strategy,
+    measurements: visible.audience === "personal" ? strategy.measurements
+      : visible.measurements.map(({ id, goal }) => ({ id, goal, masked: true as const })),
     links: links.filter(edge => edges.has(key(edge))).map(({ from, to, primary, origin, weight }) => ({
       from, to, primary, origin, ...(visible.audience === "personal" && weight !== undefined ? { weight } : {}),
     })),
@@ -133,13 +166,16 @@ export async function wallCatalog(db: Database, principal: string, options: Wall
   const principalHash = digest(principal.trim().toLowerCase());
   const scope = digest(home ? resolve(home) : null);
   db.run("CREATE TABLE IF NOT EXISTS wall_catalog (principal_hash TEXT PRIMARY KEY, body TEXT NOT NULL)");
+  const observations = observationStore(db, principalHash, scope);
   return db.transaction(() => {
     const result = db.query<{ body: string }, [string]>("SELECT body FROM wall_catalog WHERE principal_hash = ?").get(principalHash);
     const stored = registry.parse(result ? JSON.parse(result.body) : { revision: 0, projects: [], sources: {} });
-    const state: State = { projects: stored.projects, ...(stored.sources[scope] ?? { assignments: [], publications: [] }) };
     const version = () => digest([principalHash, scope, stored.revision, source]);
+    if (edit && edit.expectedVersion !== version()) return { error: "stale" as const };
+    const state: State = {
+      projects: stored.projects, ...observations.load(), ...(stored.sources[scope] ?? { assignments: [], publications: [] }),
+    };
     if (edit) {
-      if (edit.expectedVersion !== version()) return { error: "stale" as const };
       const change = edit.change;
       if (change.op === "delete" && Object.values(stored.sources).some(rows => rows.assignments.some(edge => edge.from === change.id))) {
         return { error: "linked-project" as const };
@@ -147,7 +183,10 @@ export async function wallCatalog(db: Database, principal: string, options: Wall
       if (!apply(state, source, change, fingerprints)) return { error: "invalid-relationship" as const };
       stored.revision++;
       stored.projects = state.projects;
-      stored.sources[scope] = { assignments: state.assignments, publications: state.publications };
+      if (change.op === "observe") observations.append(change, stored.revision);
+      else if (change.op === "publish-metric") {
+        state.memberships = observations.publish(change.id, state.memberships);
+      } else stored.sources[scope] = { assignments: state.assignments, publications: state.publications };
       db.run("INSERT INTO wall_catalog(principal_hash, body) VALUES (?, ?) ON CONFLICT(principal_hash) DO UPDATE SET body=excluded.body", [principalHash, JSON.stringify(stored)]);
     }
     return { ...catalog(state, source, fingerprints), version: version(), revision: stored.revision, assignments: state.assignments,
