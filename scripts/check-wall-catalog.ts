@@ -42,6 +42,16 @@ process.exit(result.exitCode);
   await unlink(goals);
   await rename(moved, goals);
   let result = await fixture.view();
+  const verifyGoals = (view: typeof result) => {
+    for (const id of ["G5", "G6"]) {
+      const goal = view.records.find(row => row.kind === "goal" && row.id === id);
+      assert.ok(goal, `Missing Soma goal ${id}`);
+      assert.equal(goal.title, "Service", `Incorrect title for Soma goal ${id}`);
+      const native = view.links.filter(link => link.origin === "native" && link.from === id);
+      assert.deepEqual(native.map(link => link.to), id === "G5" ? ["M1", "M2"] : [], `Incorrect missions for ${id}`);
+    }
+  };
+  verifyGoals(result);
   assert.deepEqual(result.records.map(row => row.id), ["M1", "M2", "G5", "G6"]);
   for (const change of [
     projectChange("P1"), projectChange("P2"), publishChange("M1"), publishChange("G5"), publishChange("G6"),
@@ -49,6 +59,7 @@ process.exit(result.exitCode);
     assignmentChange("P1", "G5"), assignmentChange("P1", "G6", false),
   ]) result = await fixture.view({ expectedVersion: result.version, change });
   const verify = (view: typeof result) => {
+    verifyGoals(view);
     assert.equal(projectWallCatalog(unregistered, view, wallNow)?.records.length, 0);
     const office = projectWallCatalog(wallDisplay("office"), view, wallNow);
     assert.deepEqual(office?.records.map(row => row.id), ["M1", "G5", "G6", "P1", "P2"]);
