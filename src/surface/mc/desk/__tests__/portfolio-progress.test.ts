@@ -106,3 +106,18 @@ test("filter hidden projects, edges, work and assignments before all counts and 
   expect(read(expanded)?.[2]?.total).toBe(2);
   expect(read(expanded, { ...wallDisplay("personal"), revoked: true })).toBeNull();
 });
+
+test("invalid weights preserve counts and make only weighted progress unknown", () => {
+  for (const weight of [0, -1, Infinity, NaN]) {
+    const input = fixture("weighted");
+    input.links[1] = link("P2", "P0", weight);
+    expect(read(input)?.[0]).toMatchObject({ id: "P0", total: 3, completed: 2, progress: null });
+    const direct = fixture("weighted");
+    direct.work.push(work("own", false, "P0"));
+    direct.records = direct.records.map(row => ({ ...row, directWeight: weight }));
+    expect(read(direct)?.[0]).toMatchObject({ id: "P0", total: 4, completed: 2, progress: null });
+    const activity = fixture();
+    activity.links[1] = link("P2", "P0", weight);
+    expect(read(activity)).toEqual(read(fixture()));
+  }
+});

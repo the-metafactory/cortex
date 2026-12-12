@@ -11,7 +11,7 @@ const source = z.object({
   version: z.literal(1), coverage: z.object({ projects: z.literal("ready") }), projects: z.array(project).max(1024),
 });
 const recordId = z.union([wallProjectId, somaId]);
-const weight = z.number().positive().optional();
+const weight = z.number().positive().optional().catch(undefined);
 const record = z.object({
   id: recordId, publishedTo, mode: z.enum(["activity", "equal", "weighted"]).default("activity"), directWeight: weight,
 });
