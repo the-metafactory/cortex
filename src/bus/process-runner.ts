@@ -57,10 +57,7 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import type { MyelinRuntime } from "./myelin/runtime";
 import { buildProcessEnv, CORTEX_PROCESS_FAILURE_FILE } from "./process-env";
-import type {
-  FiredActivation,
-  ReflexActivationHandler,
-} from "./reflex-activation-listener";
+import type { ReflexActivationHandler } from "./reflex-activation-listener";
 import {
   createSystemBusProcessEvent,
   type SystemEventSource,
@@ -307,41 +304,40 @@ export function createProcessRunner(opts: ProcessRunnerOpts): ReflexActivationHa
   const loadSpec = opts.loadSpec ?? ((name: string) => loadProcessSpec(opts.processesDir, name));
   const sigkillGraceMs = opts.sigkillGraceMs ?? SIGKILL_GRACE_MS;
 
-  const emit = (
-    outcome: "started" | "completed" | "failed",
-    process: string,
-    activation: FiredActivation,
-    startedAt: Date,
-    reason?: string,
-  ): void => {
-    void opts.runtime
-      .publish(
-        createSystemBusProcessEvent({
-          source: opts.source,
-          outcome,
-          process,
-          decisionId: activation.decisionId,
-          startedAt,
-          ...(reason !== undefined && { reason }),
-          ...(activation.correlationId !== undefined && {
-            correlationId: activation.correlationId,
-          }),
-        }),
-      )
-      .catch((err: unknown) => {
-        log.error(`process-runner: visibility publish failed: ${errMsg(err)}`);
-      });
-  };
-
   return async (activation, target) => {
     const startedAt = new Date();
+    const attemptId = randomUUID();
     const processName = target?.process;
+    const emit = (
+      outcome: "started" | "completed" | "failed",
+      details: { reason?: string; spawned?: false } = {},
+    ): void => {
+      void opts.runtime
+        .publish(
+          createSystemBusProcessEvent({
+            source: opts.source,
+            outcome,
+            process: processName?.length ? processName : "(none)",
+            decisionId: activation.decisionId,
+            startedAt,
+            attemptId,
+            ...details,
+            ...(activation.correlationId !== undefined && {
+              correlationId: activation.correlationId,
+            }),
+          }),
+        )
+        .catch((err: unknown) => {
+          log.error(`process-runner: visibility publish failed: ${errMsg(err)}`);
+        });
+    };
+
     if (processName === undefined || processName.length === 0) {
       // Misconfig: a `handler: process` target with no `process:` name. The
       // schema forbids this, so this is a belt-and-braces guard — deterministic,
       // re-firing won't fix it.
       log.error(`process-runner: target ${activation.target} has no process name — skipped`);
-      emit("failed", "(none)", activation, startedAt, "no-process-name");
+      emit("failed", { reason: "no-process-name" });
       return;
     }
 
@@ -360,14 +356,13 @@ export function createProcessRunner(opts: ProcessRunnerOpts): ReflexActivationHa
     } catch (err) {
       // Deterministic: a bad spec / param won't fix on re-fire of THIS decision.
       await cleanup();
-      emit("failed", processName, activation, startedAt, `spec:${errMsg(err)}`);
+      emit("failed", { reason: `spec:${errMsg(err)}` });
       return;
     }
 
     // Log the un-substituted spec template (tokens, not values) — a resolved
     // argv could carry a param value that is a secret (esp. a `freeform` slot).
     log.info(`process-runner: running "${processName}" → ${spec.argv.join(" ")} (decision ${activation.decisionId})`);
-    emit("started", processName, activation, startedAt);
 
     const failureFile = join(tmpdir(), `cortex-process-failure-${randomUUID()}`);
     const childEnv = { ...buildProcessEnv({ spec, activation, parentEnv: process.env }), [CORTEX_PROCESS_FAILURE_FILE]: failureFile };
@@ -380,10 +375,13 @@ export function createProcessRunner(opts: ProcessRunnerOpts): ReflexActivationHa
     try {
       proc = spawn(argv, { cwd: spec.cwd, env: childEnv });
     } catch (err) {
+      emit("started", { spawned: false });
       await cleanup();
-      emit("failed", processName, activation, startedAt, `spawn:${errMsg(err)}`);
+      emit("failed", { reason: `spawn:${errMsg(err)}` });
       throw err instanceof Error ? err : new Error(String(err));
     }
+
+    emit("started");
 
     if (spec.detach) {
       // Long-running: don't block the serial bridge pull loop. Supervise in the
@@ -391,7 +389,7 @@ export function createProcessRunner(opts: ProcessRunnerOpts): ReflexActivationHa
       // a failure can't re-fire — the next scheduled fire re-runs the job).
       void superviseRun(proc, spec.timeout_ms, sigkillGraceMs)
         .then(withStatedFailure)
-        .then((r) => { emit(r.ok ? "completed" : "failed", processName, activation, startedAt, r.ok ? undefined : r.reason); })
+        .then((r) => { emit(r.ok ? "completed" : "failed", r.ok ? undefined : { reason: r.reason }); })
         .catch((err: unknown) => { log.error(`process-runner: detached supervise threw: ${errMsg(err)}`); })
         .finally(cleanup);
       return;
@@ -401,10 +399,10 @@ export function createProcessRunner(opts: ProcessRunnerOpts): ReflexActivationHa
     // left un-marked (re-fireable).
     const result = withStatedFailure(await superviseRun(proc, spec.timeout_ms, sigkillGraceMs).finally(cleanup));
     if (!result.ok) {
-      emit("failed", processName, activation, startedAt, result.reason);
+      emit("failed", { reason: result.reason });
       throw new Error(`process "${processName}" failed: ${result.reason} (decision ${activation.decisionId})`);
     }
-    emit("completed", processName, activation, startedAt);
+    emit("completed");
   };
 }
 

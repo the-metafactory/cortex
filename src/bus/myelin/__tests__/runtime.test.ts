@@ -960,6 +960,8 @@ describe("MyelinRuntime", () => {
       expect(runtime.subscribe).toBeDefined();
       const sub = await runtime.subscribe!("local.test.>");
       expect(sub).not.toBeNull();
+      const covering = await runtime.subscribe!("local.test.default.dispatch.task.*", { reuseCovering: true });
+      expect(covering).toBe(sub);
       // Still exactly one NATS subscription.
       expect(fake.subscribePatterns).toEqual(["local.test.>"]);
 

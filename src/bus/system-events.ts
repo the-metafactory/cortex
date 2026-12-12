@@ -116,6 +116,10 @@ export interface SystemEventSource {
   dataResidency?: string;
 }
 
+export function cortexLifecycleSource(source: SystemEventSource, stack: string): SystemEventSource {
+  return { ...source, agent: stack, instance: "cortex" };
+}
+
 /**
  * Single owner of the `{principal}.{agent}.{instance}` envelope-source
  * grammar (myelin#185's 3-segment form). Every `system.*`/`github.*`/
@@ -816,6 +820,8 @@ export interface SystemBusProcessOpts {
   source: SystemEventSource;
   /** `started` (run spawned), `completed` (exit 0), `failed` (non-zero / spawn error / timeout / misconfig). */
   outcome: "started" | "completed" | "failed";
+  attemptId?: string;
+  spawned?: false;
   /** The process spec name that ran (from the trusted `target.process`). */
   process: string;
   /** Reflex Decision id carried on the activation (provenance), when present. */
@@ -844,6 +850,8 @@ export function createSystemBusProcessEvent(
     payload: {
       outcome: opts.outcome,
       process: opts.process,
+      ...(opts.attemptId !== undefined && { attempt_id: opts.attemptId }),
+      ...(opts.spawned === false && { spawned: false }),
       ...(opts.decisionId !== undefined && { decision_id: opts.decisionId }),
       ...(opts.reason !== undefined && { reason: opts.reason }),
       ...(opts.startedAt !== undefined && { started_at: opts.startedAt.toISOString() }),

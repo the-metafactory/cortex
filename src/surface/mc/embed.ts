@@ -19,6 +19,7 @@ export interface MissionControlHandle {
   db: Database;
   port: number | null;
   wsRegistry: WsClientRegistry | null;
+  liveWorkFeedPrincipal?: string;
   liveWorkForPrincipal(principal: string): ReturnType<typeof createLiveWorkProjection> | undefined;
   stop(): Promise<void>;
 }
@@ -160,7 +161,7 @@ export async function startMissionControl(
       db.close();
     };
 
-    return { db, port, wsRegistry, liveWorkForPrincipal, stop };
+    return { db, port, wsRegistry, liveWorkFeedPrincipal, liveWorkForPrincipal, stop };
   } catch (err) {
     hookPoller?.stop();
     disposeLiveWork();

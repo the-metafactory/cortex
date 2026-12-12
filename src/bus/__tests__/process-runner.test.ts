@@ -251,18 +251,24 @@ describe("createProcessRunner", () => {
     expect(diagnostics[0]).toContain("/owned/.execution-fixture");
   });
 
-  test("every visibility event of one run carries the same started_at", async () => {
+  test("every visibility event shares the attempt identity and a retry gets a new one", async () => {
     const { runtime, published } = fakeRuntime();
     const sp = fakeSpawn({ exitCode: 1 });
     const handler = createProcessRunner({ runtime, source: SOURCE, processesDir: "/unused", loadSpec: () => SPEC, spawn: sp.spawn });
 
-    await expect(handler(activation({ days: 7 }), target())).rejects.toThrow();
+    const attempt = activation({ days: 7 });
+    await expect(handler(attempt, target())).rejects.toThrow();
+    await expect(handler(attempt, target())).rejects.toThrow();
     await flush();
 
-    const startedAts = events(published).map((p) => p.started_at);
-    expect(startedAts).toHaveLength(2);
-    expect(typeof startedAts[0]).toBe("string");
-    expect(startedAts[1]).toBe(startedAts[0]);
+    const attempts = events(published);
+    expect(attempts).toHaveLength(4);
+    const [first, firstFinish, second, secondFinish] = attempts;
+    expect(first).toEqual(expect.objectContaining({ attempt_id: expect.any(String), started_at: expect.any(String) }));
+    expect(firstFinish).toMatchObject({ attempt_id: first?.attempt_id, started_at: first?.started_at });
+    expect(second).toEqual(expect.objectContaining({ attempt_id: expect.any(String), started_at: expect.any(String) }));
+    expect(secondFinish).toMatchObject({ attempt_id: second?.attempt_id, started_at: second?.started_at });
+    expect(second?.attempt_id).not.toBe(first?.attempt_id);
   });
 
   // glossary-ignore: path, node

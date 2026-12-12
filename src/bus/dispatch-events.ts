@@ -187,6 +187,7 @@ export interface DispatchTaskCommonOpts {
    * envelope so surfaces can stitch the timeline.
    */
   taskId: string;
+  attemptId?: string;
   /**
    * Agent identifier — the logical agent name that handled the task
    * (`cortex`, `pilot`, etc.). Distinct from `envelope.source` because
@@ -277,6 +278,7 @@ function buildBaseEnvelope(
     payload: {
       task_id: common.taskId,
       agent_id: common.agentId,
+      ...(common.attemptId !== undefined && { attempt_id: common.attemptId }),
       // cortex#491 — echo response routing when the inbound dispatch
       // carried it, so the originating dispatch sink can find its target.
       ...(common.responseRouting !== undefined && {
