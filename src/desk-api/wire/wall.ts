@@ -71,8 +71,18 @@ interface StrategicProject extends WallProject {
   directWeight?: number;
   weights?: Record<string, number>;
 }
+export interface StrategicEdit {
+  expectedRevision: string;
+  confirmed: true;
+  upgradeFrom?: 1;
+  project: Omit<StrategicProject, "effectiveGoals">;
+}
+export interface StrategicResult {
+  status: "applied" | "replayed";
+  receipt: { requestId: string; projectId: string; previousRevision: string; revision: string; appliedAt: string };
+}
 export interface WallCatalog {
-  portfolio?: { status: WallReady; projects: StrategicProject[] };
+  portfolio?: { status: WallReady; projects: StrategicProject[]; editor?: { revision: string; requiresUpgrade?: 1 } };
   reviewSchedules?: WallReviewSchedule[];
   version: string;
   revision: number;

@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.8.0";
+export declare const DESK_API_VERSION = "2.9.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2929,10 +2929,30 @@ export interface StrategicProject extends WallProject {
 	directWeight?: number;
 	weights?: Record<string, number>;
 }
+export interface StrategicEdit {
+	expectedRevision: string;
+	confirmed: true;
+	upgradeFrom?: 1;
+	project: Omit<StrategicProject, "effectiveGoals">;
+}
+export interface StrategicResult {
+	status: "applied" | "replayed";
+	receipt: {
+		requestId: string;
+		projectId: string;
+		previousRevision: string;
+		revision: string;
+		appliedAt: string;
+	};
+}
 export interface WallCatalog {
 	portfolio?: {
 		status: WallReady;
 		projects: StrategicProject[];
+		editor?: {
+			revision: string;
+			requiresUpgrade?: 1;
+		};
 	};
 	reviewSchedules?: WallReviewSchedule[];
 	version: string;
@@ -3122,6 +3142,10 @@ export interface ConversationWrittenResponse {
 }
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
 export interface DeskApiRouteTypes {
+	"POST /api/desk/portfolio/projects": {
+		request: StrategicEdit;
+		response: StrategicResult;
+	};
 	"GET /api/desk/wall/v1/catalog": {
 		response: WallCatalog;
 	};

@@ -294,6 +294,8 @@ What sits around cortex at the application layer, and what knowledge artefacts c
 
 ### 5.1 M7 sibling apps
 
+Desk currently invokes the local Soma CLI for the goal catalog, project reads and confirmed `goal project-edit` requests. The [Soma bridge migration](https://github.com/the-metafactory/cortex/issues/3926) can retire the commands once an authorized bus service preserves private scope, revision checks, upgrade consent and replayable receipts.
+
 Multiple repos live at M7. Each consumes M2–M6 contracts; none impose on the others except through bus envelopes.
 
 | App | Repo | Role |

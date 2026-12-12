@@ -5020,6 +5020,7 @@ export async function startCortex(
           rangerUrl: config.mc.desk.ranger.url,
           rangerCli,
           somaBin: config.mc.desk.soma.bin ? expandTilde(config.mc.desk.soma.bin) : "",
+          projectEdits: config.mc.desk.soma.projectEdits === true,
           catalogHome: config.mc.desk.soma.catalogHome ? expandTilde(config.mc.desk.soma.catalogHome) : undefined,
           areas: trackAreaPolicies(config.mc.desk.areas),
           conversationProjects: config.mc.desk.conversations?.tools?.projects,

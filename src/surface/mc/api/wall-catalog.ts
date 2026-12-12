@@ -8,12 +8,19 @@ import { fail, notAllowed, reply } from "./conversations";
 import { stackPrincipalOf } from "./desk-connections";
 import type { MutationGuardContext } from "./mutation-guard";
 
-export async function handleWallCatalog(req: Request, guard: MutationGuardContext, db: Database, desk?: DeskOptions) {
+export async function catalogPrincipal(req: Request, guard: MutationGuardContext, desk?: DeskOptions) {
   if (req.headers.has("authorization") || req.headers.get("cookie")?.includes("__Host-cortex-wall")) return fail(403, "Use the personal workspace.");
   const principal = await stackPrincipalOf(req, guard, "Only the stack principal can manage the catalog.");
   if (principal instanceof Response) return principal;
   if (guard.principals.size !== 1 || !guard.principals.has(principal.trim().toLowerCase())) return fail(403, "Configure one stack principal.");
   if (!desk?.enabled) return fail(503, "Desk is unavailable.");
+  return principal;
+}
+
+export async function handleWallCatalog(req: Request, guard: MutationGuardContext, db: Database, desk?: DeskOptions) {
+  const principal = await catalogPrincipal(req, guard, desk);
+  if (principal instanceof Response) return principal;
+  if (!desk) return fail(503, "Desk is unavailable.");
   if (req.method !== "GET" && req.method !== "POST") return notAllowed("GET, POST");
   if (new URL(req.url).search) return fail(400, "Unexpected parameters.");
   let edit;
@@ -28,15 +35,17 @@ export async function handleWallCatalog(req: Request, guard: MutationGuardContex
   }
   try {
     const includeProjects = req.method === "GET" && req.headers.get("X-Desk-Portfolio") === "1";
+    const editing = desk.projectEdits === true;
+    const command = editing ? { input: JSON.stringify({ version: 1, op: "read" }) } : "projects";
     const [result, projects] = await Promise.all([
       wallCatalog(db, principal, desk, edit),
-      includeProjects ? somaCatalogCommand(desk, "projects") : undefined,
+      includeProjects ? somaCatalogCommand(desk, command) : undefined,
     ]);
     if (result.error) return fail(409, result.error);
     const view = req.headers.get("X-Desk-Wall-Reviews") === "1"
       ? { ...result, reviewSchedules: reviewSchedules(result, Date.now()) } : result;
     if (!includeProjects) return reply(200, view);
-    return reply(200, { ...view, portfolio: portfolioFrom(projects, result) });
+    return reply(200, { ...view, portfolio: portfolioFrom(projects, result, editing) });
   } catch (error) {
     process.stderr.write(error instanceof Error ? "Wall catalog storage failed\n" : "Wall catalog rejected\n");
     return fail(503, "Catalog unavailable.");

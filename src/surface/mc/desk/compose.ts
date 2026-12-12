@@ -145,6 +145,7 @@ export interface DeskOptions {
   rangerCli?: RangerCli;
   somaBin?: string;
   catalogHome?: string;
+  projectEdits?: boolean;
   areas: AreaRule[];
   conversationProjects?: readonly Pick<ToolProject, "forge">[];
   studio?: StudioOptions;

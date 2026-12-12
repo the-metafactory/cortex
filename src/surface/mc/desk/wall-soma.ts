@@ -45,15 +45,18 @@ const unavailable = (): Source => ({
   version: 1, coverage: { missions: "unavailable", goals: "unavailable" }, records: [], links: [],
 });
 
-export type WallSomaOptions = Pick<DeskOptions, "catalogHome" | "somaBin">;
+export type WallSomaOptions = Pick<DeskOptions, "catalogHome" | "somaBin" | "projectEdits">;
 
-export async function somaCatalogCommand({ catalogHome, somaBin }: WallSomaOptions, command: "catalog" | "projects"): Promise<unknown> {
+export async function somaCatalogCommand(options: WallSomaOptions, command: "catalog" | "projects" | { input: string }): Promise<unknown> {
+  const { catalogHome, somaBin } = options;
   if (!catalogHome || !isAbsolute(catalogHome) || !somaBin) return null;
   try {
     const home = resolve(catalogHome);
     if (await realpath(catalogHome) !== home) return null;
-    const result = await runCommand([somaBin, "goal", command, "--wording", "--soma-home", home],
-      3000, undefined, undefined, true, { maxOutputBytes: 1024 * 1024 });
+    const edit = typeof command === "object";
+    if (edit && (options.projectEdits !== true || !isAbsolute(somaBin))) return null;
+    const result = await runCommand([somaBin, "goal", edit ? "project-edit" : command, "--wording", "--soma-home", home],
+      edit ? 6000 : 3000, edit ? command.input : undefined, undefined, true, { maxOutputBytes: 1024 * 1024 });
     if (result.code !== 0 || result.signal !== null) return null;
     return JSON.parse(result.stdout);
   } catch (error) {

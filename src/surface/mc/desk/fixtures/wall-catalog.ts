@@ -1,3 +1,4 @@
+import { DESK_PROJECTS_PATH } from "../../../../desk-api/routes";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,11 +33,11 @@ exec cat "$5/response"
   };
   const answer = (payload: unknown = response) => writeFile(output, JSON.stringify(payload));
   await answer();
-  function start(principals = [principal], catalogHome = home) {
+  function start(principals = [principal], catalogHome = home, projectEdits = false) {
     const db = initDatabase(join(root, "mc.db"));
     const server = startServer({
       ...DEFAULT_CONFIG, port: 0, governance: { principals, localPrincipal: principal },
-    }, db, { desk: { enabled: true, displayName: "", topN: 5, rangerUrl: "", areas: [], sources: [], somaBin, catalogHome } });
+    }, db, { desk: { enabled: true, displayName: "", topN: 5, rangerUrl: "", areas: [], sources: [], somaBin, catalogHome, projectEdits } });
     const url = `http://127.0.0.1:${server.port}${wallRoutes.catalog}`;
     const stop = () => { server.stop(true); db.close(); };
     return { url, stop };
@@ -52,7 +53,8 @@ exec cat "$5/response"
   }
   return {
     home, output, somaBin, response, answer, root, request, view,
-    restart(principals?: string[], path?: string) { service.stop(); service = start(principals, path); },
+    projectsUrl: () => new URL(DESK_PROJECTS_PATH, service.url).href,
+    restart(principals?: string[], path?: string, projectEdits?: boolean) { service.stop(); service = start(principals, path, projectEdits); },
     async close() { service.stop(); await rm(root, { recursive: true, force: true }); },
   };
 }
