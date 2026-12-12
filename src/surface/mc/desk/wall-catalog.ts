@@ -149,7 +149,7 @@ export function projectWallCatalog(authority: unknown, input: Catalog, now: numb
   const measurements = input.coverage.goals === "unavailable" ? "unavailable" as const
     : strategy.measurements.some(row => row.available === false) ? "partial" as const : "ready" as const;
   return {
-    coverage: { ...input.coverage, measurements },
+    audience: visible.audience, coverage: { ...input.coverage, measurements },
     ...strategy,
     measurements: visible.audience === "personal" ? strategy.measurements
       : visible.measurements.map(({ id, goal }) => ({ id, goal, masked: true as const })),

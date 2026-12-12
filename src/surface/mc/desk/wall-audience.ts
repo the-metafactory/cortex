@@ -14,7 +14,7 @@ function ownFields(input: unknown): unknown {
   return Object.create(null, descriptors);
 }
 
-function ownEntries(input: unknown): unknown[] | null {
+export function ownEntries(input: unknown): unknown[] | null {
   if (!Array.isArray(input)) return null;
   const entries: unknown[] = [];
   for (let i = 0; i < input.length; i++) {
@@ -50,7 +50,7 @@ function permittedAudience(serverAuthority: unknown, now: number): Audience | nu
 
 const rows = z.preprocess(ownEntries, z.array(z.unknown()));
 const facts = z.object({ records: rows, links: rows, measurements: rows });
-const publishedTo = z.preprocess(ownEntries, z.array(audience));
+export const publishedTo = z.preprocess(ownEntries, z.array(audience));
 const record = z.object({
   publishedTo, id: wallId, kind: z.enum(["mission", "goal", "project"]), title: z.string().trim().min(1),
 });
@@ -60,7 +60,7 @@ const reading = z.object({
   publishedTo, value: z.number(), unit: z.string().trim().min(1), at: z.iso.datetime(),
 });
 
-function released<T extends { publishedTo: Audience[] }>(schema: z.ZodType<T>, input: unknown, target: Audience) {
+export function released<T extends { publishedTo: Audience[] }>(schema: z.ZodType<T>, input: unknown, target: Audience) {
   const result = schema.safeParse(ownFields(input));
   return result.success && result.data.publishedTo.includes(target) ? result.data : null;
 }
