@@ -91,7 +91,6 @@ export function reconcileDiscovery(state: DiscoveryState, projects: DiscoveryPro
   const inbox: Suggestion[] = [];
   const work: PortfolioWork[] = [];
   const sources: PortfolioDiscovery["sources"] = [];
-  const complete = state.sources.every(item => item.cursor === null && !item.partial);
   for (const page of state.sources) {
     const rules = state.rules.filter(entry => entry.source === page.source && projectIds.has(entry.project));
     const entries = forSource(page, rules, manual, projectIds);
@@ -110,7 +109,7 @@ export function reconcileDiscovery(state: DiscoveryState, projects: DiscoveryPro
         suggest({ kind: "assignment", title: entry.title, work: entry.id });
       }
     }
-    if (complete) {
+    if (!partial) {
       const linked = new Set(entries.flatMap(entry => entry.projects));
       for (const id of new Set(rules.map(entry => entry.project))) {
         const target = active.get(id);

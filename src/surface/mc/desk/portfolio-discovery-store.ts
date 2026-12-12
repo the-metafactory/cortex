@@ -5,9 +5,10 @@ import type { PortfolioDiscoveryRequest, PortfolioDiscoveryResponse } from "../.
 import type { DeskOptions } from "./compose";
 import { graphRepositoryRefs, type GraphRepositoryRunner } from "./graph-repositories";
 import {
-  discoveryHash, discoveryRequest, discoveryState, reconcileDiscovery,
+  discoveryHash, discoveryRequest, reconcileDiscovery,
   type DiscoveryPage, type DiscoveryProjects, type DiscoveryState,
 } from "./portfolio-discovery";
+import { encodeDiscovery, mergePages, persistPages, readDiscovery } from "./portfolio-observations";
 import { discoveryStamp, loadDiscoveryPage } from "./portfolio-discovery-sources";
 
 interface Context { principal: string; desk: DeskOptions; projects: DiscoveryProjects }
@@ -15,33 +16,36 @@ type View = Omit<PortfolioDiscoveryResponse, "receipt">;
 type Action = PortfolioDiscoveryRequest["action"];
 interface Rejection { error: "invalid" | "conflict" | "unavailable" | "forbidden" }
 
-function current(db: Database, context: Context) {
+function authority(db: Database, context: Context) {
   const { desk, principal, projects } = context;
   if (!desk.catalogHome || !principal.trim()) throw new Error("Missing private discovery scope");
   const scope = discoveryHash([principal.trim().toLowerCase(), resolve(desk.catalogHome)]);
-  const stored = db.query<{ revision: number; body: string }, [string]>(
-    "SELECT revision, body FROM desk_portfolio_discovery WHERE scope = ?",
+  const stored = db.query<{ revision: number }, [string]>(
+    "SELECT revision FROM desk_portfolio_discovery WHERE scope = ?",
   ).get(scope);
   const revision = stored?.revision ?? 0;
-  const state = discoveryState.parse(stored ? JSON.parse(stored.body) : { sources: [], rules: [], overrides: [], decisions: [] });
   const access = new Map([...graphRepositoryRefs(db), "desk"].map(source => [source, discoveryStamp(db, desk, source)]));
-  state.sources = state.sources.filter(page => access.get(page.source) === page.stamp);
-  const enabled = new Set(state.sources.map(page => page.source));
-  state.rules = state.rules.filter(rule => enabled.has(rule.source));
-  state.overrides = state.overrides.filter(edge => enabled.has(edge.source));
-  state.decisions = state.decisions.filter(choice => enabled.has(choice.suggestion.source));
-  const version = discoveryHash([scope, revision, projects, [...access]]);
-  const { work, ...derived } = reconcileDiscovery(state, projects);
+  const versionAt = (value: number) => discoveryHash([scope, value, projects, [...access]]);
+  return { scope, revision, access, version: versionAt(revision), versionAt };
+}
+
+function derive(context: Context, state: DiscoveryState, version: string): View {
+  const { work, ...derived } = reconcileDiscovery(state, context.projects);
   const { rules, overrides, decisions } = state;
-  const view: View = { work, discovery: { version, rules, overrides, decisions, ...derived } };
-  return { state, revision, scope, view, access };
+  return { work, discovery: { version, rules, overrides, decisions, ...derived } };
+}
+
+function current(db: Database, context: Context) {
+  const head = authority(db, context);
+  const { state, revoked } = readDiscovery(db, head.scope, head.access);
+  return { ...head, state, revoked, view: () => derive(context, state, head.version) };
 }
 
 export function discoveryView(db: Database, context: Context): View {
-  return db.transaction(() => current(db, context).view).deferred();
+  return db.transaction(() => current(db, context).view()).deferred();
 }
 
-function applyChoice(state: DiscoveryState, view: View, action: Exclude<Action, { kind: "refresh" }>,
+function applyChoice(state: DiscoveryState, prior: () => View, action: Exclude<Action, { kind: "refresh" }>,
   projects: DiscoveryProjects, requestId: string, at: number): boolean {
   const target = (id: string) => projects.some(project => project.id === id && project.lifecycle !== "archived");
   if (action.kind === "rule") {
@@ -52,6 +56,7 @@ function applyChoice(state: DiscoveryState, view: View, action: Exclude<Action, 
     if (action.enabled) state.rules.push(rule);
     return true;
   }
+  const view = prior();
   if (action.kind === "review") {
     const { id } = action;
     const suggestion = view.discovery.inbox.find(row => row.id === id);
@@ -70,13 +75,13 @@ function applyChoice(state: DiscoveryState, view: View, action: Exclude<Action, 
   return true;
 }
 
-function replay(db: Database, scope: string, requestId: string, operation: string, view: View): PortfolioDiscoveryResponse | Rejection | undefined {
+function replay(db: Database, scope: string, requestId: string, operation: string, view: () => View): PortfolioDiscoveryResponse | Rejection | undefined {
   const receipt = db.query<{ operation: string; at: number }, [string, string]>(
     "SELECT operation, at FROM desk_portfolio_actions WHERE scope = ? AND request_id = ?",
   ).get(scope, requestId);
   if (!receipt) return;
   if (receipt.operation !== operation) return { error: "conflict" };
-  return { ...view, receipt: { requestId, at: receipt.at, replayed: true } };
+  return { ...view(), receipt: { requestId, at: receipt.at, replayed: true } };
 }
 
 export async function submitDiscovery(db: Database, context: Context, input: PortfolioDiscoveryRequest, requestId: string, at: number,
@@ -85,16 +90,21 @@ export async function submitDiscovery(db: Database, context: Context, input: Por
   if (!checked.success || !z.uuid().safeParse(requestId).success) return { error: "invalid" };
   const { expectedVersion, action } = checked.data;
   const operation = JSON.stringify(checked.data);
-  const before = db.transaction(() => current(db, context)).deferred();
-  const previous = replay(db, before.scope, requestId, operation, before.view);
-  if (previous) return previous;
-  if (expectedVersion !== before.view.discovery.version) return { error: "conflict" };
+  const before = db.transaction(() => {
+    const snapshot = current(db, context);
+    return replay(db, snapshot.scope, requestId, operation, snapshot.view) ?? snapshot;
+  }).deferred();
+  if (!("state" in before)) return before;
+  if (expectedVersion !== before.version) return { error: "conflict" };
 
   const pages: DiscoveryPage[] = [];
   if (action.kind === "refresh") {
     const sources = action.desk ? [...action.repositories, "desk"] : action.repositories;
     if (sources.some(source => !before.access.get(source))) return { error: "forbidden" };
-    const pending = sources.map(source => action.more ? before.state.sources.find(page => page.source === source) : undefined);
+    const pending = sources.map(source => {
+      const page = action.more && before.state.sources.find(row => row.source === source);
+      return page ? { ...page, rows: [] } : undefined;
+    });
     if (action.more && pending.some(page => !page?.cursor)) return { error: "invalid" };
     const results = await Promise.all(sources.map((source, i) => loadDiscoveryPage(db, context.desk, source, at, run, pending[i])));
     for (const page of results) {
@@ -103,20 +113,23 @@ export async function submitDiscovery(db: Database, context: Context, input: Por
     }
   }
 
+  const { scope, revision, state, revoked } = before;
+  const more = action.kind === "refresh" && action.more === true;
+  if (action.kind === "refresh") {
+    mergePages(state, pages, more);
+  } else if (!applyChoice(state, before.view, action, context.projects, requestId, at)) {
+    return { error: "invalid" };
+  }
+  const body = encodeDiscovery(state);
+  const view = derive(context, state, before.versionAt(revision + 1));
   return db.transaction((): PortfolioDiscoveryResponse | Rejection => {
-    const { scope, revision, state, view } = current(db, context);
-    const seen = replay(db, scope, requestId, operation, view);
+    const seen = replay(db, scope, requestId, operation, () => current(db, context).view());
     if (seen) return seen;
-    if (expectedVersion !== view.discovery.version) return { error: "conflict" };
-    if (action.kind === "refresh") {
-      state.sources = state.sources.filter(row => !pages.some(page => page.source === row.source)).concat(pages);
-      state.sources.sort((a, b) => a.source.localeCompare(b.source));
-    } else if (!applyChoice(state, view, action, context.projects, requestId, at)) {
-      return { error: "invalid" };
-    }
+    if (expectedVersion !== authority(db, context).version) return { error: "conflict" };
+    persistPages(db, scope, pages, more, revoked);
     db.run("INSERT INTO desk_portfolio_discovery(scope, revision, body) VALUES (?, ?, ?) ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision, body=excluded.body",
-      [scope, revision + 1, JSON.stringify(discoveryState.parse(state))]);
+      [scope, revision + 1, body]);
     db.run("INSERT INTO desk_portfolio_actions(scope, request_id, operation, at) VALUES (?, ?, ?, ?)", [scope, requestId, operation, at]);
-    return { ...current(db, context).view, receipt: { requestId, at, replayed: false } };
+    return { ...view, receipt: { requestId, at, replayed: false } };
   }).immediate();
 }

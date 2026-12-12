@@ -174,7 +174,7 @@ reads saved discovery state without contacting GitHub. Missing
 source lists its last successful reading, coverage and continuation status.
 
 Send an approved `POST /api/desk/portfolio/discovery` with a UUID
-`X-Request-Id` and a JSON body containing `approved: true`,
+`X-Request-Id` and a JSON request containing `approved: true`,
 `expectedVersion` from `portfolio.discovery.version` and one `action`.
 The request ID binds the complete operation. Retry with the same ID and
 payload to receive the original receipt time and the current authorized
@@ -191,15 +191,18 @@ Each GitHub page reads up to 100 issues in creation order using existing
 GitHub access. The reader uses issue numbers, titles, state, same-repository
 parent relationships and up to 100 labels per issue. A `map` filter names
 an ancestor issue number. A `label` filter matches exactly. A `pathPrefix`
-matches complete path segments from explicit `path:relative/path` labels
+matches complete directory segments from explicit `path:relative/path` labels
 or a Desk task's area and project titles. No files or issue bodies are read.
 Filters on one rule all apply. Matches across rules can share a work item.
 
 Coverage stays partial while pages remain or metadata is incomplete.
+A slash in a Balance title preserves the unambiguous ancestor prefix
+and marks the source partial. Each complete source can still report
+stale matches independently.
 Finish paging before treating totals as complete. Stale suggestions
 identify a rule target with no current matches in that source. An unticked
 repository disappears from the view, including its decisions. Discovery
 does not grant display access, modify strategic records or schedule work.
 
-Run `bun scripts/probe-portfolio-discovery.ts` for a synthetic HTTP
+Use `bun scripts/probe-portfolio-discovery.ts` for a synthetic HTTP
 check with an isolated home and a stand-in forge.

@@ -103,3 +103,96 @@ test("no successful receipt or partial commit for unavailable, unauthorized or s
   expect(discoveryView(db, context)).toEqual(before);
   expect(db.query("SELECT COUNT(*) AS n FROM desk_portfolio_actions").get()).toEqual({ n: 0 });
 });
+
+function forge(numbers: number[], cursor: string | null, nameWithOwner = "example/media", state = "OPEN") {
+  const issues = {
+    nodes: numbers.map(number => ({ number, title: "Issue " + String(number), state,
+      labels: { nodes: [], pageInfo: { hasNextPage: false } }, parent: null })),
+    pageInfo: { hasNextPage: !!cursor, endCursor: cursor },
+  };
+  return async () => ({ code: 0, signal: null, stderr: "", stdout: JSON.stringify({ data: { repository: { nameWithOwner, issues } } }) });
+}
+
+test("continuations write only the incoming issue keys and replace only selected sources", async () => {
+  using db = fixture();
+  const other = "github:github.com/example/other";
+  setGraphRepositoryEnabled(db, other, true, 2);
+  await send(db, { ...refresh, repositories: [other] }, undefined, undefined, forge([1], null, "example/other"));
+  await send(db, refresh, undefined, undefined, forge([1, 2], "next"));
+  db.run("CREATE TEMP TABLE changes_log(op TEXT, source TEXT, key TEXT)");
+  for (const op of ["INSERT", "UPDATE", "DELETE"]) {
+    const row = op === "DELETE" ? "old" : "new";
+    db.run(`CREATE TEMP TRIGGER observe_${op} AFTER ${op} ON desk_portfolio_observations
+      BEGIN INSERT INTO changes_log VALUES ('${op}', ${row}.source, ${row}.key); END`);
+  }
+  const next = { ...refresh, more: true };
+  const request = crypto.randomUUID();
+  const version = discoveryView(db, context).discovery.version;
+  const applied = await send(db, next, request, version, forge([2, 3], null, "example/media", "CLOSED"));
+  const stored = discoveryView(db, context);
+  expect(applied).toMatchObject(stored);
+  expect(stored.work).toHaveLength(4);
+  expect(stored.work?.filter(row => row.completed)).toHaveLength(2);
+  expect(await send(db, next, request, version)).toMatchObject({ ...stored, receipt: { replayed: true } });
+  await send(db, { kind: "rule", enabled: true, rule: { source: ref, project: "Pfilm" } });
+  expect(db.query("SELECT * FROM changes_log ORDER BY key").all()).toEqual([
+    { op: "UPDATE", source: ref, key: "2" }, { op: "INSERT", source: ref, key: "3" },
+  ]);
+  expect(db.query("SELECT body FROM desk_portfolio_discovery").get()).toEqual({ body: expect.not.stringContaining("Issue 1") });
+  await send(db, refresh, undefined, undefined, forge([], null));
+  expect(discoveryView(db, context).work).toEqual([expect.objectContaining({ source: other, title: "Issue 1" })]);
+  expect(db.query("SELECT source FROM desk_portfolio_observations").all()).toEqual([{ source: other }]);
+});
+
+test("missing, malformed or mismatched stored observations fail closed", async () => {
+  for (const corrupt of [
+    "DELETE FROM desk_portfolio_observations",
+    "UPDATE desk_portfolio_observations SET body = '{}'",
+    "UPDATE desk_portfolio_observations SET key = '99'",
+  ]) {
+    using db = fixture();
+    await send(db, refresh);
+    db.run(corrupt);
+    expect(() => discoveryView(db, context)).toThrow();
+    await expect(send(db, refresh, crypto.randomUUID(), "a".repeat(64))).rejects.toThrow();
+  }
+});
+
+test("a lost write rolls back observations, metadata and receipt together", async () => {
+  using db = fixture();
+  await send(db, refresh, undefined, undefined, forge([1], "next"));
+  const before = discoveryView(db, context);
+  db.run("CREATE TEMP TRIGGER stop_receipt BEFORE INSERT ON desk_portfolio_actions BEGIN SELECT RAISE(ABORT, 'receipt failure'); END");
+  const next = { ...refresh, more: true };
+  const request = crypto.randomUUID();
+  await expect(send(db, next, request, before.discovery.version, forge([2], null))).rejects.toThrow("receipt failure");
+  expect(discoveryView(db, context)).toEqual(before);
+  db.run("DROP TRIGGER stop_receipt");
+  expect(await send(db, next, request, before.discovery.version, forge([2], null))).toMatchObject({ receipt: { replayed: false } });
+});
+
+test("concurrent authority changes invalidate pending continuation writes", async () => {
+  using db = fixture();
+  await send(db, refresh, undefined, undefined, forge([1], "next"));
+  const version = discoveryView(db, context).discovery.version;
+  const revoked = async () => {
+    setGraphRepositoryEnabled(db, ref, false, 3);
+    return forge([2], null)();
+  };
+  expect(await send(db, { ...refresh, more: true }, undefined, version, revoked)).toEqual({ error: "unavailable" });
+  expect(discoveryView(db, context).work).toBeNull();
+  expect(db.query("SELECT COUNT(*) AS n FROM desk_portfolio_actions").get()).toEqual({ n: 1 });
+});
+
+test("a continuation cannot replace a newer revision committed during the source read", async () => {
+  using db = fixture();
+  await send(db, refresh, undefined, undefined, forge([1], "next"));
+  const version = discoveryView(db, context).discovery.version;
+  const concurrent = async () => {
+    await send(db, refresh, undefined, version, forge([3], null));
+    return forge([2], null)();
+  };
+  expect(await send(db, { ...refresh, more: true }, undefined, version, concurrent)).toEqual({ error: "conflict" });
+  expect(discoveryView(db, context).work).toEqual([expect.objectContaining({ title: "Issue 3" })]);
+  expect(db.query("SELECT COUNT(*) AS n FROM desk_portfolio_actions").get()).toEqual({ n: 2 });
+});

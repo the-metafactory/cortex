@@ -75,3 +75,11 @@ test("rule inputs cannot request ambiguous paths, unsupported scopes or unapprov
   for (const pathPrefix of ["", "../folder", "folder/.", "news//videos", "/home", "news\\videos"]) expect(edit({ ...rule, pathPrefix })).toBe(false);
   for (const invalid of [{ source: "github:other/example/media" }, { extra: true }, { map: -1 }, { label: "" }]) expect(edit({ ...rule, ...invalid })).toBe(false);
 });
+
+test("a partial source does not suppress stale suggestions for a complete source", () => {
+  const state = fixture();
+  state.sources.push({ source: "desk", partial: true, cursor: null, stamp: "local", observedAt: 123, rows: [] });
+  state.rules.push({ source: "desk", project: "Pold" });
+  const stale = reconcileDiscovery(state, projects).inbox.filter(row => row.kind === "stale");
+  expect(stale.map(row => [row.source, row.project])).toEqual([[source, "Pold"]]);
+});

@@ -45,13 +45,23 @@ function localPage(db: Database, desk: DeskOptions, stamp: string, observedAt: n
   if (!state) return;
   const { outline } = configuredState(state, desk);
   const parents = ancestorIndex(outline);
+  let partial = false;
   const rows = outline.children.flatMap(area => area.children.flatMap(collectLeaves)).map(leaf => {
     const titles = parents.get(leaf.id)?.slice(1).map(node => node.title) ?? [];
-    const paths = titles.length && titles.every(title => !title.includes("/")) ? [titles.join("/")] : [];
+    let prefix = "";
+    for (const title of titles) {
+      const candidate = prefix ? prefix + "/" + title : title;
+      if (title.includes("/") || !discoveryPath.safeParse(candidate).success) {
+        partial = true;
+        break;
+      }
+      prefix = candidate;
+    }
+    const paths = prefix ? [prefix] : [];
     return { key: discoveryHash(["task", leaf.id]), title: leaf.title, completed: !!leaf.done, paths, labels: [], parent: null };
   });
   if (new Set(rows.map(item => item.key)).size !== rows.length) return;
-  return discoveryPage.parse({ source: "desk", stamp, observedAt, partial: false, cursor: null, rows });
+  return discoveryPage.parse({ source: "desk", stamp, observedAt, partial, cursor: null, rows });
 }
 
 const bounded: GraphRepositoryRunner = (argv, timeout) =>

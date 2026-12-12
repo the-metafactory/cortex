@@ -77,3 +77,17 @@ test("Desk reads only leaves under currently configured areas without issuing an
   expect(local?.rows[0]).toMatchObject({ title: "Draft", completed: true, paths: ["a"] });
   expect(JSON.stringify(local)).not.toContain("private");
 });
+
+test("an ambiguous project title keeps the known Balance prefix and marks incomplete paths", async () => {
+  using db = fixture();
+  db.run("CREATE TABLE desk_balance (id INTEGER PRIMARY KEY, data TEXT NOT NULL)");
+  const base = { weight: 50, ordering: "parallel" as const };
+  const task = { ...base, id: "t", title: "Draft", children: [] };
+  const project = { ...base, id: "show", title: "Film/TV", children: [task] };
+  const area = { ...base, id: "area:a", title: "A", children: [project] };
+  saveBalanceState(db, { outline: { ...base, id: "base", title: "Root", children: [area] },
+    log: [], dayState: null, settings: DEFAULT_SETTINGS, history: { deficits: {}, lastSurfaced: {} } });
+  const local = await loadDiscoveryPage(db, desk, "desk", 51);
+  expect(local?.rows[0]?.paths).toEqual(["A"]);
+  expect(local?.partial).toBe(true);
+});
