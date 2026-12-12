@@ -206,13 +206,37 @@ describe("Desk Live work lifecycle", () => {
     expect((await rig.get()).runs).toEqual([working("retry"), terminal]);
   });
 
-  it("rejects activity and replacement completions after terminal history is evicted", async () => {
+  for (const reporter of ["codex", "soma"] as const) {
+    for (const omit of [false, true]) {
+      it(`uses the latest session for an older completion from ${reporter} ${omit ? "after omission" : "while observed"}`, async () => {
+        const rig = start();
+        const current = working("a", { sessionId: "handover" });
+        rig.update("codex", 1, [current], 2);
+        if (omit) rig.update("codex", 2, []);
+
+        rig.update(reporter, 3, [{
+          id: current.id, source: current.source, sessionId: "original", state: "completed",
+          endedAt: rig.clock.now(), outcome: "failed",
+          openSession: "/mc/?desk=conversation&conversation=00000000-0000-0000-0000-000000000001",
+        }], 1);
+        expect((await rig.get()).runs).toEqual([{
+          id: current.id, source: current.source, sessionId: "handover", state: "completed",
+          endedAt: rig.clock.now(), outcome: "failed",
+        }]);
+      });
+    }
+  }
+
+  it("rejects stale activity and replacement completions after history is evicted", async () => {
     const rig = start();
     const terminal = {
       id: "finished", source: "codex", sessionId: "session", state: "completed", endedAt: rig.clock.now(), outcome: "failed",
     } as const;
-    rig.update("codex", 1, [terminal]);
-    expect((await rig.get()).runs).toEqual([terminal]);
+    const waiting = {
+      id: "obsolete-wait", source: "codex", sessionId: "latest", state: "waiting", waitingOn: "principal",
+    } as const;
+    rig.update("codex", 1, [terminal, waiting], 2);
+    expect((await rig.get()).runs).toEqual([waiting, terminal]);
     rig.clock.advance(terminal.endedAt + 600_000);
 
     for (let revision = 2; revision <= 6; revision++) {
@@ -222,10 +246,16 @@ describe("Desk Live work lifecycle", () => {
     }
 
     const retry = working("retry", { lastEvidenceAt: rig.clock.now() });
-    rig.update("codex", 7, [working(terminal.id, { lastEvidenceAt: rig.clock.now() }), retry]);
+    rig.update("codex", 7, [waiting], 2);
+    expect((await rig.get()).runs).toEqual([]);
+    rig.update("codex", 8, [working(terminal.id, { lastEvidenceAt: rig.clock.now() }), retry]);
     expect(await rig.get()).toMatchObject({ spotlightRunId: retry.id, runs: [retry] });
-    rig.update("soma", 1, [{ ...terminal, endedAt: rig.clock.now(), outcome: "succeeded" }], 8);
+    rig.update("soma", 1, [{ ...terminal, endedAt: rig.clock.now(), outcome: "succeeded" }], 9);
     expect((await rig.get()).runs).toEqual([retry]);
+
+    const lateCompletion = { ...terminal, id: waiting.id, endedAt: rig.clock.now() } as const;
+    rig.update("soma", 2, [lateCompletion], 1);
+    expect((await rig.get()).runs).toEqual([retry, { ...lateCompletion, sessionId: waiting.sessionId }]);
   });
 
   it("uses fresh links and the canonical session for equal revisions", async () => {

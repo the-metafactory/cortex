@@ -116,20 +116,27 @@ function validRun(run: LiveWorkRun, observedAt: number, sourceState: LiveWorkCov
   return run.state !== "completed" || observedAt < completionDeadline(run.endedAt);
 }
 
-function validParents(runs: ReadonlyMap<string, LiveWorkRun>): boolean {
+export function invalidParentIds(runs: ReadonlyMap<string, LiveWorkRun>): ReadonlySet<string> {
   const checked = new Set<string>();
+  const invalidEdges = new Set<string>();
   for (const id of runs.keys()) {
-    const chain = new Set<string>();
+    const chain = new Map<string, number>();
     let current: string | undefined = id;
     while (current !== undefined && !checked.has(current)) {
       const run = runs.get(current);
-      if (!run || chain.has(current)) return false;
-      chain.add(current);
+      if (!run) break;
+      const cycleStart = chain.get(current);
+      if (cycleStart !== undefined) {
+        for (const [member, index] of chain) if (index >= cycleStart) invalidEdges.add(member);
+        break;
+      }
+      chain.set(current, chain.size);
+      if (run.parentRunId && !runs.has(run.parentRunId)) invalidEdges.add(current);
       current = run.parentRunId;
     }
-    for (const id of chain) checked.add(id);
+    for (const member of chain.keys()) checked.add(member);
   }
-  return true;
+  return invalidEdges;
 }
 
 export async function readLiveWork(principal: string, signal: AbortSignal, access?: LiveWorkAccess): Promise<LiveWorkSnapshot | null> {
@@ -146,7 +153,7 @@ export async function readLiveWork(principal: string, signal: AbortSignal, acces
   const runs = new Map(snapshot.runs.map(run => [run.id, run]));
   if (coverage.size !== snapshot.sources.length || runs.size !== snapshot.runs.length) return null;
   if (!snapshot.runs.every(run => validRun(run, snapshot.observedAt, coverage.get(run.source)))) return null;
-  if (!validParents(runs)) return null;
+  if (invalidParentIds(runs).size > 0) return null;
   if (snapshot.spotlightRunId !== null && runs.get(snapshot.spotlightRunId)?.state !== "working") return null;
   return { ...snapshot, sources: sourcesWithCoverage(coverage) };
 }

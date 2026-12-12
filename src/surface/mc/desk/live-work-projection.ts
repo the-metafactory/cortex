@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   LIVE_WORK_SOURCES,
@@ -12,6 +13,7 @@ import {
   Run,
   WORKING_MS,
   completionDeadline,
+  invalidParentIds,
   sourcesWithCoverage,
   validRunFacts,
   withinRunBudget,
@@ -36,6 +38,8 @@ type Terminal = Pick<Extract<LiveWorkRun, { state: "completed" }>, "endedAt" | "
 
 interface AttemptHistory {
   revision: number;
+  sessionId: string;
+  ownerReportedSession: boolean;
   terminal?: Terminal;
 }
 
@@ -62,6 +66,52 @@ interface ProjectionOptions {
   principal: string;
   clock?: Clock;
   onChange?: (principal: string) => void;
+}
+
+function openAttemptHistory() {
+  const db = new Database(":memory:");
+  db.run(`
+    PRAGMA temp_store = FILE;
+    PRAGMA temp.cache_size = -1024;
+    PRAGMA temp.cache_spill = 256;
+    CREATE TEMP TABLE attempt_history (
+      id TEXT PRIMARY KEY,
+      revision INTEGER NOT NULL,
+      sessionId TEXT NOT NULL,
+      ownerReportedSession INTEGER NOT NULL,
+      endedAt INTEGER,
+      outcome TEXT
+    ) WITHOUT ROWID;
+  `);
+  const select = db.query<{
+    revision: number;
+    sessionId: string;
+    ownerReportedSession: number;
+    endedAt: Terminal["endedAt"] | null;
+    outcome: Terminal["outcome"] | null;
+  }, [string]>("SELECT revision, sessionId, ownerReportedSession, endedAt, outcome FROM attempt_history WHERE id = ?");
+  const upsert = db.query(`
+    INSERT OR REPLACE INTO attempt_history (id, revision, sessionId, ownerReportedSession, endedAt, outcome)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  return {
+    read(id: string): AttemptHistory | undefined {
+      const row = select.get(id);
+      if (!row) return undefined;
+      const { revision, sessionId, ownerReportedSession, endedAt, outcome } = row;
+      const terminal = endedAt !== null && outcome !== null ? { endedAt, outcome } : undefined;
+      return { revision, sessionId, ownerReportedSession: ownerReportedSession === 1, terminal };
+    },
+    write: db.transaction((histories: ReadonlyMap<string, AttemptHistory>) => {
+      for (const [id, { revision, sessionId, ownerReportedSession, terminal }] of histories) {
+        upsert.run(id, revision, sessionId, Number(ownerReportedSession), terminal?.endedAt ?? null, terminal?.outcome ?? null);
+      }
+    }),
+    close() {
+      db.close();
+    },
+  };
 }
 
 const systemClock: Clock = {
@@ -143,7 +193,9 @@ function foldAttempt(observations: ReportedObservation[], now: number, history: 
   if (released.state === "completed") {
     const terminal = history?.terminal ?? { endedAt: released.endedAt, outcome: released.outcome };
     if (now >= completionDeadline(terminal.endedAt)) return undefined;
-    released = applyTerminal(released, terminal);
+    const sessionId = history?.sessionId ?? released.sessionId;
+    const openSession = sessionId === released.sessionId ? released.openSession : undefined;
+    released = applyTerminal({ ...released, sessionId, openSession }, terminal);
   } else if (history?.terminal || (history && first.revision < history.revision)) {
     return undefined;
   }
@@ -160,26 +212,8 @@ function foldAttempt(observations: ReportedObservation[], now: number, history: 
   return { ...dormant, state: "dormant" };
 }
 
-function withValidParents(runs: Map<string, LiveWorkRun>): LiveWorkRun[] {
-  const checked = new Set<string>();
-  const invalidEdges = new Set<string>();
-  for (const id of runs.keys()) {
-    const chain = new Map<string, number>();
-    let current: string | undefined = id;
-    while (current !== undefined && !checked.has(current)) {
-      const run = runs.get(current);
-      if (!run) break;
-      const cycleStart = chain.get(current);
-      if (cycleStart !== undefined) {
-        for (const [member, index] of chain) if (index >= cycleStart) invalidEdges.add(member);
-        break;
-      }
-      chain.set(current, chain.size);
-      if (run.parentRunId && !runs.has(run.parentRunId)) invalidEdges.add(current);
-      current = run.parentRunId;
-    }
-    for (const member of chain.keys()) checked.add(member);
-  }
+function withValidParents(runs: ReadonlyMap<string, LiveWorkRun>): LiveWorkRun[] {
+  const invalidEdges = invalidParentIds(runs);
   return Array.from(runs.values(), run => {
     if (!invalidEdges.has(run.id)) return run;
     const { parentRunId: _parentRunId, ...independent } = run;
@@ -302,32 +336,43 @@ function observedAttemptIds(readings: ReadonlyMap<LiveWorkSource, SourceReading>
   return ids;
 }
 
-function recordHistory(
+function updatedHistory(
+  fact: Observation,
+  reporter: LiveWorkSource,
+  previous: AttemptHistory | undefined,
+): AttemptHistory {
+  const { revision, run } = fact;
+  const ownerReportedSession = reporter === run.source;
+  const terminal = previous?.terminal ?? (run.state === "completed"
+    ? { endedAt: run.endedAt, outcome: run.outcome }
+    : undefined);
+  if (!previous || revision > previous.revision ||
+      (revision === previous.revision && ownerReportedSession && !previous.ownerReportedSession)) {
+    return { revision, sessionId: run.sessionId, ownerReportedSession, terminal };
+  }
+  return { ...previous, terminal };
+}
+
+function pruneHistories(
   histories: Map<string, AttemptHistory>,
-  completedAttemptIds: Set<string>,
-  readings: ReadonlyMap<LiveWorkSource, SourceReading>,
-  observations: ReadonlyMap<string, Observation>,
+  retained: ReadonlySet<string>,
+  archive: ReturnType<typeof openAttemptHistory>,
 ): void {
-  for (const [id, fact] of observations) {
-    const previous = histories.get(id);
-    histories.delete(id);
-    const terminal = previous?.terminal ?? (fact.run.state === "completed"
-      ? { endedAt: fact.run.endedAt, outcome: fact.run.outcome }
-      : undefined);
-    if (terminal) completedAttemptIds.add(id);
-    histories.set(id, { revision: Math.max(previous?.revision ?? -1, fact.revision), terminal });
-  }
-  const retained = observedAttemptIds(readings);
-  for (const id of histories.keys()) {
+  if (histories.size <= 2 * MAX_SNAPSHOT_ITEMS) return;
+  const evicted = new Map<string, AttemptHistory>();
+  for (const [id, history] of histories) {
     if (histories.size <= 2 * MAX_SNAPSHOT_ITEMS) break;
-    if (!retained.has(id)) histories.delete(id);
+    if (retained.has(id)) continue;
+    evicted.set(id, history);
+    histories.delete(id);
   }
+  archive.write(evicted);
 }
 
 export function createLiveWorkProjection({ principal, clock = systemClock, onChange }: ProjectionOptions) {
   const readings = new Map<LiveWorkSource, SourceReading>();
-  const histories = new Map<string, AttemptHistory>();
-  const completedAttemptIds = new Set<string>();
+  let histories = new Map<string, AttemptHistory>();
+  const archive = openAttemptHistory();
   let current = project(readings, histories, clock.now());
   let timer: { at: number; cancel: () => void } | undefined;
   let disposed = false;
@@ -375,19 +420,30 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
     const prior = previous?.observations ?? new Map<string, StoredObservation>();
     const observations = input.observations === undefined ? prior : readObservations(input.observations, prior, now, order);
     const present = observedAttemptIds(readings);
+    const incomingHistories = new Map<string, AttemptHistory>();
     const authorized = observations && new Map(Array.from(observations).filter(([id, fact]) => {
-      const history = histories.get(id);
-      if (!history && completedAttemptIds.has(id)) return false;
+      if (fact.run.source !== source && readings.get(fact.run.source)?.state === "unavailable") return false;
+      const history = histories.get(id) ?? archive.read(id);
+      if (history?.terminal && now >= completionDeadline(history.terminal.endedAt)) return false;
       const firstCompletion = fact.run.state === "completed" && !history?.terminal;
       if (history && !firstCompletion && fact.revision <= history.revision && !present.has(id)) return false;
       if (history && fact.revision < history.revision && fact.run.state !== "completed") return false;
-      return fact.run.source === source || readings.get(fact.run.source)?.state !== "unavailable";
+      incomingHistories.set(id, updatedHistory(fact, source, history));
+      return true;
     }));
     const otherRuns = Array.from(readings).filter(([reporter]) => reporter !== source)
       .flatMap(([, reading]) => Array.from(reading.observations.values(), ({ run }) => run));
     if (authorized && withinRunBudget([...otherRuns, ...Array.from(authorized.values(), ({ run }) => run)])) {
-      readings.set(source, { revision, state: "ready", observations: authorized });
-      recordHistory(histories, completedAttemptIds, readings, authorized);
+      const reading = { revision, state: "ready", observations: authorized } as const;
+      const nextReadings = new Map(readings).set(source, reading);
+      const nextHistories = new Map(histories);
+      for (const [id, history] of incomingHistories) {
+        nextHistories.delete(id);
+        nextHistories.set(id, history);
+      }
+      pruneHistories(nextHistories, observedAttemptIds(nextReadings), archive);
+      readings.set(source, reading);
+      histories = nextHistories;
     } else {
       purgeSource(readings, source, revision);
     }
@@ -405,12 +461,13 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
     access,
     update,
     dispose() {
+      if (disposed) return;
       disposed = true;
       timer?.cancel();
       timer = undefined;
       readings.clear();
       histories.clear();
-      completedAttemptIds.clear();
+      archive.close();
       current = project(readings, histories, clock.now());
     },
   };
