@@ -119,6 +119,14 @@ describe("worker brief writer", () => {
     expect(body).not.toMatch(/worker-a|laptop|prefer|exclude/);
   });
 
+  test("the marker name is ordinary prose in a brief outside a reserved comment", async () => {
+    setGraphRepositoryEnabled(h.db, "example/maps", true, NOW);
+    h.answer("add", '{"repo":"example/maps","node":"30"}');
+    const writer = workBriefWriter(deps(h, placementDesk()));
+    const body = "Document ranger-placement-v1 in the guide.";
+    expect((await writer.create(request({ ...BRIEF, body, placement }))).state).toBe("created");
+  });
+
   test("placement must be valid and supported before filing, including on direct owner requests", async () => {
     setGraphRepositoryEnabled(h.db, "example/maps", true, NOW);
     const legacy = workBriefWriter(deps(h));
@@ -204,6 +212,37 @@ describe("worker start writer", () => {
     }
     h.answer("status-command", JSON.stringify({ ...placedReply, state: "running" }));
     expect(await owner.read(session, NODE)).toMatchObject({ state: "available", handoff: { state: "running" } });
+  });
+
+  test("placed status keeps state and generation without storing or releasing adapter strings", async () => {
+    const brief = await filed(h, placement);
+    const configured = deps(h, placementDesk());
+    const detail = "adapter-diagnostic";
+    const url = "https://adapter-diagnostic.invalid/demo";
+    h.answer("status-command", JSON.stringify({
+      ...placedReply, state: "running", reason: detail, result: detail, pr: detail, url, prUrl: url,
+    }));
+    const read = await workerOwner(configured).read(session, NODE);
+    expect(read).toMatchObject({ state: "available", handoff: { state: "running", generation: 6 } });
+    if (brief.state !== "created") throw new Error("missing brief");
+    expect(read).toMatchObject({ handoff: { url: brief.url } });
+    expect(JSON.stringify(read)).not.toContain(detail);
+    expect(JSON.stringify(readWorkerRecord(h.db, NODE))).not.toContain(detail);
+    h.answer("stop-node", JSON.stringify({ generation: 6, state: "stopped", reason: detail }));
+    const stop = { ...request({ node: NODE, generation: "6" }, "stop"), type: "work-cancel" as const };
+    expect((await workCancelWriter(configured).create(stop)).state).toBe("created");
+    expect(readWorkerRecord(h.db, NODE)).toMatchObject({ state: "cancelled", reason: "Generation 6 stopped." });
+  });
+
+  test("a previously saved diagnostic cannot reappear during placed recovery", async () => {
+    await filed(h, placement);
+    const detail = "prior-diagnostic";
+    const url = "https://prior-diagnostic.invalid/demo";
+    recordWorkerState(h.db, NODE, { state: "running", generation: 2, reason: detail, result: detail, pr: detail, url, prUrl: url }, NOW);
+    h.answer("status-command", "", 1);
+    const read = await workerOwner(deps(h, placementDesk())).read(session, NODE);
+    expect(read).toMatchObject({ state: "available", handoff: { state: "running", generation: 2 } });
+    expect(JSON.stringify(read)).not.toContain(detail);
   });
 
   test("placed start and stop process errors stay private while the outcome is uncertain", async () => {

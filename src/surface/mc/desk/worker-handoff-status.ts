@@ -51,7 +51,8 @@ export async function readWorkerStatus(deps: WorkerStatusDeps, record: WorkerRec
   const answer = WorkerStatusSchema.safeParse(raw);
   if (!answer.success) return unavailable("The status command answered in a form this build does not read.");
   try {
-    const view = workerStateOf(answer.data);
+    const { state, generation, pr } = answer.data;
+    const view = workerStateOf(placement ? { state, generation, pr: typeof pr === "number" && Number.isSafeInteger(pr) && pr > 0 ? pr : null } : answer.data);
     if (view.state === "prepared" && view.generation === null && record.state !== "prepared") return { view: unchanged(record, "Ranger has not registered a worker row yet. The recorded handoff is unchanged."), observed: false };
     return { view, observed: true };
   } catch (error) {

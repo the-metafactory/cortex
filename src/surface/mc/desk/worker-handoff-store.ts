@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { CreateRequest } from "../../../conversations/types";
 import type { WorkerState } from "../../../conversations/tools/worker-handoff";
+import { graphNodeRef } from "./graph-conversation-writer";
 import type { WorkerStateView } from "./worker-handoff-contract";
 
 export const WORKER_HANDOFF_SQL = [
@@ -82,7 +83,16 @@ const toRecord = (row: RawRow): WorkerRecord => ({
 
 export function readWorkerRecord(db: Database, node: string): WorkerRecord | null {
   const row = db.query<RawRow, [string]>("SELECT * FROM desk_worker_handoffs WHERE node = ?").get(node);
-  return row ? toRecord(row) : null;
+  if (!row) return null;
+  const record = toRecord(row);
+  if (record.placement === undefined) return record;
+  const link = graphNodeRef(record.repository, record.node.slice(record.node.lastIndexOf("#") + 1));
+  return {
+    ...record, result: null, prUrl: null,
+    pr: record.pr && /^[1-9]\d*$/.test(record.pr) ? record.pr : null,
+    url: record.url === link.url ? record.url : null,
+    reason: record.state === "cancelled" && record.reason === `Generation ${record.generation} stopped.` ? record.reason : null,
+  };
 }
 
 export function recordWorkerRecord(db: Database, record: WorkerRecord): void {
