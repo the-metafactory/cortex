@@ -3,6 +3,8 @@ import { dirname, join } from "path";
 
 import type { DegradedInfo } from "../../common/config/degraded-state";
 import { loadConfig } from "./config";
+import { DEFAULT_LOCAL_PRINCIPAL } from "./api/networks-admission";
+import { createLiveWorkProjection } from "./desk/live-work-projection";
 import { initDatabase } from "./db/init";
 import { startServer, type MissionControlViews } from "./server";
 import { ProcessManager } from "./session/process-manager";
@@ -14,6 +16,7 @@ export interface MissionControlHandle {
   db: Database;
   port: number | null;
   wsRegistry: WsClientRegistry | null;
+  liveWorkForPrincipal(principal: string): ReturnType<typeof createLiveWorkProjection> | undefined;
   stop(): Promise<void>;
 }
 
@@ -24,6 +27,7 @@ export interface StartMissionControlOptions extends MissionControlViews {
   ui?: Config["ui"];
   headless?: boolean;
   degraded?: DegradedInfo;
+  onLiveWorkChange?: (principal: string) => void;
 }
 
 /**
@@ -60,13 +64,31 @@ export async function startMissionControl(
         startedPoller.stop();
         db.close();
       };
-      return { db, port: null, wsRegistry: null, stop };
+      return { db, port: null, wsRegistry: null, liveWorkForPrincipal: () => undefined, stop };
     } catch (err) {
       headlessPoller?.stop();
       db.close();
       throw err;
     }
   }
+
+  const configuredPrincipals = config.governance?.principals;
+  const principals = configuredPrincipals?.length ? configuredPrincipals : [config.governance?.localPrincipal ?? DEFAULT_LOCAL_PRINCIPAL];
+  const liveWorkProjections = new Map<string, ReturnType<typeof createLiveWorkProjection>>();
+  if (!opts.liveWork) {
+    for (const identity of new Set(principals.map(principal => principal.trim().toLowerCase()))) {
+      liveWorkProjections.set(identity, createLiveWorkProjection({ principal: identity, onChange: opts.onLiveWorkChange }));
+    }
+  }
+  const liveWorkForPrincipal = (principal: string) => liveWorkProjections.get(principal.trim().toLowerCase());
+  const readLiveWork: MissionControlViews["liveWork"] = (principal, signal) => {
+    const identity = principal.trim().toLowerCase();
+    return liveWorkProjections.get(identity)?.access(identity, signal);
+  };
+  const disposeLiveWork = () => {
+    for (const projection of liveWorkProjections.values()) projection.dispose();
+    liveWorkProjections.clear();
+  };
 
   let serverCtx: ReturnType<typeof startServer> | null = null;
   let hookPoller: HookStreamPoller | null = null;
@@ -100,7 +122,7 @@ export async function startMissionControl(
       ...(opts.graphSurfaces ? { graphSurfaces: opts.graphSurfaces } : {}),
       ...(opts.balanceSurfaces ? { balanceSurfaces: opts.balanceSurfaces } : {}),
       ...(opts.flowSurfaces ? { flowSurfaces: opts.flowSurfaces } : {}),
-      ...(opts.liveWork ? { liveWork: opts.liveWork } : {}),
+      liveWork: opts.liveWork ?? readLiveWork,
       ...(opts.lifecycles ? { lifecycles: opts.lifecycles } : {}),
     });
     const { port, wsRegistry } = serverCtx;
@@ -111,14 +133,16 @@ export async function startMissionControl(
     const boundCtx = serverCtx;
     const stop = async (): Promise<void> => {
       startedPoller.stop();
+      disposeLiveWork();
       await processManager.closeAll();
       boundCtx.stop(true);
       db.close();
     };
 
-    return { db, port, wsRegistry, stop };
+    return { db, port, wsRegistry, liveWorkForPrincipal, stop };
   } catch (err) {
     hookPoller?.stop();
+    disposeLiveWork();
     serverCtx?.stop(true);
     db.close();
     throw err;
