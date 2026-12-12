@@ -81,9 +81,27 @@ test("Needs you admits only explicit released principal decisions, preserving ex
   expect(rig.read({}, "office").needsYou).toEqual([]);
 });
 
+test("Office retains the published task and deadline when its only project is private", () => {
+  const catalog = structuredClone(rig.catalog);
+  const project = catalog.records.find(row => row.id === "P1");
+  if (project?.kind !== "project") throw new Error("Missing project fixture");
+  const request = {
+    authority: wallDisplay("office"), catalog, work: [activity[0]], now: wallNow, timeZone: "UTC", selection: current,
+  };
+  expect(projectWallStrategy(request)?.work[0]?.projects).toEqual(["P1"]);
+  project.share = [];
+  const result = projectWallStrategy(request);
+  expect(result?.work).toEqual([{ kind: "task", id: task.id, title: task.title, active: true, blocked: true, due: at(1), projects: [] }]);
+  expect(result?.needsYou).toEqual([]);
+  expect(result?.records).toEqual([]);
+  expect(JSON.stringify(result)).not.toContain("P1");
+});
+
 test("hidden records, edges, work, values and wait keys have no effect on released strategy", () => {
   const display = wallDisplay("office");
-  const read = (catalog: typeof rig.catalog, work: unknown) => projectWallStrategy(display, catalog, work, wallNow, "UTC");
+  const read = (catalog: typeof rig.catalog, work: unknown) => projectWallStrategy({
+    authority: display, catalog, work, now: wallNow, timeZone: "UTC",
+  });
   const clean = read(rig.catalog, activity);
   expect(clean?.measurements).toEqual([{ goal: "G1", id: "latency", masked: true }]);
   expect(clean?.exceptions.some(row => row.measurement)).toBe(false);
@@ -106,8 +124,12 @@ test("invalid selection, expired lease and malformed zones fail closed", () => {
   for (const selection of [{ view: "all" }, { comparison: "yesterday" }, { horizon: "month" }, { severity: "low" }, { audience: "personal" }]) {
     expect(wallSelection.safeParse(selection).success).toBe(false);
   }
-  expect(projectWallStrategy(wallDisplay("office"), rig.catalog, [], wallNow + 15000, "UTC")).toBeNull();
-  expect(projectWallStrategy(unregistered, rig.catalog, [], clock, "Bad/Zone")).toBeNull();
+  const request = { catalog: rig.catalog, work: [], now: wallNow, timeZone: "UTC" };
+  expect(projectWallStrategy({ ...request, authority: wallDisplay("office"), now: wallNow + 15000 })).toBeNull();
+  for (const authority of [unregistered, wallDisplay("personal")]) {
+    expect(projectWallStrategy({ ...request, authority })).not.toBeNull();
+    expect(projectWallStrategy({ ...request, authority, timeZone: "Bad/Zone" })).toBeNull();
+  }
 });
 
 test("inactive parents stay outside the active portfolio even with an active child", () => {
@@ -115,7 +137,7 @@ test("inactive parents stay outside the active portfolio even with an active chi
   const goal = catalog.records.find(row => row.id === "G1");
   if (goal?.kind !== "goal") throw new Error("Missing goal fixture");
   goal.lifecycle = "dropped";
-  const portfolio = projectWallStrategy(wallDisplay("personal"), catalog, activity, wallNow, "UTC");
+  const portfolio = projectWallStrategy({ authority: wallDisplay("personal"), catalog, work: activity, now: wallNow, timeZone: "UTC" });
   expect(portfolio?.totals.goal).toBe(1);
   expect(portfolio?.measurements).toEqual([]);
   expect(portfolio?.rules).toEqual([]);
@@ -128,7 +150,9 @@ test("source failures and unavailable readings carry distinct evidence", () => {
   catalog.coverage.missions = "unavailable";
   catalog.records = catalog.records.filter(row => row.kind !== "mission");
   catalog.links = catalog.links.filter(edge => !edge.to.startsWith("M"));
-  const result = projectWallStrategy(wallDisplay("personal"), catalog, [], wallNow, "UTC", { view: "exceptions" });
+  const result = projectWallStrategy({
+    authority: wallDisplay("personal"), catalog, work: [], now: wallNow, timeZone: "UTC", selection: { view: "exceptions" },
+  });
   const unavailable = result?.exceptions.filter(row => row.reason === "unavailable");
   expect(unavailable).toEqual([
     { severity: "attention", reason: "unavailable", source: "missions" },

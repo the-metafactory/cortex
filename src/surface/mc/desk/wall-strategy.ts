@@ -76,10 +76,18 @@ function needsYou(work: Work[]) {
   });
 }
 
-export function projectWallStrategy(
-  authority: unknown, input: Parameters<typeof projectWallCatalog>[1], facts: unknown,
-  now: number, timeZone: string, selection: unknown = {},
-) {
+interface StrategyRequest {
+  authority: unknown;
+  catalog: Parameters<typeof projectWallCatalog>[1];
+  work: unknown;
+  now: number;
+  timeZone: string;
+  selection?: unknown;
+}
+
+export function projectWallStrategy({
+  authority, catalog: input, work: facts, now, timeZone, selection = {},
+}: StrategyRequest) {
   const query = wallSelection.safeParse(selection);
   if (!query.success || typeof timeZone !== "string" || !Number.isFinite(new Date(now).getTime())) return null;
   const { view, horizon, comparison, severity } = query.data;

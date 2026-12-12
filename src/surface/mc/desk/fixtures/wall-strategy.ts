@@ -37,7 +37,7 @@ export async function strategyFixture() {
     const read = (selection: unknown = {}, target = "personal", work: unknown = activity, zone = "Europe/Zurich", now = clock) => {
       const display = wallDisplay(target);
       const lease = { ...display.lease, issuedAt: now, expiresAt: now + 10000 };
-      const result = projectWallStrategy({ ...display, lease }, catalog, work, now, zone, selection);
+      const result = projectWallStrategy({ authority: { ...display, lease }, catalog, work, now, timeZone: zone, selection });
       if (!result) throw new Error("Invalid strategy request");
       return result;
     };

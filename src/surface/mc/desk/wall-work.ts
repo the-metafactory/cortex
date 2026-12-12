@@ -37,7 +37,7 @@ export function wallWork(input: unknown, target: z.infer<typeof audience>, proje
       const link = released(project, ref, target);
       return link && projects.has(link.id) ? [link.id] : [];
     });
-    const decision = released(principalWait, wait, target);
+    const decision = wait === undefined ? null : released(principalWait, wait, target);
     return [{ ...work, projects: [...new Set(ids)], ...(decision && { attentionKey: decision.attentionKey }) }];
   });
 }
