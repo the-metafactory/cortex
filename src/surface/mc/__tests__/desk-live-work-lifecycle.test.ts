@@ -203,25 +203,35 @@ describe("Desk Live work lifecycle", () => {
     expect((await rig.get()).runs).toEqual([terminal]);
 
     rig.update("codex", 3, [working("a"), working("retry")], 3);
-    expect((await rig.get()).runs).toEqual([working("retry"), terminal]);
+    expect((await rig.get()).runs).toEqual([
+      working("retry"), { ...terminal, lastEvidenceAt: rig.clock.now() },
+    ]);
   });
 
   for (const reporter of ["codex", "soma"] as const) {
     for (const omit of [false, true]) {
-      it(`uses the latest session for an older completion from ${reporter} ${omit ? "after omission" : "while observed"}`, async () => {
+      it(`uses current handover facts for an older completion from ${reporter} ${omit ? "after omission" : "while observed"}`, async () => {
         const rig = start();
-        const current = working("a", { sessionId: "handover" });
-        rig.update("codex", 1, [current], 2);
-        if (omit) rig.update("codex", 2, []);
-
-        rig.update(reporter, 3, [{
-          id: current.id, source: current.source, sessionId: "original", state: "completed",
-          endedAt: rig.clock.now(), outcome: "failed",
+        const parent = working("parent");
+        const current = working("a", { sessionId: "handover", title: "Current activity" });
+        const old = {
+          id: current.id, source: current.source, sessionId: "original", parentRunId: parent.id, projectId: "old-project",
+          project: "Old project", title: "Old activity", milestones: ["Old milestone"],
           openSession: "/mc/?desk=conversation&conversation=00000000-0000-0000-0000-000000000001",
-        }], 1);
-        expect((await rig.get()).runs).toEqual([{
-          id: current.id, source: current.source, sessionId: "handover", state: "completed",
-          endedAt: rig.clock.now(), outcome: "failed",
+        };
+        rig.update("codex", 1, [working(current.id, old), parent], 1);
+        rig.update("codex", 2, [current, parent], 2);
+        if (omit) rig.update("codex", 3, [parent]);
+
+        const endedAt = rig.clock.now();
+        const completed = { ...old, state: "completed", endedAt, outcome: "failed" } satisfies LiveWorkRun;
+        rig.update(reporter, 4, reporter === "codex" ? [completed, parent] : [completed], 1);
+        const currentDetails = reporter === "soma" && !omit
+          ? { title: current.title, lastEvidenceAt: current.lastEvidenceAt }
+          : {};
+        expect((await rig.get()).runs).toEqual([parent, {
+          id: current.id, source: current.source, sessionId: current.sessionId, state: "completed",
+          endedAt, outcome: "failed", ...currentDetails,
         }]);
       });
     }

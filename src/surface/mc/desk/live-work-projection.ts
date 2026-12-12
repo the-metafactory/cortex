@@ -84,30 +84,45 @@ function openAttemptHistory() {
     ) WITHOUT ROWID;
   `);
   const select = db.query<{
+    id: string;
     revision: number;
     sessionId: string;
     ownerReportedSession: number;
     endedAt: Terminal["endedAt"] | null;
     outcome: Terminal["outcome"] | null;
-  }, [string]>("SELECT revision, sessionId, ownerReportedSession, endedAt, outcome FROM attempt_history WHERE id = ?");
+  }, [string]>(`
+    SELECT id, revision, sessionId, ownerReportedSession, endedAt, outcome
+    FROM attempt_history
+    WHERE id IN (SELECT value FROM json_each(?))
+  `);
   const upsert = db.query(`
     INSERT OR REPLACE INTO attempt_history (id, revision, sessionId, ownerReportedSession, endedAt, outcome)
     VALUES (?, ?, ?, ?, ?, ?)
   `);
 
+  let hasRows = false;
+  const write = db.transaction((histories: ReadonlyMap<string, AttemptHistory>) => {
+    for (const [id, { revision, sessionId, ownerReportedSession, terminal }] of histories) {
+      upsert.run(id, revision, sessionId, Number(ownerReportedSession), terminal?.endedAt ?? null, terminal?.outcome ?? null);
+    }
+  });
+
   return {
-    read(id: string): AttemptHistory | undefined {
-      const row = select.get(id);
-      if (!row) return undefined;
-      const { revision, sessionId, ownerReportedSession, endedAt, outcome } = row;
-      const terminal = endedAt !== null && outcome !== null ? { endedAt, outcome } : undefined;
-      return { revision, sessionId, ownerReportedSession: ownerReportedSession === 1, terminal };
-    },
-    write: db.transaction((histories: ReadonlyMap<string, AttemptHistory>) => {
-      for (const [id, { revision, sessionId, ownerReportedSession, terminal }] of histories) {
-        upsert.run(id, revision, sessionId, Number(ownerReportedSession), terminal?.endedAt ?? null, terminal?.outcome ?? null);
+    readMissing(ids: Iterable<string>, cached: ReadonlyMap<string, AttemptHistory>): ReadonlyMap<string, AttemptHistory> {
+      const found = new Map<string, AttemptHistory>();
+      if (!hasRows) return found;
+      const missing = Array.from(ids).filter(id => !cached.has(id));
+      if (missing.length === 0) return found;
+      for (const { id, revision, sessionId, ownerReportedSession, endedAt, outcome } of select.all(JSON.stringify(missing))) {
+        const terminal = endedAt !== null && outcome !== null ? { endedAt, outcome } : undefined;
+        found.set(id, { revision, sessionId, ownerReportedSession: ownerReportedSession === 1, terminal });
       }
-    }),
+      return found;
+    },
+    write(histories: ReadonlyMap<string, AttemptHistory>) {
+      write(histories);
+      hasRows = true;
+    },
     close() {
       db.close();
     },
@@ -179,9 +194,8 @@ function exactLinks(observations: readonly Observation[], field: "projectId" | "
 }
 
 function compareFacts(left: ReportedObservation, right: ReportedObservation): number {
-  const terminalOrder = Number(right.run.state === "completed") - Number(left.run.state === "completed");
   const originOrder = Number(right.reporter === right.run.source) - Number(left.reporter === left.run.source);
-  return terminalOrder || right.revision - left.revision || originOrder || left.order - right.order;
+  return right.revision - left.revision || originOrder || left.order - right.order;
 }
 
 function foldAttempt(observations: ReportedObservation[], now: number, history: AttemptHistory | undefined): LiveWorkRun | undefined {
@@ -189,20 +203,23 @@ function foldAttempt(observations: ReportedObservation[], now: number, history: 
   const first = observations[0];
   if (!first || observations.some(({ run }) => run.source !== first.run.source)) return undefined;
 
+  const latestRevision = history?.revision ?? first.revision;
+  const current = observations.filter(({ revision }) => revision === latestRevision);
   let released = first.run;
-  if (released.state === "completed") {
-    const terminal = history?.terminal ?? { endedAt: released.endedAt, outcome: released.outcome };
-    if (now >= completionDeadline(terminal.endedAt)) return undefined;
-    const sessionId = history?.sessionId ?? released.sessionId;
-    const openSession = sessionId === released.sessionId ? released.openSession : undefined;
-    released = applyTerminal({ ...released, sessionId, openSession }, terminal);
-  } else if (history?.terminal || (history && first.revision < history.revision)) {
+  if (history?.terminal) {
+    if (now >= completionDeadline(history.terminal.endedAt) ||
+        !observations.some(({ run }) => run.state === "completed")) return undefined;
+    const sessionId = history.sessionId;
+    const latest = current.find(({ run }) => run.sessionId === sessionId)?.run;
+    if (!latest) {
+      return { id: released.id, source: released.source, sessionId, state: "completed", ...history.terminal };
+    }
+    released = applyTerminal(latest, history.terminal);
+  } else if (first.revision < latestRevision) {
     return undefined;
   }
 
   const { project: _project, projectId: _projectId, parentRunId: _parentRunId, ...details } = released;
-  const latestRevision = Math.max(...observations.map(observation => observation.revision));
-  const current = observations.filter(observation => observation.revision === latestRevision);
   const parentRunId = exactLinks(current, "parentRunId");
   const projectId = exactLinks(current, "projectId");
   const project = projectId && current.find(({ run }) => run.projectId === projectId && run.project)?.run.project;
@@ -420,10 +437,11 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
     const prior = previous?.observations ?? new Map<string, StoredObservation>();
     const observations = input.observations === undefined ? prior : readObservations(input.observations, prior, now, order);
     const present = observedAttemptIds(readings);
+    const archived = observations && archive.readMissing(observations.keys(), histories);
     const incomingHistories = new Map<string, AttemptHistory>();
     const authorized = observations && new Map(Array.from(observations).filter(([id, fact]) => {
       if (fact.run.source !== source && readings.get(fact.run.source)?.state === "unavailable") return false;
-      const history = histories.get(id) ?? archive.read(id);
+      const history = histories.get(id) ?? archived?.get(id);
       if (history?.terminal && now >= completionDeadline(history.terminal.endedAt)) return false;
       const firstCompletion = fact.run.state === "completed" && !history?.terminal;
       if (history && !firstCompletion && fact.revision <= history.revision && !present.has(id)) return false;
