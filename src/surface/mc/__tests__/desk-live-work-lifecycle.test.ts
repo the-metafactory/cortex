@@ -247,6 +247,11 @@ describe("Desk Live work lifecycle", () => {
     } as const;
     rig.update("codex", 1, [terminal, waiting], 2);
     expect((await rig.get()).runs).toEqual([waiting, terminal]);
+
+    const withdrawn = working("withdrawn", { source: "claude" });
+    rig.update("claude", 1, [withdrawn]);
+    rig.outage("claude", 2);
+    rig.update("claude", 3);
     rig.clock.advance(terminal.endedAt + 600_000);
 
     for (let revision = 2; revision <= 6; revision++) {
@@ -263,9 +268,74 @@ describe("Desk Live work lifecycle", () => {
     rig.update("soma", 1, [{ ...terminal, endedAt: rig.clock.now(), outcome: "succeeded" }], 9);
     expect((await rig.get()).runs).toEqual([retry]);
 
+    rig.update("soma", 2, [
+      { ...waiting, source: "soma", sessionId: "collision" },
+      { ...withdrawn, lastEvidenceAt: rig.clock.now() },
+    ], 9);
+    expect((await rig.get()).runs).toEqual([retry]);
+
     const lateCompletion = { ...terminal, id: waiting.id, endedAt: rig.clock.now() } as const;
-    rig.update("soma", 2, [lateCompletion], 1);
+    rig.update("soma", 3, [lateCompletion], 1);
     expect((await rig.get()).runs).toEqual([retry, { ...lateCompletion, sessionId: waiting.sessionId }]);
+  });
+
+  it("withholds conflicting sessions after the canonical reporter omits an attempt", async () => {
+    const rig = start();
+    const canonical = working("a", { sessionId: "canonical", interacting: true });
+    const conflicting = { ...canonical, sessionId: "conflicting" };
+    rig.update("codex", 1, [canonical], 7);
+    rig.update("soma", 1, [conflicting], 7);
+    expect((await rig.get()).runs).toEqual([canonical]);
+
+    rig.update("codex", 2, []);
+    expect(await rig.get()).toMatchObject({ runs: [], spotlightRunId: null });
+    rig.update("soma", 2, [conflicting], 7);
+    expect((await rig.get()).runs).toEqual([]);
+    rig.update("soma", 3, [conflicting], 8);
+    expect((await rig.get()).runs).toEqual([conflicting]);
+  });
+
+  it("rejects a replay of omitted current activity when another reporter retains only an older revision", async () => {
+    const rig = start();
+    const activity = working("a", { interacting: true });
+    rig.update("codex", 1, [activity], 1);
+    rig.update("soma", 1, [activity], 1);
+    rig.update("codex", 2, [activity], 2);
+    rig.update("codex", 3, []);
+    expect((await rig.get()).runs).toEqual([]);
+
+    rig.update("codex", 4, [activity], 2);
+    expect(await rig.get()).toMatchObject({ runs: [], spotlightRunId: null });
+    rig.update("codex", 5, [activity], 3);
+    expect((await rig.get()).spotlightRunId).toBe(activity.id);
+  });
+
+  it("rejects relabelled and third-party observations after the owner withdraws authorization", async () => {
+    const rig = start();
+    const active = working("active");
+    const withdrawn = {
+      id: "withdrawn", source: "codex", sessionId: "original", state: "completed",
+      endedAt: rig.clock.now(), outcome: "failed",
+    } as const;
+    const retained = { ...withdrawn, id: "retained" };
+    rig.update("codex", 1, [active, withdrawn, { ...retained, title: "Released while ready" }], 2);
+
+    const collision = { ...withdrawn, source: "soma", sessionId: "replacement", outcome: "succeeded" } as const;
+    rig.update("soma", 1, [collision], 3);
+    expect((await rig.get()).runs).toEqual([active, { ...retained, title: "Released while ready" }, withdrawn]);
+
+    rig.outage("codex", 2, [retained.id]);
+    rig.update("soma", 2, [collision], 1);
+    expect((await rig.get()).runs).toEqual([retained]);
+
+    rig.update("codex", 3);
+    rig.update("soma", 3, [{ ...active, sessionId: "replayed" }, withdrawn, { ...retained, title: "Replayed detail" }], 9);
+    expect((await rig.get()).runs).toEqual([retained]);
+
+    rig.update("codex", 4, [active], 2);
+    expect((await rig.get()).runs).toEqual([]);
+    rig.update("codex", 5, [active], 3);
+    expect((await rig.get()).runs).toEqual([active]);
   });
 
   it("uses fresh links and the canonical session for equal revisions", async () => {

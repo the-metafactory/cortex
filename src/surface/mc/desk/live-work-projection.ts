@@ -37,6 +37,8 @@ type SourceUpdate = {
 type Terminal = Pick<Extract<LiveWorkRun, { state: "completed" }>, "endedAt" | "outcome">;
 
 interface AttemptHistory {
+  source: LiveWorkSource;
+  ownerOutageOrder: number;
   revision: number;
   sessionId: string;
   ownerReportedSession: boolean;
@@ -76,6 +78,8 @@ function openAttemptHistory() {
     PRAGMA temp.cache_spill = 256;
     CREATE TEMP TABLE attempt_history (
       id TEXT PRIMARY KEY,
+      source TEXT NOT NULL,
+      ownerOutageOrder INTEGER NOT NULL,
       revision INTEGER NOT NULL,
       sessionId TEXT NOT NULL,
       ownerReportedSession INTEGER NOT NULL,
@@ -85,25 +89,27 @@ function openAttemptHistory() {
   `);
   const select = db.query<{
     id: string;
+    source: LiveWorkSource;
+    ownerOutageOrder: number;
     revision: number;
     sessionId: string;
     ownerReportedSession: number;
     endedAt: Terminal["endedAt"] | null;
     outcome: Terminal["outcome"] | null;
   }, [string]>(`
-    SELECT id, revision, sessionId, ownerReportedSession, endedAt, outcome
+    SELECT id, source, ownerOutageOrder, revision, sessionId, ownerReportedSession, endedAt, outcome
     FROM attempt_history
     WHERE id IN (SELECT value FROM json_each(?))
   `);
   const upsert = db.query(`
-    INSERT OR REPLACE INTO attempt_history (id, revision, sessionId, ownerReportedSession, endedAt, outcome)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT OR REPLACE INTO attempt_history (id, source, ownerOutageOrder, revision, sessionId, ownerReportedSession, endedAt, outcome)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   let hasRows = false;
   const write = db.transaction((histories: ReadonlyMap<string, AttemptHistory>) => {
-    for (const [id, { revision, sessionId, ownerReportedSession, terminal }] of histories) {
-      upsert.run(id, revision, sessionId, Number(ownerReportedSession), terminal?.endedAt ?? null, terminal?.outcome ?? null);
+    for (const [id, { source, ownerOutageOrder, revision, sessionId, ownerReportedSession, terminal }] of histories) {
+      upsert.run(id, source, ownerOutageOrder, revision, sessionId, Number(ownerReportedSession), terminal?.endedAt ?? null, terminal?.outcome ?? null);
     }
   });
 
@@ -113,9 +119,9 @@ function openAttemptHistory() {
       if (!hasRows) return found;
       const missing = Array.from(ids).filter(id => !cached.has(id));
       if (missing.length === 0) return found;
-      for (const { id, revision, sessionId, ownerReportedSession, endedAt, outcome } of select.all(JSON.stringify(missing))) {
+      for (const { id, source, ownerOutageOrder, revision, sessionId, ownerReportedSession, endedAt, outcome } of select.all(JSON.stringify(missing))) {
         const terminal = endedAt !== null && outcome !== null ? { endedAt, outcome } : undefined;
-        found.set(id, { revision, sessionId, ownerReportedSession: ownerReportedSession === 1, terminal });
+        found.set(id, { source, ownerOutageOrder, revision, sessionId, ownerReportedSession: ownerReportedSession === 1, terminal });
       }
       return found;
     },
@@ -157,7 +163,8 @@ function applyTerminal(run: ReturnType<typeof Run.parse>, terminal: Terminal): L
 }
 
 function preserveFact(previous: StoredObservation | undefined, next: StoredObservation): StoredObservation {
-  if (!previous || (next.run.state === "completed" && previous.run.state !== "completed")) return next;
+  if (previous?.run.source !== next.run.source ||
+      (next.run.state === "completed" && previous.run.state !== "completed")) return next;
   if (previous.revision >= next.revision) return previous;
   if (previous.run.state !== "completed") return next;
   const { endedAt, outcome } = previous.run;
@@ -180,7 +187,6 @@ function readObservations(
     const parsed = Run.safeParse(run);
     if (!validRevision(revision) || !parsed.success || !validRunFacts(parsed.data, now) || accepted.has(parsed.data.id)) return null;
     const prior = previous.get(parsed.data.id);
-    if (prior && prior.run.source !== parsed.data.source) return null;
     const fact = preserveFact(prior, { revision, run: parsed.data, order });
     accepted.set(fact.run.id, fact);
   }
@@ -199,24 +205,24 @@ function compareFacts(left: ReportedObservation, right: ReportedObservation): nu
 }
 
 function foldAttempt(observations: ReportedObservation[], now: number, history: AttemptHistory | undefined): LiveWorkRun | undefined {
+  if (!history) return undefined;
   observations.sort(compareFacts);
-  const first = observations[0];
-  if (!first || observations.some(({ run }) => run.source !== first.run.source)) return undefined;
-
-  const latestRevision = history?.revision ?? first.revision;
-  const current = observations.filter(({ revision }) => revision === latestRevision);
-  let released = first.run;
-  if (history?.terminal) {
-    if (now >= completionDeadline(history.terminal.endedAt) ||
-        !observations.some(({ run }) => run.state === "completed")) return undefined;
-    const sessionId = history.sessionId;
-    const latest = current.find(({ run }) => run.sessionId === sessionId)?.run;
+  const current = observations.filter(fact => fact.revision === history.revision);
+  const latest = current.find(fact => matchesCanonicalFact(fact, history));
+  let released: LiveWorkRun;
+  if (history.terminal) {
+    const completed = observations.find(({ run }) => run.state === "completed");
+    if (!completed || now >= completionDeadline(history.terminal.endedAt)) return undefined;
     if (!latest) {
-      return { id: released.id, source: released.source, sessionId, state: "completed", ...history.terminal };
+      return {
+        id: completed.run.id, source: history.source, sessionId: history.sessionId,
+        state: "completed", ...history.terminal,
+      };
     }
-    released = applyTerminal(latest, history.terminal);
-  } else if (first.revision < latestRevision) {
-    return undefined;
+    released = applyTerminal(latest.run, history.terminal);
+  } else {
+    if (!latest) return undefined;
+    released = latest.run;
   }
 
   const { project: _project, projectId: _projectId, parentRunId: _parentRunId, ...details } = released;
@@ -332,7 +338,7 @@ function authorizedCompletions(
   const authorized = new Set(authorizedIds?.slice(0, MAX_SNAPSHOT_ITEMS));
   const completions = new Map<string, StoredObservation>();
   for (const [id, fact] of previous?.observations ?? []) {
-    if (fact.run.state === "completed" && authorized.has(id)) {
+    if (fact.run.source === source && fact.run.state === "completed" && authorized.has(id)) {
       completions.set(id, { ...fact, run: minimalCompletion(fact.run) });
     }
   }
@@ -353,21 +359,54 @@ function observedAttemptIds(readings: ReadonlyMap<LiveWorkSource, SourceReading>
   return ids;
 }
 
-function updatedHistory(
+function matchesCanonicalFact(fact: Observation, history: AttemptHistory): boolean {
+  return fact.revision === history.revision && fact.run.sessionId === history.sessionId && fact.run.source === history.source;
+}
+
+function observesCanonicalFact(
+  readings: ReadonlyMap<LiveWorkSource, SourceReading>,
+  id: string,
+  history: AttemptHistory,
+): boolean {
+  for (const { observations } of readings.values()) {
+    const fact = observations.get(id);
+    if (fact && matchesCanonicalFact(fact, history)) return true;
+  }
+  return false;
+}
+
+function acceptedHistory(
   fact: Observation,
   reporter: LiveWorkSource,
-  previous: AttemptHistory | undefined,
-): AttemptHistory {
+  history: AttemptHistory | undefined,
+  readings: ReadonlyMap<LiveWorkSource, SourceReading>,
+  ownerOutageOrder: number,
+  now: number,
+): AttemptHistory | undefined {
   const { revision, run } = fact;
   const ownerReportedSession = reporter === run.source;
-  const terminal = previous?.terminal ?? (run.state === "completed"
+  if (!ownerReportedSession && readings.get(run.source)?.state === "unavailable") return undefined;
+  if (history) {
+    if (run.source !== history.source) return undefined;
+    if (history.ownerOutageOrder !== ownerOutageOrder && (!ownerReportedSession || revision <= history.revision)) {
+      return undefined;
+    }
+    if (history.terminal && now >= completionDeadline(history.terminal.endedAt)) return undefined;
+    const firstCompletion = run.state === "completed" && !history.terminal;
+    if (revision <= history.revision && !firstCompletion && !observesCanonicalFact(readings, run.id, history)) {
+      return undefined;
+    }
+    if (revision < history.revision && run.state !== "completed") return undefined;
+  }
+
+  const terminal = history?.terminal ?? (run.state === "completed"
     ? { endedAt: run.endedAt, outcome: run.outcome }
     : undefined);
-  if (!previous || revision > previous.revision ||
-      (revision === previous.revision && ownerReportedSession && !previous.ownerReportedSession)) {
-    return { revision, sessionId: run.sessionId, ownerReportedSession, terminal };
+  if (!history || revision > history.revision ||
+      (revision === history.revision && ownerReportedSession && !history.ownerReportedSession)) {
+    return { source: run.source, ownerOutageOrder, revision, sessionId: run.sessionId, ownerReportedSession, terminal };
   }
-  return { ...previous, terminal };
+  return { ...history, terminal };
 }
 
 function pruneHistories(
@@ -388,6 +427,7 @@ function pruneHistories(
 
 export function createLiveWorkProjection({ principal, clock = systemClock, onChange }: ProjectionOptions) {
   const readings = new Map<LiveWorkSource, SourceReading>();
+  const ownerOutages = new Map<LiveWorkSource, number>();
   let histories = new Map<string, AttemptHistory>();
   const archive = openAttemptHistory();
   let current = project(readings, histories, clock.now());
@@ -422,36 +462,35 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
     const previous = readings.get(source);
     if (previous && revision <= previous.revision) return;
     const now = clock.now();
-    if (input.state === "ready" && input.observations === undefined && previous?.state === "ready") {
-      readings.set(source, { ...previous, revision });
-      if (timer && now >= timer.at) refresh(now);
+    if (input.state === "ready" && input.observations === undefined && previous) {
+      readings.set(source, { ...previous, revision, state: "ready" });
+      if (previous.state !== "ready" || (timer && now >= timer.at)) refresh(now);
       return;
     }
     const order = ++updateOrder;
     if (input.state === "unavailable") {
       const completions = authorizedCompletions(source, previous, current.runs, histories, input.authorizedCompletedRunIds, order);
+      ownerOutages.set(source, order);
       purgeSource(readings, source, revision, completions);
       refresh(now);
       return;
     }
     const prior = previous?.observations ?? new Map<string, StoredObservation>();
     const observations = input.observations === undefined ? prior : readObservations(input.observations, prior, now, order);
-    const present = observedAttemptIds(readings);
     const archived = observations && archive.readMissing(observations.keys(), histories);
     const incomingHistories = new Map<string, AttemptHistory>();
-    const authorized = observations && new Map(Array.from(observations).filter(([id, fact]) => {
-      if (fact.run.source !== source && readings.get(fact.run.source)?.state === "unavailable") return false;
+    const authorized = new Map<string, StoredObservation>();
+    for (const [id, fact] of observations ?? []) {
       const history = histories.get(id) ?? archived?.get(id);
-      if (history?.terminal && now >= completionDeadline(history.terminal.endedAt)) return false;
-      const firstCompletion = fact.run.state === "completed" && !history?.terminal;
-      if (history && !firstCompletion && fact.revision <= history.revision && !present.has(id)) return false;
-      if (history && fact.revision < history.revision && fact.run.state !== "completed") return false;
-      incomingHistories.set(id, updatedHistory(fact, source, history));
-      return true;
-    }));
+      const ownerOutageOrder = ownerOutages.get(fact.run.source) ?? 0;
+      const accepted = acceptedHistory(fact, source, history, readings, ownerOutageOrder, now);
+      if (!accepted) continue;
+      authorized.set(id, fact);
+      incomingHistories.set(id, accepted);
+    }
     const otherRuns = Array.from(readings).filter(([reporter]) => reporter !== source)
       .flatMap(([, reading]) => Array.from(reading.observations.values(), ({ run }) => run));
-    if (authorized && withinRunBudget([...otherRuns, ...Array.from(authorized.values(), ({ run }) => run)])) {
+    if (observations && withinRunBudget([...otherRuns, ...Array.from(authorized.values(), ({ run }) => run)])) {
       const reading = { revision, state: "ready", observations: authorized } as const;
       const nextReadings = new Map(readings).set(source, reading);
       const nextHistories = new Map(histories);
@@ -463,6 +502,7 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
       readings.set(source, reading);
       histories = nextHistories;
     } else {
+      ownerOutages.set(source, order);
       purgeSource(readings, source, revision);
     }
     refresh(now);
@@ -484,6 +524,7 @@ export function createLiveWorkProjection({ principal, clock = systemClock, onCha
       timer?.cancel();
       timer = undefined;
       readings.clear();
+      ownerOutages.clear();
       histories.clear();
       archive.close();
       current = project(readings, histories, clock.now());
