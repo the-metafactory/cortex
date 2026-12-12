@@ -59,6 +59,20 @@ test("management refuses unconfigured loopback authority", async () => {
   }
 });
 
+test("display administration requires one explicit stack principal", async () => {
+  using db = initDatabase(":memory:");
+  const localPrincipal = "first@example.test";
+  for (const principals of [[], [localPrincipal, "other@example.test"]]) {
+    const ctx = startServer({ ...DEFAULT_CONFIG, port: 0, wall: { port: 0 }, governance: { localPrincipal, principals } }, db);
+    try {
+      const path = `http://127.0.0.1:${ctx.port}` + wallRoutes.displays;
+      expect((await fetch(path)).status).toBe(403);
+    } finally {
+      ctx.stop(true);
+    }
+  }
+});
+
 test("Day without Wall allows unrelated credentials containing the prefix", async () => {
   using db = initDatabase(":memory:");
   const ctx = startServer({ ...DEFAULT_CONFIG, port: 0 }, db);

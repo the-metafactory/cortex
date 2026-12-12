@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.5.0";
+export declare const DESK_API_VERSION = "2.6.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2753,6 +2753,319 @@ export interface WallLayoutResponse {
 	document: WallLayoutDocument;
 	presets: Record<WallPreset, WallRectangle[]>;
 }
+export type WallOperationalCoverage = "ready" | "partial" | "unavailable" | "withheld";
+export interface WallAttention {
+	id: string;
+	kind: "decision" | "grilling" | "escalation" | "agent-failed" | "agent-blocked" | "mail-handoff" | "task-handoff" | "thread" | "run";
+	title: string;
+}
+export interface WallTodo {
+	id: string;
+	title: string;
+	dueDate?: string;
+	context: string[];
+}
+export interface WallOperational {
+	coverage: Record<"desk" | "calendar" | "myDay" | "studio" | "live" | "placement", WallOperationalCoverage>;
+	needsYou: WallAttention[];
+	now: (WallTodo & {
+		selection: "manual" | "suggested" | "unverified";
+	}) | null;
+	comingUp: ({
+		id: string;
+		kind: "meeting";
+		title: string;
+		start: number;
+		end: number;
+	} | (WallTodo & {
+		kind: "todo";
+	}))[];
+	liveWork: LiveWorkSnapshot | null;
+	placement: PlacementSnapshot | null;
+}
+export type WallAudience = "public" | "office" | "personal";
+export interface WallDisplay {
+	displayId: string;
+	name: string;
+	audience: WallAudience;
+	ceiling: WallAudience;
+}
+export interface WallDisplays {
+	origin: string;
+	displays: (WallDisplay & {
+		current: WallAudience;
+		configured: number;
+		expires: number | null;
+		status: "active" | "pending" | "inactive";
+	})[];
+}
+export type WallCommand = ({
+	op: "register";
+} & WallDisplay) | {
+	op: "rotate" | "revoke";
+	displayId: string;
+} | {
+	op: "setAudience";
+	displayId: string;
+	audience: WallAudience;
+};
+export type WallApproval = {
+	challenge: string;
+	deadline: number;
+} | {
+	ok: true;
+};
+export interface WallSelection {
+	view?: "portfolio" | "current" | "exceptions";
+	horizon?: "now" | "today" | "this-week" | "next-30-days";
+	comparison?: "baseline" | "previous-week" | "previous-month";
+	severity?: "critical" | "warning" | "attention" | "informational";
+}
+export type WallShare = Exclude<WallAudience, "personal">[];
+export type WallCadence = "weekly" | "monthly" | "quarterly";
+export type WallWarning = "at-risk" | "off-track";
+export type WallAssessment = "on-track" | WallWarning;
+export type WallDirection = "higher" | "lower";
+export interface WallSample {
+	value: number;
+	unit: string;
+	at: string;
+}
+export interface WallRule {
+	id: string;
+	unit: string;
+	threshold: number;
+	tolerance: number;
+	graceHours: number;
+	signal: WallWarning;
+}
+export type WallObservation = {
+	type: "schedule";
+	cadence?: WallCadence;
+	once?: string;
+} | {
+	type: "review";
+	at: string;
+} | {
+	type: "assessment";
+	at: string;
+	status: WallAssessment | null;
+} | {
+	type: "metric";
+	measurement: string;
+	direction: WallDirection;
+	baselineAt?: string;
+	sensor?: {
+		name: string;
+		freshHours: number;
+		overrideHours?: number;
+	};
+} | {
+	type: "availability";
+	measurement: string;
+	available: boolean;
+	at: string;
+} | ({
+	type: "sample";
+	measurement: string;
+} & WallSample) | {
+	type: "rule";
+	measurement: string;
+	confirmed: true;
+	rule: WallRule | null;
+};
+export interface WallProject {
+	id: string;
+	title: string;
+	lifecycle: "draft" | "active" | "paused" | "completed" | "archived";
+}
+export interface WallObjective {
+	id: string;
+	title: string;
+	source: "soma";
+	kind: "mission" | "goal";
+	lifecycle: "unknown" | "draft" | "active" | "paused" | "achieved" | "dropped";
+}
+export type WallEntry = WallObjective | (WallProject & {
+	source: "threva";
+	kind: "project";
+});
+export interface WallEdge {
+	from: string;
+	to: string;
+}
+export type WallLink = WallEdge & {
+	primary: boolean;
+	weight?: number;
+};
+export type WallAssignment = WallLink & {
+	share: WallShare;
+};
+export interface WallPublication {
+	id: string;
+	share: WallShare;
+}
+export type WallReady = "ready" | "unavailable";
+export interface WallCoverage {
+	missions: WallReady;
+	goals: WallReady;
+	projects: WallReady;
+}
+export interface WallCatalog {
+	version: string;
+	revision: number;
+	records: (WallEntry & {
+		share: WallShare;
+	})[];
+	links: (WallAssignment & {
+		origin: "native" | "confirmed";
+	})[];
+	assignments: WallAssignment[];
+	publications: (WallPublication & {
+		active: boolean;
+	})[];
+	memberships: (WallPublication & {
+		goal: string;
+		active: boolean;
+	})[];
+	history: {
+		id: string;
+		input: WallObservation;
+	}[];
+	coverage: WallCoverage;
+}
+export interface WallCatalogEdit {
+	expectedVersion: string;
+	change: {
+		op: "observe";
+		id: string;
+		input: WallObservation;
+	} | ({
+		op: "publish-metric";
+		goal: string;
+	} & WallPublication) | {
+		op: "project";
+		project: WallProject & {
+			share: WallShare;
+		};
+	} | {
+		op: "delete";
+		id: string;
+	} | ({
+		op: "publish";
+	} & WallPublication) | ({
+		op: "assign";
+		confirmed: true;
+	} & WallAssignment) | ({
+		op: "remove";
+	} & WallEdge);
+}
+export type WallMeasurement = {
+	id: string;
+	goal: string;
+} & ({
+	masked: true;
+} | ({
+	direction: WallDirection;
+	source: string;
+	available?: boolean;
+} & ({
+	state: "never-measured";
+} | {
+	state: "stale" | "unavailable";
+	last: WallSample;
+} | (WallSample & {
+	state: "fresh";
+	ruleId?: string;
+	signal?: WallWarning;
+	discrepancy?: boolean;
+} & ({
+	trend: "insufficient-history";
+} | {
+	trend: "improving" | "stable" | "worsening";
+	delta: number;
+	baseline: WallSample & {
+		period: Required<WallSelection>["comparison"];
+	};
+})))));
+export interface WallWorkRef {
+	id: string;
+	kind: "task" | "meeting" | "run";
+}
+export type WallDecision = WallWorkRef & {
+	title: string;
+	attentionKey: string;
+};
+export interface WallStrategy extends Required<Omit<WallSelection, "severity">>, Pick<WallSelection, "severity"> {
+	timeZone: string;
+	coverage: WallCoverage & {
+		measurements: WallReady | "partial";
+	};
+	records: ({
+		[K in keyof WallEntry]: WallEntry[K];
+	} & {
+		assessment: WallAssessment | "unknown";
+		assessedAt?: string;
+		cadence: WallCadence;
+		lastReview?: string;
+		nextReview?: string;
+		overdue: boolean;
+	})[];
+	links: (WallLink & {
+		origin: "native" | "confirmed";
+	})[];
+	measurements: WallMeasurement[];
+	rules: (WallRule & {
+		approved: true;
+		condition: string;
+		measurement: string;
+	})[];
+	work: (WallWorkRef & {
+		title: string;
+		projects: string[];
+		start?: string;
+		end?: string;
+		due?: string;
+		attentionKey?: string;
+		active?: boolean;
+		blocked?: boolean;
+		neglected?: boolean;
+	})[];
+	needsYou: WallDecision[];
+	exceptions: {
+		severity: Required<WallSelection>["severity"];
+		reason: WallWarning | "missed-deadline" | "blocked" | "overdue-review" | "worsening-trend" | "neglected" | "stale" | "unavailable" | "never-measured" | "assessment-disagreement" | "unlinked-project";
+		record?: string;
+		measurement?: string;
+		ruleId?: string;
+		work?: WallWorkRef;
+		source?: keyof WallStrategy["coverage"];
+	}[];
+	totals: {
+		mission: number;
+		goal: number;
+		project: number;
+		work: number;
+	};
+	rollups: {
+		id: string;
+		goals: number;
+		projects: number;
+		work: number;
+		weightedLinks?: number;
+		directWeight?: number | null;
+	}[];
+}
+export type WallSignal = "changed";
+export interface WallSnapshot {
+	version: 1;
+	observedAt: number;
+	expiresAt: number;
+	audience: WallAudience;
+	panels: WallRectangle[];
+	operational: WallOperational;
+	strategy: WallStrategy | null;
+}
 declare const BODY: unique symbol;
 /** A `Response` that carries the JSON body type it was built from, so a handler that declares it as its return type cannot send another shape. */
 export interface TypedResponse<Body> extends Response {
@@ -2786,6 +3099,47 @@ export interface ConversationWrittenResponse {
 }
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
 export interface DeskApiRouteTypes {
+	"GET /api/desk/wall/v1/catalog": {
+		response: WallCatalog;
+	};
+	"POST /api/desk/wall/v1/catalog": {
+		request: WallCatalogEdit;
+		response: WallCatalog;
+	};
+	"GET /api/desk/wall/v1/displays": {
+		response: WallDisplays;
+	};
+	"POST /api/desk/wall/v1/displays": {
+		request: WallCommand;
+		response: WallApproval;
+	};
+	"POST /api/desk/wall/v1/pair": {
+		request: {
+			challenge: string;
+		};
+		response: never;
+		status: 204;
+	};
+	"GET /api/desk/wall/v1/session": {
+		response: {
+			audience: WallAudience;
+			expiresAt?: number;
+		};
+	};
+	"GET /api/desk/wall/v1/capabilities": {
+		response: {
+			version: 1;
+		};
+	};
+	"GET /api/desk/wall/v1/snapshot": {
+		selection: WallSelection;
+		response: WallSnapshot;
+	};
+	"GET /api/desk/wall/v1/changes": {
+		selection: WallSelection;
+		response: never;
+		frame: WallSignal;
+	};
 	"POST /api/desk/wall/v1/layouts": {
 		request: WallLayoutRequest;
 		response: WallLayoutResponse;

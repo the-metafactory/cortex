@@ -3,6 +3,7 @@ import { z } from "zod";
 export const audience = z.enum(["public", "office", "personal"]);
 type Audience = z.infer<typeof audience>;
 export const wallId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
+export const wallProjectId = z.string().regex(/^P[A-Za-z0-9_-]{1,127}$/);
 const timestamp = z.int().nonnegative();
 export const maxLeaseMs = 30_000;
 const binding = { displayId: wallId, audience, revoked: z.literal(false) };

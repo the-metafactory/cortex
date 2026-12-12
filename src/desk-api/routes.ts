@@ -1,4 +1,14 @@
-export const DESK_WALL_LAYOUTS_PATH = "/api/desk/wall/v1/layouts";
+export const wallRoutes = {
+  catalog: "/api/desk/wall/v1/catalog",
+  displays: "/api/desk/wall/v1/displays",
+  session: "/api/desk/wall/v1/session",
+  pair: "/api/desk/wall/v1/pair",
+  capabilities: "/api/desk/wall/v1/capabilities",
+  snapshot: "/api/desk/wall/v1/snapshot",
+  changes: "/api/desk/wall/v1/changes",
+  layouts: "/api/desk/wall/v1/layouts",
+} as const;
+
 export const DESK_PLACEMENT_PATH = "/api/desk/placement";
 export const DESK_LIVE_WORK_PATH = "/api/desk/live-work";
 
@@ -15,7 +25,8 @@ const route = (method: DeskApiMethod, ...paths: string[]): DeskApiRoute[] => pat
 export const DESK_API_ROUTES: readonly DeskApiRoute[] = [
   ...route("GET", "/api/desk", "/api/desk/contract", DESK_LIVE_WORK_PATH, DESK_PLACEMENT_PATH, "/api/desk/search", "/api/desk/studio", "/api/desk/studio/relations", "/api/desk/outline/history", "/api/desk/flows", "/api/desk/flows/card", "/api/desk/flows/{name}", "/api/desk/graph-surfaces/destinations", "/api/desk/graph-surfaces/node", "/api/desk/balance-surfaces/destinations", "/api/desk/balance-surfaces/task", "/api/desk/balance/destinations", "/api/desk/graph-repositories", "/api/desk/graph-repositories/{ref}/nodes", "/api/desk/routine-history", "/api/desk/routine-log", "/api/desk/routine-occurrences", "/api/desk/routine-removal", "/api/vigil/subjects"),
   ...route("GET", "/api/desk/my-day", "/api/desk/calendars", "/api/desk/vips", "/api/desk/unimportant", "/api/desk/mail/rules", "/api/desk/mail/dmarc", "/api/desk/corrections", "/api/desk/interruptions", "/api/desk/meeting-brief", "/api/desk/routine-display", "/api/desk/routine-editor", "/api/desk/routine-lifecycle", "/api/desk/routine-schedule", "/api/desk/connections", "/api/desk/drafts", "/api/desk/drafts/{id}", "/api/desk/drafts/{id}/details"),
-  ...route("POST", DESK_WALL_LAYOUTS_PATH, "/api/desk/plan", "/api/desk/my-day", "/api/desk/action", "/api/desk/adapter", "/api/desk/autonomy", "/api/desk/vips", "/api/desk/unimportant", "/api/desk/mail", "/api/desk/items/defer", "/api/desk/mail/round", "/api/desk/task-handoff", "/api/desk/links", "/api/desk/meeting-brief", "/api/desk/meeting-brief/previous", "/api/desk/mail/rules", "/api/desk/mail/dmarc", "/api/desk/corrections", "/api/desk/interruptions", "/api/desk/interruptions/feedback", "/api/desk/ask", "/api/desk/capture/undo", "/api/desk/create", "/api/desk/routines", "/api/desk/routine-capability", "/api/desk/routine-display", "/api/desk/routine-editor", "/api/desk/routine-lifecycle", "/api/desk/routine-schedule", "/api/desk/voice/speak", "/api/desk/voice/transcribe", "/api/desk/notes/done", "/api/desk/goal", "/api/desk/ruling", "/api/desk/studio/act", "/api/desk/studio/look", "/api/desk/studio/session", "/api/desk/outline/ask", "/api/desk/balance/read", "/api/desk/connections", "/api/desk/connections/{id}/provision", "/api/desk/connections/{id}/enable", "/api/desk/connections/{id}/disable", "/api/desk/drafts", "/api/desk/drafts/{id}/references", "/api/desk/drafts/{id}/destination", "/api/desk/drafts/{id}/refresh", "/api/desk/drafts/{id}/confirm"),
+  ...route("GET", wallRoutes.catalog, wallRoutes.displays, wallRoutes.session, wallRoutes.capabilities, wallRoutes.snapshot, wallRoutes.changes),
+  ...route("POST", wallRoutes.layouts, wallRoutes.catalog, wallRoutes.displays, wallRoutes.pair, "/api/desk/plan", "/api/desk/my-day", "/api/desk/action", "/api/desk/adapter", "/api/desk/autonomy", "/api/desk/vips", "/api/desk/unimportant", "/api/desk/mail", "/api/desk/items/defer", "/api/desk/mail/round", "/api/desk/task-handoff", "/api/desk/links", "/api/desk/meeting-brief", "/api/desk/meeting-brief/previous", "/api/desk/mail/rules", "/api/desk/mail/dmarc", "/api/desk/corrections", "/api/desk/interruptions", "/api/desk/interruptions/feedback", "/api/desk/ask", "/api/desk/capture/undo", "/api/desk/create", "/api/desk/routines", "/api/desk/routine-capability", "/api/desk/routine-display", "/api/desk/routine-editor", "/api/desk/routine-lifecycle", "/api/desk/routine-schedule", "/api/desk/voice/speak", "/api/desk/voice/transcribe", "/api/desk/notes/done", "/api/desk/goal", "/api/desk/ruling", "/api/desk/studio/act", "/api/desk/studio/look", "/api/desk/studio/session", "/api/desk/outline/ask", "/api/desk/balance/read", "/api/desk/connections", "/api/desk/connections/{id}/provision", "/api/desk/connections/{id}/enable", "/api/desk/connections/{id}/disable", "/api/desk/drafts", "/api/desk/drafts/{id}/references", "/api/desk/drafts/{id}/destination", "/api/desk/drafts/{id}/refresh", "/api/desk/drafts/{id}/confirm"),
   ...route("PATCH", "/api/desk/calendars", "/api/desk/drafts/{id}"),
   ...route("GET", "/api/desk/studio/{thread}/draft", "/api/desk/studio/{thread}/draft/snapshots", "/api/desk/studio/{thread}/draft/snapshots/{snapshot}"),
   ...route("PUT", "/api/desk/studio/{thread}/draft"),

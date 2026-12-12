@@ -17,3 +17,5 @@ export type { DeskStudioDraftSnapshotMetadata, DeskStudioDraftSnapshot, DeskStud
 export type { LiveWorkSource, LiveWorkCoverage, LiveWorkCriterionState, LiveWorkOutcome, LiveWorkWaitTarget, LiveWorkSourceReading, LiveWorkEvidence, LiveWorkCriterion, LiveWorkRun, LiveWorkSnapshot } from "./live-work";
 export type { PlacementMode, PlacementState, PlacementReason, PlacementTarget, PlacementBudget, PlacementObservation, PlacementSnapshot } from "./placement";
 export type { WallPanelId, WallPreset, WallRectangle, WallLayout, WallLayoutDocument, WallLayoutRequest, WallLayoutResponse } from "./wall-layout";
+export type { WallOperational } from "./wall-operational";
+export type { WallAudience, WallDisplays, WallCommand, WallApproval, WallSelection, WallObservation, WallCatalog, WallCatalogEdit, WallStrategy, WallSignal, WallSnapshot } from "./wall";

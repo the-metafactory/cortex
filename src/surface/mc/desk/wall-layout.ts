@@ -52,11 +52,11 @@ export const layoutCommand = z.discriminatedUnion("op", [
 
 const layoutKey = () => crypto.randomUUID().replaceAll("-", "");
 
-export function initialLayout(): WallLayoutDocument {
+export function initialLayout(preset: "operational" | "strategic" = "operational"): WallLayoutDocument {
   const active = layoutKey();
   return {
     version: 1, revision: layoutKey(), active,
-    layouts: [{ id: active, name: "Operational", preset: "operational", panels: layoutPresets().operational }],
+    layouts: [{ id: active, name: preset === "operational" ? "Operational" : "Strategic", preset, panels: layoutPresets()[preset] }],
   };
 }
 
