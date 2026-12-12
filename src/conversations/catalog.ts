@@ -32,6 +32,7 @@ const text = (name: string, label: string, required = true, destination = false)
 export const GRAPH_AUTONOMIES = ["approve", "propose"] as const;
 export const GRAPH_KINDS = ["grilling", "research", "prototype", "task", "build"] as const;
 const choice = (name: string, label: string, options: readonly string[]): FieldSpec => ({ name, label, kind: "text", required: false, options });
+const placement = text("placement", "Placement (public choices, JSON)", false, true);
 const graphAutonomy = choice("autonomy", "Autonomy (approve or propose; empty uses approve)", GRAPH_AUTONOMIES);
 const long = (name: string, label: string, required = false): FieldSpec => ({ name, label, kind: "long", required });
 export const OWNER_BLOCKERS: Record<CreatableType, number> = {
@@ -103,11 +104,11 @@ export const CREATION_CATALOG: Record<CreatableType, CreatableSpec> = {
   "work-brief": { row: "O26", label: "Implementation brief", owner: "Soma work graph", egress: "cloud", fields: [
     text("repository", "Repository", true, true), text("map", "Registered map", true, true), text("parent", "Parent node", true, true),
     text("title", "Title"), text("checkpoint", "Checkpoint"), long("body", "Brief", true),
-    text("budgetTokens", "Budget in tokens"), text("budgetMinutes", "Budget in minutes"), text("budgetInvocations", "Budget in agent invocations", false),
+    text("budgetTokens", "Budget in tokens"), text("budgetMinutes", "Budget in minutes"), text("budgetInvocations", "Budget in agent invocations", false), placement,
     { name: "probes", label: "Probes", kind: "list", required: false }, { name: "dependencies", label: "Blocked by", kind: "list", required: false },
   ], fixed: [{ label: "Autonomy", value: "Filed as a node that needs approval. It is never changed to automatic, and filing starts nothing." }] },
   "work-start": { row: "O27", label: "Implementation start", owner: "Ranger", egress: "cloud", fields: [
-    text("node", "Recorded node", true, true),
+    text("node", "Recorded node", true, true), placement,
   ], fixed: [{ label: "Start", value: "Ranger's own gates apply. It never merges, deploys or sends." }] },
   "work-cancel": { row: "O28", label: "Implementation stop", owner: "Ranger", egress: "cloud", fields: [
     text("node", "Recorded node", true, true), text("generation", "Worker generation", true, true),

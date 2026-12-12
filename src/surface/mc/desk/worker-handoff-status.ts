@@ -1,9 +1,10 @@
+import { readWorkerPlacement } from "../../../common/types/desk-workers";
 import type { Policy } from "../../../conversations/types";
 import type { DeskOptions } from "./compose";
 import { oneLine } from "./actions";
 import { spawnWithStdin, type WriterRunner } from "./create";
 import { repoIsCloud } from "./rank";
-import { WorkerStatusSchema, expandWorkerCommand, lastWorkerJson, workerStateOf, UnknownBuildState, type WorkerStateView } from "./worker-handoff-contract";
+import { WorkerStatusSchema, expandWorkerCommand, lastWorkerJson, placementDigest, workerAnswerMatches, workerStateOf, UnknownBuildState, type WorkerStateView } from "./worker-handoff-contract";
 import type { WorkerRecord } from "./worker-handoff-store";
 
 export interface WorkerStatusDeps {
@@ -28,21 +29,34 @@ export async function readWorkerStatus(deps: WorkerStatusDeps, record: WorkerRec
   if (!argv) return null;
   const run = deps.run ?? spawnWithStdin;
   const timeoutMs = (deps.desk()?.workers?.timeoutSeconds ?? 30) * 1000;
+  const placement = readWorkerPlacement(record.placement);
+  const unavailable = (reason: string): WorkerStatusRead => ({
+    view: unchanged(record, placement === undefined ? reason : "The placement status could not be confirmed."),
+    observed: false,
+  });
+  if (placement === null) return unavailable("Invalid recorded placement.");
   let result;
   try { result = await run(argv, "", timeoutMs); }
   catch (error) {
-    return { view: unchanged(record, `The status command did not finish: ${error instanceof Error ? error.message : String(error)}`), observed: false };
+    return unavailable(`The status command did not finish: ${error instanceof Error ? error.message : String(error)}`);
   }
-  if (result.code !== 0) return { view: unchanged(record, oneLine(result.stderr || result.stdout, `the status command exited with code ${result.code}.`)), observed: false };
-  const answer = WorkerStatusSchema.safeParse(lastWorkerJson(result.stdout));
-  if (!answer.success) return { view: unchanged(record, "The status command answered in a form this build does not read."), observed: false };
+  if (result.code !== 0) return unavailable(oneLine(result.stderr || result.stdout, `the status command exited with code ${result.code}.`));
+  const raw = lastWorkerJson(result.stdout);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return unavailable("The status command did not return an object.");
+  const identity = raw as Record<string, unknown>;
+  if (!workerAnswerMatches(identity, record.node, record.map) ||
+      (identity.placementDigest !== undefined && (!placement || identity.placementDigest !== placementDigest(placement)))) {
+    return unavailable("The status command answered for another worker.");
+  }
+  const answer = WorkerStatusSchema.safeParse(raw);
+  if (!answer.success) return unavailable("The status command answered in a form this build does not read.");
   try {
     const view = workerStateOf(answer.data);
     if (view.state === "prepared" && view.generation === null && record.state !== "prepared") return { view: unchanged(record, "Ranger has not registered a worker row yet. The recorded handoff is unchanged."), observed: false };
     return { view, observed: true };
   } catch (error) {
     if (!(error instanceof UnknownBuildState)) throw error;
-    return { view: unchanged(record, error.message), observed: false };
+    return unavailable(error.message);
   }
 }
 

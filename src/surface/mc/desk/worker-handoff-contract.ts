@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { WorkerState } from "../../../conversations/tools/worker-handoff";
-import { WorkerHandoffOptionsSchema, type WorkerHandoffOptions } from "../../../common/types/desk-workers";
+import { WorkerHandoffOptionsSchema, type WorkerHandoffOptions, type WorkerPlacement } from "../../../common/types/desk-workers";
 import { splitNodeRef } from "./routine-node-command";
 
 export { WorkerHandoffOptionsSchema, type WorkerHandoffOptions };
@@ -20,6 +21,10 @@ export function lastWorkerJson(text: string): unknown {
     if (value !== undefined) return value;
   }
   return undefined;
+}
+
+export function placementDigest({ target, prefer = [], exclude = [] }: WorkerPlacement): string {
+  return createHash("sha256").update(JSON.stringify({ target, prefer, exclude })).digest("hex");
 }
 
 export function workerAnswerMatches(answer: Record<string, unknown>, node: string, map: string): boolean {

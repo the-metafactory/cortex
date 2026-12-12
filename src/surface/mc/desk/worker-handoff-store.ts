@@ -14,6 +14,7 @@ export const WORKER_HANDOFF_SQL = [
   `CREATE TABLE IF NOT EXISTS desk_worker_handoffs (
     node TEXT PRIMARY KEY,
     map TEXT NOT NULL,
+    placement TEXT,
     repository TEXT NOT NULL,
     conversation_id TEXT NOT NULL,
     entry_id TEXT,
@@ -33,6 +34,7 @@ export const WORKER_HANDOFF_SQL = [
 ];
 
 export interface WorkerRecord {
+  placement?: string;
   node: string;
   map: string;
   repository: string;
@@ -52,6 +54,7 @@ export interface WorkerRecord {
 }
 
 interface RawRow {
+  placement: string | null;
   node: string;
   map: string;
   repository: string;
@@ -71,6 +74,7 @@ interface RawRow {
 }
 
 const toRecord = (row: RawRow): WorkerRecord => ({
+  ...(row.placement === null ? {} : { placement: row.placement }),
   node: row.node, map: row.map, repository: row.repository, conversationId: row.conversation_id, entryId: row.entry_id,
   proposalId: row.proposal_id, operationId: row.operation_id, generation: row.generation, state: row.state as WorkerState,
   reason: row.reason, pr: row.pr, result: row.result, url: row.url, prUrl: row.pr_url, startedAt: row.started_at, updatedAt: row.updated_at,
@@ -83,8 +87,8 @@ export function readWorkerRecord(db: Database, node: string): WorkerRecord | nul
 
 export function recordWorkerRecord(db: Database, record: WorkerRecord): void {
   db.query(`INSERT INTO desk_worker_handoffs
-    (node, map, repository, conversation_id, entry_id, proposal_id, operation_id, generation, state, reason, pr, result, url, pr_url, started_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (node, map, repository, conversation_id, entry_id, proposal_id, operation_id, generation, state, reason, pr, result, url, pr_url, started_at, updated_at, placement)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(node) DO UPDATE SET
       map = excluded.map, repository = excluded.repository, conversation_id = excluded.conversation_id, entry_id = excluded.entry_id,
       proposal_id = excluded.proposal_id, operation_id = excluded.operation_id,
@@ -94,7 +98,7 @@ export function recordWorkerRecord(db: Database, record: WorkerRecord): void {
       url = COALESCE(excluded.url, desk_worker_handoffs.url), pr_url = COALESCE(excluded.pr_url, desk_worker_handoffs.pr_url),
       updated_at = excluded.updated_at`)
     .run(record.node, record.map, record.repository, record.conversationId, record.entryId, record.proposalId, record.operationId,
-      record.generation, record.state, record.reason, record.pr, record.result, record.url, record.prUrl, record.startedAt, record.updatedAt);
+      record.generation, record.state, record.reason, record.pr, record.result, record.url, record.prUrl, record.startedAt, record.updatedAt, record.placement ?? null);
 }
 
 export function recordWorkerState(db: Database, node: string, view: WorkerStateView, now: number): WorkerRecord | null {

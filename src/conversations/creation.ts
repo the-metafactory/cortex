@@ -1,3 +1,4 @@
+import { readWorkerPlacement } from "../common/types/desk-workers";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { CREATABLE_TYPES, CREATION_CATALOG, OWNER_BLOCKERS, SUBJECT_FIELDS, UNAVAILABLE_TYPES, isCreatable, type CreatableType, type Egress, type FieldSpec, type FixedTerm } from "./catalog";
@@ -127,10 +128,18 @@ function destinationChanged(type: CreatableType, before: Record<string, string>,
   return CREATION_CATALOG[type].fields.some(f => f.destination && a[f.name] !== b[f.name]);
 }
 
+const needsPlacementConfirmation = ({ type, fields }: Proposal) =>
+  (type === "work-brief" || type === "work-start") && !!fields.placement?.trim();
+
 function onlyKnown(type: CreatableType, fields: Record<string, string>): Record<string, string> {
   const names = new Set(CREATION_CATALOG[type].fields.map(f => f.name));
   const unknown = Object.keys(fields).filter(name => !names.has(name));
   if (unknown.length > 0) throw new ConversationError(400, `${CREATION_CATALOG[type].label} has no field ${unknown.join(", ")}.`);
+  if ((type === "work-brief" || type === "work-start") && fields.placement?.trim()) {
+    const placement = readWorkerPlacement(fields.placement);
+    if (!placement) throw new ConversationError(400, "Invalid placement. Use a public target or auto with optional preferences and exclusions.");
+    return { ...fields, placement: JSON.stringify(placement) };
+  }
   return fields;
 }
 
@@ -335,7 +344,7 @@ export class ConversationCreation {
       const binding = type ? await this.destinationBinding(type, proposal.fields) : null;
       const grant = type ? (await this.grants(actor.principal)).find(g => applies(g, binding, conversationId, actor.principal, type)) : undefined;
       const ready = type && this.capability(type).status === "ready" && missingOf(type, proposal.fields).length === 0;
-      if (grant && ready) {
+      if (grant && ready && !needsPlacementConfirmation(proposal)) {
         await this.host.settled();
         const egress = await this.egressRefusal(conversationId, proposal);
         if (!egress) await this.execute(proposal, { kind: "grant", grantId: grant.grantId, scope: grant.scope }, actor);
@@ -425,6 +434,7 @@ export class ConversationCreation {
   }
 
   private async grant(proposal: Proposal, type: CreatableType, scope: GrantScope, operationId: string, actor: Actor): Promise<boolean> {
+    if (needsPlacementConfirmation(proposal)) return false;
     const grantId = `grant-${sha256(operationId).slice(0, 32)}`;
     const binding = await this.destinationBinding(type, proposal.fields);
     if ((await this.host.creation()).grants[grantId]) return (await this.grants(actor.principal)).some(grant => grant.grantId === grantId && applies(grant, binding, proposal.conversationId, actor.principal, type));

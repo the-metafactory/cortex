@@ -1,13 +1,14 @@
+import { isDeepStrictEqual } from "node:util";
 import type { CreateRequest, CreateResult, OwnerReadback, OwnerWriter } from "../../../conversations/types";
-import { WORKER_ACTIVE, repositoryOf } from "../../../conversations/tools/worker-handoff";
+import { WORKER_ACTIVE, awaitingApproval, repositoryOf } from "../../../conversations/tools/worker-handoff";
 import type { DeskOptions } from "./compose";
-import type { WorkerHandoffOptions } from "../../../common/types/desk-workers";
+import { readWorkerPlacement, supportsPlacement, type WorkerHandoffOptions } from "../../../common/types/desk-workers";
 import { oneLine } from "./actions";
 import { spawnWithStdin, type WriterRunner } from "./create";
 import { ADD_TIMEOUT_MS, graphOperationLabel, graphAnswer, graphBody, graphMarker, graphReadbackById, recordGraphOperation, repositoryRefusal, withBodyFile } from "./graph-conversation-writer";
-import { expandWorkerCommand, lastWorkerJson, parseWorkerJson, workerAnswerMatches } from "./worker-handoff-contract";
+import { expandWorkerCommand, lastWorkerJson, parseWorkerJson, placementDigest, workerAnswerMatches } from "./worker-handoff-contract";
 import { readWorkerRecord, handoffRowFor, recordWorkerRecord, recordWorkerState, readWorkerOperation, pendingWorkerStart, recordWorkerOperation, settleWorkerOperation, type WorkerOperation, type WorkerRecord } from "./worker-handoff-store";
-import { readWorkerStatus } from "./worker-handoff-status";
+import { readWorkerStatus, workerPolicy } from "./worker-handoff-status";
 import { splitNodeRef } from "./routine-node-command";
 
 const NOTHING = "Nothing was started.";
@@ -62,7 +63,8 @@ const workerReadback = (deps: WorkerWriterDeps, accepts: (state: WorkerRecord["s
   if (!saved && found.operationId !== operation.operationId) return null;
   if (saved?.state === "refused") return null;
   if (saved && (saved.request.type !== operation.owner || saved.request.provenance.proposalId !== operation.proposalId || saved.request.provenance.revision !== operation.revision)) return null;
-  const ready = () => !repositoryRefusal(deps.db, found.repository) && (deps.desk()?.workers?.maps.includes(found.map) ?? false);
+  const ready = () => !repositoryRefusal(deps.db, found.repository) && (deps.desk()?.workers?.maps.includes(found.map) ?? false)
+    && (!found.placement || workerPolicy(deps.desk(), found.repository) === "cloud");
   if (!ready()) return null;
   const status = await readWorkerStatus(deps, found);
   if (!status?.observed || !accepts(status.view.state) || !ready()) return null;
@@ -80,20 +82,24 @@ const workerReadback = (deps: WorkerWriterDeps, accepts: (state: WorkerRecord["s
 
 const repositoryIdentity = (repository: string): string => repository.replace(/^github:github\.com\//, "");
 const sameRepository = (actual: string, expected: string): boolean => repositoryIdentity(actual) === repositoryIdentity(expected);
+const placementAllowed = (desk: DeskOptions | undefined, repository: string): boolean =>
+  !!desk?.workers && supportsPlacement(desk.workers) && workerPolicy(desk, repository) === "cloud";
 const briefAllowed = (deps: WorkerWriterDeps, fields: Record<string, string>): boolean =>
   !repositoryRefusal(deps.db, fields.repository ?? "") && (deps.desk()?.workers?.maps.includes(fields.map ?? "") ?? false)
-  && repositoryOf(fields.map ?? "") === fields.repository;
+  && repositoryOf(fields.map ?? "") === fields.repository
+  && (fields.placement === undefined || placementAllowed(deps.desk(), fields.repository));
 
 function rememberBrief(deps: WorkerWriterDeps, saved: WorkerOperation, node: string, url?: string): boolean {
   const existing = readWorkerRecord(deps.db, node);
   const { fields, provenance } = saved.request;
   if (existing) {
-    if (existing.conversationId !== provenance.conversationId || existing.operationId !== saved.operationId || existing.proposalId !== provenance.proposalId) return false;
+    if (existing.placement !== fields.placement || existing.conversationId !== provenance.conversationId || existing.operationId !== saved.operationId || existing.proposalId !== provenance.proposalId) return false;
     settleWorkerOperation(deps.db, saved.operationId, "complete");
     return true;
   }
   const at = (deps.now ?? Date.now)();
   recordWorkerRecord(deps.db, {
+    placement: fields.placement,
     node, map: fields.map ?? "", repository: fields.repository ?? "", conversationId: provenance.conversationId, entryId: provenance.entryId,
     proposalId: provenance.proposalId, operationId: saved.operationId, generation: null, state: "prepared",
     reason: null, pr: null, result: null, url: url ?? null, prUrl: null, startedAt: at, updatedAt: at,
@@ -102,9 +108,13 @@ function rememberBrief(deps: WorkerWriterDeps, saved: WorkerOperation, node: str
   return true;
 }
 
-async function runWorkerCommand(deps: WorkerWriterDeps, argv: string[], timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
+async function runWorkerCommand(deps: WorkerWriterDeps, record: WorkerRecord, argv: string[], timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
   const run = deps.run ?? spawnWithStdin;
-  return await run(argv, "", timeoutMs);
+  try { return await run(argv, "", timeoutMs); }
+  catch (error) {
+    if (!record.placement) throw error;
+    throw new Error("The worker command could not be confirmed. Check the original request before retrying.", { cause: error });
+  }
 }
 
 function briefArgs(brief: Record<string, string>, marker: string, label: string): { head: string[]; tail: string[] } | CreateResult {
@@ -136,7 +146,10 @@ export function workBriefWriter(deps: WorkerWriterDeps): OwnerWriter {
     if (!somaBin) return failed("Soma is not set up on this stack. Nothing was filed.");
     const workers = desk.workers;
     if (!workers) return failed("Implementation handoff is not set up on this stack. Nothing was filed.");
+    const placement = readWorkerPlacement(request.fields.placement);
+    if (placement === null || JSON.stringify(placement) !== request.fields.placement) return failed("Invalid placement. Nothing was filed.");
     const repository = (request.fields.repository ?? "").trim();
+    if (placement && !placementAllowed(desk, repository)) return failed("Placement is not available for this repository. Nothing was filed.");
     const refused = repositoryRefusal(deps.db, repository);
     if (refused) return refused;
     const map = (request.fields.map ?? "").trim();
@@ -146,14 +159,21 @@ export function workBriefWriter(deps: WorkerWriterDeps): OwnerWriter {
     if (!parent || !sameRepository(parent.repo, repository)) return failed("The parent node belongs to another repository than the one named. Nothing was filed.");
     const body = (request.fields.body ?? "").trim();
     if (!body) return failed("Write the brief's scope and acceptance checks. Nothing was filed.");
+    if (/ranger-placement-v1/i.test(body)) return failed("The brief contains a reserved placement marker. Nothing was filed.");
+    const brief = placement ? body + "\n\n<!-- ranger-placement-v1: " + placementDigest(placement) + " -->" : body;
     const marker = graphMarker(request.operationId);
     const args = briefArgs(request.fields, marker, graphOperationLabel(deps.db, request.operationId));
     if ("state" in args) return args;
     if (request.signal.aborted) throw new Error("The conversation stopped waiting before soma was called.");
     const run = deps.run ?? spawnWithStdin;
-    recordWorkerOperation(deps.db, request, null, "filing");
+    if (!recordWorkerOperation(deps.db, request, null, "filing")) {
+      const prior = readWorkerOperation(deps.db, request.operationId)?.request;
+      if (prior?.type !== request.type || !isDeepStrictEqual(prior.fields, request.fields) || !isDeepStrictEqual(prior.provenance, request.provenance)) {
+        return failed("This filing request was already used for a different brief. Check the original request before retrying.");
+      }
+    }
     recordGraphOperation(deps.db, request.operationId, { repository, parent: request.fields.parent ?? null, args: [...args.head, ...args.tail] }, now());
-    const result = await withBodyFile(graphBody(body, request.provenance), file => {
+    const result = await withBodyFile(graphBody(brief, request.provenance), file => {
       request.signal.throwIfAborted();
       if (!briefAllowed(deps, request.fields)) throw new Error("The implementation brief permissions changed before filing. Nothing was filed.");
       return run([somaBin, ...args.head, "--body-file", file, ...args.tail], "", ADD_TIMEOUT_MS);
@@ -194,22 +214,35 @@ export function workStartWriter(deps: WorkerWriterDeps): OwnerWriter {
     if ("state" in ready) return ready;
     const { workers, found } = ready;
     if (!workers.maps.includes(found.map)) return failed(`The recorded map ${found.map} is not configured for implementation work. ${NOTHING}`);
+    const placement = readWorkerPlacement(found.placement);
+    if (placement === null || found.placement !== request.fields.placement) return failed("Placement differs from the recorded brief. Nothing was started.");
+    if (placement && !placementAllowed(deps.desk(), found.repository)) return failed("Placement is not available for this repository. Nothing was started.");
     if (WORKER_ACTIVE.has(found.state)) return created(found);
     if (found.state !== "prepared") return failed("This node already has a completed or failed handoff. Review it in Ranger before authorizing another worker.");
     const pending = pendingWorkerStart(deps.db, found.node);
     if (pending) return { state: "accepted", receipt: "A start request for this node is already recorded. Its outcome is uncertain; check the original request before retrying." };
-    const argv = expandWorkerCommand(workers.start, { ref: found.node, map: found.map });
+    const command = workers.start.slice();
+    const argv = expandWorkerCommand(command, { ref: found.node, map: found.map });
     if (!argv) return failed(`The recorded node ${found.node} cannot be passed to the start command. ${NOTHING}`);
+    if (placement) {
+      argv.push("--placement", JSON.stringify(placement));
+    }
     if (request.signal.aborted) throw new Error("The conversation stopped waiting before Ranger was called.");
     const baseline = await readWorkerStatus(deps, found);
     if (pendingWorkerStart(deps.db, found.node)) return { state: "accepted", receipt: "A start request for this node is already recorded. Check the original request before retrying." };
     const latest = recordedFor(deps, request);
-    if (latest?.state !== "prepared" || repositoryRefusal(deps.db, latest.repository) || !(deps.desk()?.workers?.maps.includes(latest.map) ?? false)) return failed("The recorded node or its permissions changed before the start request. Nothing was started.");
+    const desk = deps.desk();
+    const authorized = desk?.workers;
+    if (latest?.state !== "prepared" || latest.operationId !== found.operationId || latest.placement !== found.placement ||
+        latest.repository !== found.repository || latest.map !== found.map || repositoryRefusal(deps.db, latest.repository) ||
+        !authorized?.maps.includes(latest.map) || (placement && (!placementAllowed(desk, latest.repository) || !isDeepStrictEqual(authorized.start, command)))) {
+      return failed("The recorded node or its permissions changed before the start request. Nothing was started.");
+    }
     request.signal.throwIfAborted();
     const expected = baseline?.observed ? (baseline.view.generation ?? 0) + 1 : null;
     const reserved = recordWorkerOperation(deps.db, { ...request, fields: { ...request.fields, ...(expected === null ? {} : { generation: String(expected) }) } }, found.node, "starting");
     if (!reserved) return { state: "accepted", receipt: "Another request already recorded this start intent. Check the original request before retrying." };
-    const result = await runWorkerCommand(deps, argv, workers.timeoutSeconds * 1000);
+    const result = await runWorkerCommand(deps, found, argv, workers.timeoutSeconds * 1000);
     const answer = lastObject(result.stdout);
     const parts = splitNodeRef(found.node);
     if (answer && !workerAnswerMatches(answer, found.node, found.map)) throw new Error("Ranger answered for another node or map. Check the original request before retrying.");
@@ -220,9 +253,15 @@ export function workStartWriter(deps: WorkerWriterDeps): OwnerWriter {
       if (result.code === 3 && answer?.pid === null || beforeDispatch) settleWorkerOperation(deps.db, request.operationId, "refused");
       else throw new Error("Ranger did not confirm whether work started. Check this request before retrying.");
       const reason = oneLine(result.stderr || result.stdout, "Ranger did not confirm a started worker.");
+      if (placement) return failed(awaitingApproval(reason) ? `Ranger waits for the principal. ${UNCHANGED}` : `Ranger declined the placement request. ${UNCHANGED}`);
       return failed(`${reason.replace(/[.\s]+$/, "")}. ${UNCHANGED}`);
     }
     const generation = integer(answer?.generation);
+    if (placement && (answer?.repo === undefined || answer.nodeId === undefined || answer.root === undefined ||
+        answer.placementDigest !== placementDigest(placement) ||
+        (answer.generation !== undefined && (generation === null || (expected !== null && generation !== expected))))) {
+      throw new Error("Ranger did not confirm the requested placement. Check this request before retrying.");
+    }
     const current = recordedFor(deps, request);
     if (current?.generation !== found.generation || current.state !== found.state) return { state: "accepted", receipt: "Ranger answered the start request, but the recorded worker changed while it waited. Check the original request before retrying." };
     const state = answer?.state === "running" ? "running" : "queued";
@@ -247,10 +286,10 @@ export function workCancelWriter(deps: WorkerWriterDeps): OwnerWriter {
     if (!argv) return failed(`The recorded generation cannot be passed to the stop command. ${NOTHING_CANCELLED}`);
     if (request.signal.aborted) throw new Error("The conversation stopped waiting before Ranger was called.");
     recordWorkerOperation(deps.db, request, found.node, "stopping");
-    const result = await runWorkerCommand(deps, argv, workers.timeoutSeconds * 1000);
+    const result = await runWorkerCommand(deps, found, argv, workers.timeoutSeconds * 1000);
     const answer = lastObject(result.stdout);
     const state = typeof answer?.state === "string" ? answer.state : null;
-    const reason = typeof answer?.reason === "string" && answer.reason.trim() ? answer.reason.trim() : null;
+    const reason = !found.placement && typeof answer?.reason === "string" && answer.reason.trim() ? answer.reason.trim() : null;
     const latest = recordedFor(deps, request);
     if (latest?.generation !== expected) return failed("The recorded worker changed while Ranger was stopping the earlier generation. The earlier stop may have completed; check its status before retrying.");
     if (answer && !workerAnswerMatches(answer, found.node, found.map)) return unconfirmedStop(expected);
@@ -265,6 +304,7 @@ export function workCancelWriter(deps: WorkerWriterDeps): OwnerWriter {
     }
     if (state && STOP_REFUSALS.has(state) && integer(answer?.generation) === expected) {
       settleWorkerOperation(deps.db, request.operationId, "refused");
+      if (found.placement) return failed(`Ranger refused to stop generation ${found.generation}. ${NOTHING_CANCELLED}`);
       return failed(`${reason ?? oneLine(result.stderr || result.stdout, `Ranger refused to stop generation ${found.generation}.`).replace(/[.\s]+$/, "")}. ${NOTHING_CANCELLED}`);
     }
     return unconfirmedStop(expected);

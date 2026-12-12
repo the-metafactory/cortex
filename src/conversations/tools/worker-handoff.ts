@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { WORKER_NODE_REF, WORKER_REPOSITORY_REF } from "../../common/types/desk-workers";
+import { WORKER_NODE_REF, WORKER_REPOSITORY_REF, WorkerPlacementSchema, type WorkerPlacement } from "../../common/types/desk-workers";
 import type { Policy } from "../types";
 import type { ToolDefinition, ToolSession } from "./capabilities";
 import { redactToolText } from "./output";
@@ -33,6 +33,7 @@ const BriefInputSchema = z.object({
   acceptanceChecks: z.array(z.string().trim().min(1).max(600)).min(1).max(12),
   checkpoint: z.string().trim().min(1).max(120).regex(/^[a-z0-9][a-z0-9-]*$/),
   budget: BudgetSchema,
+  placement: WorkerPlacementSchema.optional(),
   probes: z.array(z.string().trim().min(2).max(600)).max(8).optional(),
   blockedBy: z.array(z.string().trim().min(3).max(320)).max(16).optional(),
 }).strict();
@@ -43,6 +44,7 @@ const StatusInputSchema = z.object({ node: z.string().trim().max(320).regex(WORK
 type StatusInput = z.infer<typeof StatusInputSchema>;
 
 export interface WorkerHandoff {
+  placement?: WorkerPlacement;
   node: string;
   map: string;
   policy: Policy;
@@ -98,7 +100,10 @@ const briefBody = (brief: BriefInput): string => [
   `- ${brief.budget.minutes} minutes`,
 ].join("\n");
 
+const placementField = ({ placement }: { placement?: WorkerPlacement }): Record<string, string> => placement ? { placement: JSON.stringify(placement) } : {};
+
 const briefFields = (brief: BriefInput): Record<string, string> => ({
+  ...placementField(brief),
   repository: brief.repository,
   map: brief.map,
   parent: brief.parent,
@@ -141,7 +146,7 @@ async function propose(owner: CreationOwner, session: ToolSession, body: { propo
 export function workerTools(owner: WorkerOwner, creation: CreationOwner): ToolDefinition[] {
   const brief: ToolDefinition = {
     name: "worker_brief", operation: null, input: BriefInputSchema,
-    description: "Prepare a concrete implementation brief and file it as a work-graph node through the owner proposal path: repository, registered map, parent node, scope, acceptance checks, checkpoint, probes and budget. Reuse the proposalId with identical input after a timeout or restart. This never starts work and never changes a node's autonomy; the node is filed as one that needs approval. A scoped standing permission may file it without asking.",
+    description: "Prepare a concrete implementation brief and file it as a work-graph node through the owner proposal path: repository, registered map, parent node, scope, acceptance checks, checkpoint, probes and budget. Optional placement names one public target or auto with ordered prefer and absolute exclude lists. Only auto accepts prefer. Explicit placement needs confirmation for both filing and starting. Reuse the proposalId with identical input after a timeout or restart. This never starts work and never changes a node's autonomy; the node is filed as one that needs approval. A scoped standing permission may file it without asking.",
     run: async (raw, { session, signal }) => {
       try {
         signal.throwIfAborted();
@@ -154,7 +159,7 @@ export function workerTools(owner: WorkerOwner, creation: CreationOwner): ToolDe
   };
   const start: ToolDefinition = {
     name: "worker_start", operation: null, input: NodeInputSchema,
-    description: "Ask to start one exact recorded implementation node that this conversation prepared, on its configured registered map, through Ranger's supported start verb. Starting is its own authority: without a scoped standing permission the principal confirms it, and the answer says awaiting-confirmation. Ranger's own gates decide: dependencies, ownership, pause, lane, provisioning, budget and approvals all apply, and a node it will not run automatically is reported as awaiting approval rather than rewritten. Retries reconcile the recorded handoff instead of starting another worker. Nothing is merged, deployed or sent.",
+    description: "Ask to start one exact recorded implementation node that this conversation prepared, on its configured registered map, through Ranger's supported start verb. Starting preserves any placement confirmed in the brief and requires fresh confirmation for explicit placement. Starting is its own authority: without a scoped standing permission the principal confirms it, and the answer says awaiting-confirmation. Ranger's own gates decide: dependencies, ownership, pause, lane, provisioning, budget and approvals all apply, and a node it will not run automatically is reported as awaiting approval rather than rewritten. Retries reconcile the recorded handoff instead of starting another worker. Nothing is merged, deployed or sent.",
     run: async (raw, { session, signal }) => {
       try {
         signal.throwIfAborted();
@@ -164,7 +169,7 @@ export function workerTools(owner: WorkerOwner, creation: CreationOwner): ToolDe
         const { handoff } = checked;
         if (!owner.maps(session).includes(handoff.map)) return JSON.stringify({ status: "refused", message: `The recorded map is not configured for implementation work on this stack. ${NOTHING}` });
         if (WORKER_ACTIVE.has(handoff.state)) return JSON.stringify({ status: "already-started", state: handoff.state, generation: handoff.generation, node: handoff.node, map: handoff.map, message: "This node already has a recorded worker; nothing new was started." });
-        const answer = await propose(creation, session, { proposalId: input.proposalId, type: "work-start", fields: { node: handoff.node } }, signal);
+        const answer = await propose(creation, session, { proposalId: input.proposalId, type: "work-start", fields: { node: handoff.node, ...placementField(handoff) } }, signal);
         const parsed = JSON.parse(answer) as { status?: string; view?: { operation?: { state?: string; history?: { detail?: string }[] } | null; refusal?: string | null } };
         const reason = parsed.view?.operation?.history?.at(-1)?.detail ?? parsed.view?.refusal ?? "";
         return JSON.stringify({ ...parsed, ...(awaitingApproval(reason) ? { status: "awaiting-approval", message: `${reason} ${NOTHING} The node's autonomy is unchanged.` } : {}) });
