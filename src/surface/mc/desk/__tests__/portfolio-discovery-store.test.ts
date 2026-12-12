@@ -152,9 +152,10 @@ test("missing, malformed or mismatched stored observations fail closed", async (
   ]) {
     using db = fixture();
     await send(db, refresh);
+    const version = discoveryView(db, context).discovery.version;
     db.run(corrupt);
     expect(() => discoveryView(db, context)).toThrow();
-    await expect(send(db, refresh, crypto.randomUUID(), "a".repeat(64))).rejects.toThrow();
+    await expect(send(db, refresh, crypto.randomUUID(), version)).rejects.toThrow();
   }
 });
 
@@ -195,4 +196,13 @@ test("a continuation cannot replace a newer revision committed during the source
   expect(await send(db, { ...refresh, more: true }, undefined, version, concurrent)).toEqual({ error: "conflict" });
   expect(discoveryView(db, context).work).toEqual([expect.objectContaining({ title: "Issue 3" })]);
   expect(db.query("SELECT COUNT(*) AS n FROM desk_portfolio_actions").get()).toEqual({ n: 2 });
+});
+
+test("a stale operation conflicts before loading observations, while reads validate them", async () => {
+  using db = fixture();
+  const version = discoveryView(db, context).discovery.version;
+  await send(db, refresh);
+  db.run("DELETE FROM desk_portfolio_observations");
+  expect(await send(db, refresh, undefined, version)).toEqual({ error: "conflict" });
+  expect(() => discoveryView(db, context)).toThrow("Incomplete discovery observations");
 });

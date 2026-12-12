@@ -35,8 +35,7 @@ function derive(context: Context, state: DiscoveryState, version: string): View 
   return { work, discovery: { version, rules, overrides, decisions, ...derived } };
 }
 
-function current(db: Database, context: Context) {
-  const head = authority(db, context);
+function current(db: Database, context: Context, head = authority(db, context)) {
   const { state, revoked } = readDiscovery(db, head.scope, head.access);
   return { ...head, state, revoked, view: () => derive(context, state, head.version) };
 }
@@ -91,20 +90,19 @@ export async function submitDiscovery(db: Database, context: Context, input: Por
   const { expectedVersion, action } = checked.data;
   const operation = JSON.stringify(checked.data);
   const before = db.transaction(() => {
-    const snapshot = current(db, context);
-    return replay(db, snapshot.scope, requestId, operation, snapshot.view) ?? snapshot;
+    const head = authority(db, context);
+    const prior = replay(db, head.scope, requestId, operation, () => current(db, context, head).view());
+    if (prior) return prior;
+    if (expectedVersion !== head.version) return { error: "conflict" } as const;
+    return current(db, context, head);
   }).deferred();
   if (!("state" in before)) return before;
-  if (expectedVersion !== before.version) return { error: "conflict" };
 
   const pages: DiscoveryPage[] = [];
   if (action.kind === "refresh") {
     const sources = action.desk ? [...action.repositories, "desk"] : action.repositories;
     if (sources.some(source => !before.access.get(source))) return { error: "forbidden" };
-    const pending = sources.map(source => {
-      const page = action.more && before.state.sources.find(row => row.source === source);
-      return page ? { ...page, rows: [] } : undefined;
-    });
+    const pending = sources.map(source => action.more ? before.state.sources.find(row => row.source === source) : undefined);
     if (action.more && pending.some(page => !page?.cursor)) return { error: "invalid" };
     const results = await Promise.all(sources.map((source, i) => loadDiscoveryPage(db, context.desk, source, at, run, pending[i])));
     for (const page of results) {

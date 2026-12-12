@@ -68,7 +68,7 @@ const bounded: GraphRepositoryRunner = (argv, timeout) =>
   runCommand(argv, timeout, undefined, undefined, true, { maxOutputBytes: 2 * 1024 * 1024 });
 
 export async function loadDiscoveryPage(db: Database, desk: DeskOptions, source: string, observedAt: number,
-  run: GraphRepositoryRunner = bounded, previous?: DiscoveryPage): Promise<DiscoveryPage | undefined> {
+  run: GraphRepositoryRunner = bounded, previous?: Pick<DiscoveryPage, "source" | "stamp" | "partial" | "cursor">): Promise<DiscoveryPage | undefined> {
   const stamp = discoveryStamp(db, desk, source);
   if (!stamp || (previous && (previous.source !== source || previous.stamp !== stamp || !previous.cursor))) return;
   try {
@@ -84,7 +84,7 @@ export async function loadDiscoveryPage(db: Database, desk: DeskOptions, source:
     if (nameWithOwner !== repo) return;
     const { endCursor, hasNextPage } = issues.pageInfo;
     if (hasNextPage && (!endCursor || endCursor === previous?.cursor)) return;
-    const rows = new Map(previous?.rows.map(item => [item.key, item]));
+    const rows = new Map<string, DiscoveryPage["rows"][number]>();
     let partial = previous?.partial ?? false;
     for (const item of issues.nodes) {
       const key = String(item.number);

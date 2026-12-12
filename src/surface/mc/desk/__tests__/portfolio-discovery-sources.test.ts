@@ -32,7 +32,7 @@ test("one scoped metadata read per page, opaque continuation and overlap by issu
     calls.push(argv);
     return argv.includes("after=more")
       ? page([{ ...issue(1), state: "CLOSED" }, { ...issue(2), parent: { number: 1, repository: { nameWithOwner: "example/media" } } }])
-      : page([issue(1)], "more");
+      : page([issue(1), issue(3)], "more");
   };
   const first = await loadDiscoveryPage(db, desk, ref, 50, run);
   expect(first?.cursor).toBe("more");
