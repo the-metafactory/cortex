@@ -9,6 +9,13 @@ import { exerciseWallSnapshot } from "../testing/wall-snapshot-scenario";
 
 test("Wall snapshots and change frames follow live display authority", exerciseWallSnapshot, 10000);
 
+test("a rejected registration fails before the pairing endpoint is called", async () => {
+  using rig = wallRig();
+  const profile = { displayId: "hall", name: "Hall", audience: "office", ceiling: "office" } as const;
+  await rig.registerAndPair(profile);
+  await expect(rig.registerAndPair(profile)).rejects.toThrow("Wall registration failed");
+});
+
 test("live updates only rebuild the matching principal's Personal projection", async () => {
   let reads = 0;
   let title = "Before";
@@ -21,12 +28,7 @@ test("live updates only rebuild the matching principal's Personal projection", a
   }));
   const { host, port } = new URL(rig.origin);
   const listen = async (audience: "public" | "personal" | "office") => {
-    const response = await fetch(rig.day + wallRoutes.displays, {
-      method: "POST", headers: { ...rig.otp(), "content-type": "application/json" },
-      body: JSON.stringify({ op: "register", displayId: audience, name: audience, ceiling: audience, audience }),
-    });
-    const { challenge } = await response.json() as { challenge: string };
-    const cookie = await rig.pair(challenge);
+    const cookie = await rig.registerAndPair({ displayId: audience, name: audience, ceiling: audience, audience });
     const client = connectWebSocket("ws://127.0.0.1:" + port + wallRoutes.changes, { host, cookie, origin: rig.origin });
     expect(await client.opened()).toBe(true);
     return client;
