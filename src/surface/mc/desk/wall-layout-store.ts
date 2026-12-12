@@ -60,9 +60,10 @@ export class WallLayoutStore {
     if (!parsed.success) return { status: 400 };
     const command: WallLayoutRequest = parsed.data;
     const { displayId } = command;
-    const outcome = this.db.transaction((): Result => {
+    const operation = this.db.transaction((writing: boolean): Result | null => {
       if (!authorized(displayId)) return { status: 403 };
       const row = this.row(displayId);
+      if (!row && !writing) return null;
       const current = row ? decode(row) : initialLayout();
       if (!current) return { status: 422 };
       const reply = (document: WallLayoutDocument, changed = false): Result => ({
@@ -80,7 +81,10 @@ export class WallLayoutStore {
       if (!authorized(displayId)) return { status: 403 };
       this.put(displayId, next, command.requestId, fingerprint);
       return reply(next, true);
-    }).immediate();
+    });
+    const existing = command.op === "read" ? operation.deferred(false) : null;
+    const outcome = existing ?? operation.immediate(true);
+    if (!outcome) return { status: 503 };
     if (outcome.status === 200 && outcome.changed) this.events.dispatchEvent(new Event(displayId));
     return outcome;
   }

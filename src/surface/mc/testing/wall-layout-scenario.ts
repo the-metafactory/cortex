@@ -40,21 +40,28 @@ export async function exerciseWallLayouts() {
   const create = save({ ...document, active: morning.id, layouts: [...document.layouts, morning] });
   const first = (await success(create)).document;
   assert.notEqual(first.active, morning.id);
-  const update = save({
-    ...first, layouts: first.layouts.map(row => row.id === first.active ? { ...row, panels: row.panels.slice(1) } : row),
-  });
+  const savedMorning = { ...morning, id: first.active };
+  const originalLayouts = [...document.layouts, savedMorning];
+  assert.deepEqual(first.layouts, originalLayouts);
+  const editedPanels = presets.overview.filter(panel => panel.id !== "needs-you");
+  assert.equal(editedPanels.length, presets.overview.length - 1);
+  const editedLayouts = [...document.layouts, { ...savedMorning, panels: editedPanels }];
+  const update = save({ ...first, layouts: editedLayouts });
   assert.equal((await post(listener + wallRoutes.layouts, update, { ...wall, cookie })).status, 404);
   assert.equal((await post(rig.day + wallRoutes.layouts, update, { ...rig.otp(), cookie })).status, 403);
   const second = (await success(update)).document;
   assert.notEqual(second.revision, first.revision);
+  const expected = { ...first, revision: second.revision, layouts: editedLayouts };
+  assert.deepEqual(second, expected);
   assert.equal((await request(save(first))).status, 409);
   rig.restart();
-  assert.deepEqual((await success(update)).document, second);
-  assert.deepEqual((await success(read)).document, second);
-  const active = second.layouts.find(row => row.id === second.active);
-  assert.ok(active);
-  const reset = await success(save({ ...second, layouts: [{ ...active, panels: presets[active.preset] }] }));
-  assert.deepEqual(reset.document.layouts, [{ ...morning, id: active.id }]);
+  assert.deepEqual((await success(read)).document, expected);
+  assert.deepEqual((await success(update)).document, expected);
+  const reset = await success(save({ ...expected, layouts: originalLayouts }));
+  assert.notEqual(reset.document.revision, expected.revision);
+  const restored = { ...first, revision: reset.document.revision, layouts: originalLayouts };
+  assert.deepEqual(reset.document, restored);
+  assert.deepEqual((await success(read)).document, restored);
   assert.equal((await manage({ op: "revoke", displayId })).status, 200);
   assert.equal((await request(update)).status, 403);
   assert.equal((await request(save(reset.document))).status, 403);

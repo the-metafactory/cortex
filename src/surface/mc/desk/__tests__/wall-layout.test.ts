@@ -6,6 +6,7 @@ import { Database } from "bun:sqlite";
 import { WALL_PANEL_IDS } from "../../../../desk-api/wire/wall-layout";
 import type { WallLayoutDocument, WallPanelId } from "../../../../desk-api";
 import { initialLayout, layoutCommand, layoutPresets } from "../wall-layout";
+import { WallLayoutStore } from "../wall-layout-store";
 import { WallRegistry } from "../wall-registry";
 
 const displayId = "screen";
@@ -175,4 +176,40 @@ test("an interrupted writer cannot expose partial settings or break the committe
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("existing layouts read a committed snapshot while another connection holds the writer lock", () => {
+  const directory = mkdtempSync(join(tmpdir(), "wall-lock-"));
+  try {
+    const path = join(directory, "wall.db");
+    using db = new Database(path);
+    db.run("PRAGMA busy_timeout=0");
+    const { registry, document } = open(db);
+    const current = document();
+    using writer = new Database(path);
+    const other = new WallRegistry(writer, []);
+    writer.run("BEGIN IMMEDIATE");
+    try {
+      writer.run("UPDATE wall_layouts SET payload='uncommitted'");
+      expect(document()).toEqual(current);
+    } finally {
+      writer.run("ROLLBACK");
+    }
+    const updated = structuredClone(current);
+    updated.layouts[0]!.name = "Other writer";
+    expect(other.manageLayouts(save(updated)).status).toBe(200);
+    expect(registry.manageLayouts(save(current)).status).toBe(409);
+    expect(document().layouts).toEqual(updated.layouts);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("missing layout initialization rechecks authorization in the write transaction", () => {
+  using db = new Database(":memory:");
+  open(db);
+  const store = new WallLayoutStore(db);
+  let checks = 0;
+  expect(store.manage(read, () => ++checks === 1).status).toBe(403);
+  expect(db.query("SELECT * FROM wall_layouts").all()).toEqual([]);
 });
