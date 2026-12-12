@@ -60,7 +60,14 @@ async function until<T>(
       const value = await read();
       if (value !== undefined && value !== false) return value;
     } catch (error) {
-      failureKind = error instanceof Error ? error.name : "unknown error";
+      if (error instanceof DOMException && error.name === "TimeoutError") {
+        failureKind = error.name;
+      } else if (error instanceof Error && "code" in error &&
+          ["ECONNREFUSED", "CONNECTION_REFUSED", "CONNECTION_TIMEOUT", "404"].includes(String(error.code))) {
+        failureKind = String(error.code);
+      } else {
+        throw error;
+      }
     }
     await Bun.sleep(40);
   } while (performance.now() < deadline);
@@ -152,7 +159,7 @@ writeConfig(config, {
 writeConfig(spec, { name: "process-proof", argv: [process.execPath, "--no-env-file", child, launches, release, exits], cwd: root, timeout_ms: 16_000, env: [] });
 
 async function snapshot() {
-  const response = await fetch(route, { signal: AbortSignal.timeout(1_000) });
+  const response = await fetch(route, { signal: AbortSignal.timeout(4_000) });
   assert.equal(response.status, 200);
   const body = await response.json() as LiveWorkSnapshot;
   assert(!JSON.stringify(body).includes("process-proof"));
@@ -196,7 +203,7 @@ try {
   const sovereignty: Envelope["sovereignty"] = { classification: "local", data_residency: "NZ", max_hop: 0, frontier_ok: false, model_class: "any" };
   async function fire() {
     const envelope: Envelope = {
-      id: crypto.randomUUID(), timestamp: new Date().toISOString(), source: `${principal}.reflex.activation`,
+      id: crypto.randomUUID(), timestamp: new Date().toISOString(), source: `${principal}.${stack}.reflex`,
       type: "reflex.activation.fired", correlation_id: correlation, sovereignty,
       payload: { target, decision_id: decision, idempotency_key: decision, payload: {} },
       extensions: { decision_id: decision, actor: { type: "system", id: "local-proof" } },
