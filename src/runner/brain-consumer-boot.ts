@@ -470,7 +470,7 @@ export function wireBrainConsumers(
 
       const baseConsumerOpts = {
         agent: consumerAgent,
-        source: opts.systemEventSource,
+        source: { ...opts.systemEventSource, agent: opts.stack, instance: "cortex" },
         runtime: opts.runtime,
         ...(personaText !== undefined && { persona: personaText }),
         ...(opts.surfacePrincipalGate !== undefined && {

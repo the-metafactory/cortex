@@ -816,6 +816,8 @@ export interface SystemBusProcessOpts {
   source: SystemEventSource;
   /** `started` (run spawned), `completed` (exit 0), `failed` (non-zero / spawn error / timeout / misconfig). */
   outcome: "started" | "completed" | "failed";
+  runId?: string;
+  spawned?: false;
   /** The process spec name that ran (from the trusted `target.process`). */
   process: string;
   /** Reflex Decision id carried on the activation (provenance), when present. */
@@ -844,6 +846,8 @@ export function createSystemBusProcessEvent(
     payload: {
       outcome: opts.outcome,
       process: opts.process,
+      ...(opts.runId !== undefined && { run_id: opts.runId }),
+      ...(opts.spawned === false && { spawned: false }),
       ...(opts.decisionId !== undefined && { decision_id: opts.decisionId }),
       ...(opts.reason !== undefined && { reason: opts.reason }),
       ...(opts.startedAt !== undefined && { started_at: opts.startedAt.toISOString() }),

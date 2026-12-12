@@ -116,11 +116,31 @@ export class NatsLink {
 
   private readonly statusLoop: Promise<void>;
   private closed = false;
+  private connected = true;
+  private readonly connectionListeners = new Set<(connected: boolean) => void>();
 
   private constructor(raw: NatsConnection, name: string) {
     this.raw = raw;
     this.name = name;
     this.statusLoop = this.consumeStatusEvents();
+  }
+
+  watchConnection(listener: (connected: boolean) => void): () => void {
+    listener(this.connected && !this.closed);
+    this.connectionListeners.add(listener);
+    return () => { this.connectionListeners.delete(listener); };
+  }
+
+  private setConnected(connected: boolean): void {
+    if (this.connected === connected) return;
+    this.connected = connected;
+    for (const listener of this.connectionListeners) {
+      try {
+        listener(connected);
+      } catch (error) {
+        console.error("nats-connection: connection observer failed", error instanceof Error ? error.name : typeof error);
+      }
+    }
   }
 
   /**
@@ -245,6 +265,7 @@ export class NatsLink {
   ): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.setConnected(false);
     try {
       await Promise.race([
         this.raw.drain(),
@@ -296,6 +317,7 @@ export class NatsLink {
         if (this.closed) return;
         switch (status.type) {
           case Events.Disconnect:
+            this.setConnected(false);
             console.warn(
               `nats-connection: "${this.name}" disconnected from ${stringifyStatusData(status.data)}`,
             );
@@ -304,6 +326,7 @@ export class NatsLink {
             console.info(`nats-connection: "${this.name}" reconnecting`);
             break;
           case Events.Reconnect:
+            this.setConnected(true);
             console.info(
               `nats-connection: "${this.name}" reconnected to ${stringifyStatusData(status.data)}`,
             );
@@ -331,6 +354,8 @@ export class NatsLink {
           err instanceof Error ? err.message : err,
         );
       }
+    } finally {
+      this.setConnected(false);
     }
   }
 }

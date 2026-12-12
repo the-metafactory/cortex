@@ -24,13 +24,13 @@ interface TerminalRun {
   correlation_id: string;
 }
 
-const DISPATCH_TERMINAL = {
+export const DISPATCH_TERMINAL = {
   "dispatch.task.completed": { outcome: "succeeded", endedAt: "completed_at" },
   "dispatch.task.failed": { outcome: "failed", endedAt: "failed_at" },
   "dispatch.task.aborted": { outcome: "cancelled", endedAt: "aborted_at" },
 } as const;
 
-const PROCESS_TYPE = "system.bus.process";
+export const PROCESS_TYPE = "system.bus.process";
 
 const PROCESS_OUTCOME: Record<string, RunOutcome> = {
   completed: "succeeded",
@@ -68,7 +68,7 @@ export function createRunLedgerFunnel(options: RunLedgerFunnelOptions): SurfaceA
     const mapping = DISPATCH_TERMINAL[envelope.type as keyof typeof DISPATCH_TERMINAL];
     const taskId = requiredString(envelope.payload, "task_id");
     return {
-      run_id: taskId,
+      run_id: optionalString(envelope.payload, "run_id") ?? taskId,
       ran: { kind: "dispatch", ref: requiredString(envelope.payload, "agent_id") },
       outcome: mapping.outcome,
       started_at: requiredString(envelope.payload, "started_at"),
@@ -79,7 +79,7 @@ export function createRunLedgerFunnel(options: RunLedgerFunnelOptions): SurfaceA
 
   const processRun = (envelope: Envelope, outcome: RunOutcome): TerminalRun => {
     const activationCorrelation = optionalString(envelope.payload, "correlation_id") ?? envelope.correlation_id;
-    const runId = envelope.id;
+    const runId = optionalString(envelope.payload, "run_id") ?? envelope.id;
     return {
       run_id: runId,
       ran: { kind: "job", ref: requiredString(envelope.payload, "process") },

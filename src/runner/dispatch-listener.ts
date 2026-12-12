@@ -2378,8 +2378,9 @@ async function handleDispatchEnvelope(
     receivingAgentId !== undefined
       ? agentRuntimesById?.get(receivingAgentId)
       : undefined;
+  const lifecycleSource = stack ? { ...source, agent: stack, instance: "cortex" } : source;
   const harnessResolver = new DefaultHarnessResolver({
-    source,
+    source: lifecycleSource,
     ccSessionFactory,
     agentTeamFactory,
     ...(inferenceRegistry !== undefined && { inferenceRegistry }),
@@ -2420,6 +2421,7 @@ async function handleDispatchEnvelope(
   // dispatch source carried no `response_routing` (bus-peer / Offer): the
   // envelope passes through verbatim, exactly as before this change.
   const responseRouting = payload.response_routing;
+  const runId = crypto.randomUUID();
   let firstYield = true;
   try {
     for await (const env of harness.dispatch(req)) {
@@ -2430,7 +2432,10 @@ async function handleDispatchEnvelope(
         // `started` got all the way through to a live CC session.
         trace(traceDispatch, runtime, source, "started", "info", traceCtx);
       }
-      await runtime.publish(echoResponseRouting(env, responseRouting));
+      const lifecycle = env.type.startsWith("dispatch.task.")
+        ? { ...env, payload: { ...env.payload, run_id: runId } }
+        : env;
+      await runtime.publish(echoResponseRouting(lifecycle, responseRouting));
     }
   } finally {
     // R26 P1 (cortex#1371) — release the in-flight admission lease when the

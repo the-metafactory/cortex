@@ -221,10 +221,14 @@ describe("run-ledger funnel: process runs", () => {
         expect(threw).toBe(mode === "spawn-error" || (!detach && mode !== "success"));
         await terminalDelivery;
         expect(visibility).toHaveLength(2);
+        expect(visibility[0]?.payload.outcome).toBe("started");
+        expect(visibility[0]?.payload.spawned).toBe(mode === "spawn-error" ? false : undefined);
+        expect(visibility[1]?.payload.run_id).toBe(visibility[0]?.payload.run_id);
         expect(published).toHaveLength(1);
         const finished = published[0]!.envelope;
         expect(finished.payload).toMatchObject({
           ran: { kind: "job", ref: "example-process" },
+          run_id: visibility[0]?.payload.run_id,
           outcome: mode === "success" ? "succeeded" : "failed",
           started_at: visibility[0]!.payload.started_at,
           ended_at: visibility[1]!.timestamp,

@@ -286,6 +286,11 @@ export interface MyelinRuntime {
    * equivalent to a `null` return.
    */
   subscribe?(pattern: string): Promise<MyelinSubscriber | null>;
+  observeLocal?(
+    patterns: readonly string[],
+    observe: EnvelopeHandler,
+    onConnection: (connected: boolean) => void,
+  ): Promise<{ stop(): Promise<void> } | null>;
   /**
    * Resolve a narrow provisioning capability against the underlying
    * link, or `null` when the runtime is disabled (no NATS configured
@@ -2203,6 +2208,36 @@ export async function startMyelinRuntime(
     return sub;
   };
 
+  const observeLocal = async (
+    patterns: readonly string[],
+    observe: EnvelopeHandler,
+    onConnection: (connected: boolean) => void,
+  ): Promise<{ stop(): Promise<void> } | null> => {
+    if (stopped || patterns.some(pattern => !pattern.startsWith(`local.${myPrincipal}.`))) return null;
+    const observers: MyelinSubscriber[] = [];
+    try {
+      for (const pattern of patterns) {
+        const subscriber = MyelinSubscriber.start(link, {
+          pattern, onEnvelope: (envelope, subject) => { observe(envelope, subject, primary.linkId); },
+        });
+        observers.push(subscriber);
+        subscribers.push(subscriber);
+      }
+      await Promise.all(observers.map(observer => observer.ready));
+      const unwatch = link.watchConnection(onConnection);
+      return {
+        stop: async () => {
+          unwatch();
+          await Promise.all(observers.map(observer => observer.stop()));
+        },
+      };
+    } catch (error) {
+      console.error("myelin-runtime: local observer could not subscribe", error);
+      await Promise.all(observers.map(observer => observer.stop()));
+      return null;
+    }
+  };
+
   // cortex#338 — expose the live JetStreamManager so the boot path can
   // provision streams + per-agent durables before `ReviewConsumer.start`
   // binds to them. Cached on first call so the boot path doesn't pay a
@@ -2239,6 +2274,7 @@ export async function startMyelinRuntime(
     publishDurable: publishDurableEnabled,
     subscribePull: subscribePullEnabled,
     subscribe: subscribePushEnabled,
+    observeLocal,
     jetstreamManager: jetstreamManagerEnabled,
     ledgerStream: async () => createLedgerStream(primaryJetstreamClient(), await jetstreamManagerEnabled()),
     kvBucket: kvBucketEnabled,

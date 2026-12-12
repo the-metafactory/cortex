@@ -19,6 +19,9 @@
 // override still lands before any Discord client connects.
 
 import { resolveStudio } from "./surface/mc/desk/studio/config";
+import { readThinking } from "./surface/mc/desk/studio/thinking";
+import { createBackgroundLiveWork } from "./surface/mc/desk/live-work-background";
+import { createLiveWorkIdentity } from "./surface/mc/desk/live-work-identity";
 import { DiscordConversations } from "./conversations/discord";
 import { openConversationHost, type HostStatus } from "./conversations/host";
 import { piAgentDir, piToolSummary, piTurns, resolvePiSettings } from "./conversations/pi";
@@ -4127,7 +4130,7 @@ export async function startCortex(
         : join(homedir(), ".config", "cortex", "processes"));
     handlers.process = createProcessRunner({
       runtime,
-      source: systemEventSource,
+      source: { ...systemEventSource, agent: derivedStack.stack, instance: "cortex" },
       processesDir,
     });
     reflexActivationListener = new ReflexActivationListener({
@@ -4817,6 +4820,7 @@ export async function startCortex(
   // boot) and its schema block was dropped in #882, so there is no longer an
   // `api.enabled` to nudge off — `mc:` is the only embedded-dashboard path.
   let mcHandle: MissionControlHandle | null = null;
+  let backgroundLiveWork: ReturnType<typeof createBackgroundLiveWork> | undefined;
   let conversationStatus: HostStatus | null = null;
   let mcDb: BunDatabase | null = null;
   // G-1114.B.4 — mutable holder threaded into the MC server as a lazy getter so
@@ -4967,6 +4971,11 @@ export async function startCortex(
       if (resolvedDispatch && resolvedDispatch.unknown.length > 0) {
         for (const unknown of resolvedDispatch.unknown) console.warn(`cortex: ${unknownDispatchAgentError(unknown)}; the Desk does not offer it as a hand-off target`);
       }
+      const rangerCli = {
+        bin: config.mc.desk.ranger.bin ? expandTilde(config.mc.desk.ranger.bin) : "",
+        config: config.mc.desk.ranger.config ? expandTilde(config.mc.desk.ranger.config) : "",
+      };
+      const studio = config.mc.desk.studio ? resolveStudio(config.mc.desk.studio, expandTilde) : undefined;
       mcHandle = await startMissionControl({
         conversations: conversationAccess,
         ...(config.nats
@@ -5009,14 +5018,11 @@ export async function startCortex(
           myDay: config.mc.desk.myDay,
           mirror: config.mc.desk.mirror,
           rangerUrl: config.mc.desk.ranger.url,
-          rangerCli: {
-            bin: config.mc.desk.ranger.bin ? expandTilde(config.mc.desk.ranger.bin) : "",
-            config: config.mc.desk.ranger.config ? expandTilde(config.mc.desk.ranger.config) : "",
-          },
+          rangerCli,
           somaBin: config.mc.desk.soma.bin ? expandTilde(config.mc.desk.soma.bin) : "",
           areas: trackAreaPolicies(config.mc.desk.areas),
           conversationProjects: config.mc.desk.conversations?.tools?.projects,
-          ...(config.mc.desk.studio ? { studio: resolveStudio(config.mc.desk.studio, expandTilde) } : {}),
+          ...(studio ? { studio } : {}),
           sources: config.mc.desk.sources,
           ask: config.mc.desk.ask,
           ...(config.mc.desk.routines ? { routines: config.mc.desk.routines } : {}),
@@ -5125,6 +5131,30 @@ export async function startCortex(
         catch (error) { console.error(`cortex: desk fence notifier was not attached: ${error instanceof Error ? error.message : String(error)}`); }
       }
       mcDb = mcHandle.db;
+      const liveWorkPrincipal = mcHandle.liveWorkFeedPrincipal;
+      const liveWorkProjection = liveWorkPrincipal ? mcHandle.liveWorkForPrincipal(liveWorkPrincipal) : undefined;
+      if (config.mc.desk.enabled && liveWorkPrincipal && liveWorkProjection) {
+        try {
+          backgroundLiveWork = createBackgroundLiveWork({
+            principal: liveWorkPrincipal,
+            busPrincipal: principalId,
+            stack: derivedStack.stack,
+            projection: liveWorkProjection,
+            identity: createLiveWorkIdentity(mcDb, liveWorkPrincipal),
+            runtime,
+            ...(studio && rangerCli.bin ? { readStudio: () => readThinking(studio.dir, rangerCli) } : {}),
+          });
+          await backgroundLiveWork.start();
+        } catch (error) {
+          console.error("cortex: Background Live work could not start", error instanceof Error ? error.name : typeof error);
+          try {
+            await backgroundLiveWork?.stop();
+          } catch (stopError) {
+            console.error("cortex: Background Live work cleanup failed", stopError instanceof Error ? stopError.name : typeof stopError);
+          }
+          backgroundLiveWork = undefined;
+        }
+      }
       // #1044 — headless mode binds no port (`mcHandle.port === null`); log the
       // producer-only state honestly instead of an unreachable localhost URL.
       if (mcHandle.port !== null) {
@@ -6404,6 +6434,7 @@ export async function startCortex(
       "agent-presence registry stop",
       "cockpit refresh loop stop",
       "vigil stop",
+      "background Live work stop",
       "mc embed stop",
       "conversation host close",
       "github webhook receiver stop",
@@ -6534,6 +6565,7 @@ export async function startCortex(
       await completeAsync("cockpit refresh loop stop", cockpitLoop?.stop());
       await completeAsync("vigil stop", vigilHandle?.stop());
       await completeAsync("ledger archive stop", ledgerArchive?.stop());
+      await completeAsync("background Live work stop", backgroundLiveWork?.stop());
       await completeAsync("mc embed stop", mcHandle?.stop());
       conversationDiscord?.stop();
       await completeAsync("conversation host close", conversationStatus?.state === "ready" ? conversationStatus.host.close() : undefined);
