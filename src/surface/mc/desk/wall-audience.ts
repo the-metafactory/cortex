@@ -36,7 +36,7 @@ const authority = z.discriminatedUnion("kind", [
   }),
 ]);
 
-function permittedAudience(serverAuthority: unknown, now: number): Audience | null {
+export function permittedAudience(serverAuthority: unknown, now: number): Audience | null {
   const parsed = authority.safeParse(ownFields(serverAuthority));
   if (!parsed.success || !timestamp.safeParse(now).success) return null;
   const display = parsed.data;
