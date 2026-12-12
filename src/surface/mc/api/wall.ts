@@ -1,17 +1,20 @@
 import { z } from "zod";
 import type { Database } from "bun:sqlite";
-import { wallCommand, wallConfig, WallRegistry } from "../desk/wall-registry";
+import { credentialPattern, wallCommand, wallConfig, WallRegistry } from "../desk/wall-registry";
 import { stackPrincipalOf } from "./desk-connections";
 import type { MutationGuardContext } from "./mutation-guard";
 
 const base = "/api/desk/wall/v1";
 export const displaysPath = base + "/displays";
 const cookieName = "__Host-cortex-wall";
+const displayCookie = new RegExp(`^${cookieName}=(${credentialPattern})$`);
+const cookieAssignment = new RegExp(`(?:^|[;,]\\s*)${cookieName}\\s*=`);
+const embeddedCredential = new RegExp(`(?:^|[^\\w-])${credentialPattern}(?![\\w-])`);
 const pairing = z.strictObject({ challenge: z.string().regex(/^[\w-]{22}$/) });
 const headers = {
   "Cache-Control": "no-store",
   "Cross-Origin-Resource-Policy": "same-origin",
-  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  "Content-Security-Policy": "default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
 };
@@ -19,9 +22,8 @@ const denied = (status = 403) => new Response(null, { status, headers });
 
 export function displayRequest(req: Request, enabled: boolean, shell: boolean) {
   const cookie = req.headers.get("cookie") ?? "";
-  const credential = /(?:^|[^\w-])wall1_[\w-]{43}(?![\w-])/;
-  if (/(?:^|[;,]\s*)__Host-cortex-wall\s*=/.test(cookie) || credential.test(cookie) ||
-      credential.test(req.headers.get("authorization") ?? "")) return true;
+  if (cookieAssignment.test(cookie) || embeddedCredential.test(cookie) ||
+      embeddedCredential.test(req.headers.get("authorization") ?? "")) return true;
   const site = req.headers.get("sec-fetch-site");
   if (enabled && (site === "cross-site" || site === "same-site")) {
     const link = shell && req.method === "GET" && req.headers.get("sec-fetch-dest") === "document" &&
@@ -68,7 +70,7 @@ async function present(req: Request, host: string, registry: WallRegistry) {
       req.headers.has("cf-access-jwt-assertion") || req.headers.has("cf-access-authenticated-user-email") ||
       (origin !== null && origin !== "http://" + host) || (site !== null && site !== "none" && site !== "same-origin")) return denied();
   const cookie = req.headers.get("cookie");
-  const credential = cookie?.match(/^__Host-cortex-wall=(wall1_[\w-]{43})$/)?.[1];
+  const credential = cookie?.match(displayCookie)?.[1];
   if (cookie !== null && !credential) return denied(401);
   if (url.pathname === base + "/pair" && req.method === "POST") {
     if (!origin) return denied();
@@ -88,11 +90,18 @@ async function present(req: Request, host: string, registry: WallRegistry) {
 
 export function startWall(db: Database, config: z.input<typeof wallConfig>) {
   const { port, displays } = wallConfig.parse(config);
-  const registry = new WallRegistry(db, displays);
+  let registry: WallRegistry;
   const listener = Bun.serve({
-    port, hostname: "127.0.0.1", maxRequestBodySize: 4096, development: false,
+    port, hostname: "127.0.0.1", maxRequestBodySize: 4096, development: false, reusePort: false,
     fetch: (req, server) => present(req, presentationHost(server.port ?? port), registry),
     error: () => denied(503),
   });
-  return { origin: "http://" + presentationHost(listener.port ?? port), registry, stop: () => { void listener.stop(true); } };
+  const stop = () => { void listener.stop(true); };
+  try {
+    registry = new WallRegistry(db, displays);
+  } catch (error) {
+    stop();
+    throw error;
+  }
+  return { origin: "http://" + presentationHost(listener.port ?? port), registry, stop };
 }

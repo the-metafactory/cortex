@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { wallRig } from "../testing/wall-rig";
-import { displaysPath } from "../api/wall";
+import { displaysPath, startWall } from "../api/wall";
 import { DEFAULT_CONFIG } from "../config";
 import { initDatabase } from "../db/init";
 import { startServer } from "../server";
@@ -15,7 +15,9 @@ test("Day denies Wall reads, upgrades, management and writes before dispatch", a
   expect((await fetch(session)).status).toBe(403);
   expect((await fetch(session, { headers: { host, cookie: "day=personal" } })).status).toBe(401);
   expect((await fetch(session, { headers: { host, origin: rig.day } })).status).toBe(403);
-  expect((await fetch(session, { headers: { host } })).status).toBe(200);
+  const anonymous = await fetch(session, { headers: { host } });
+  expect(anonymous.status).toBe(200);
+  expect(anonymous.headers.get("content-security-policy")).toContain("connect-src 'self'");
   const navigation = { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "sec-fetch-site": "cross-site" };
   const link = (headers: HeadersInit) => fetch(rig.day, { headers, redirect: "manual" });
   expect((await link(navigation)).status).toBe(403);
@@ -63,4 +65,26 @@ test("Day without Wall allows unrelated credentials containing the prefix", asyn
   } finally {
     ctx.stop(true);
   }
+});
+
+test("an occupied port leaves configured pairings intact and failed reconciliation releases the port", () => {
+  using db = initDatabase(":memory:");
+  const profile = { displayId: "hall", name: "Hall", audience: "office", ceiling: "office" } as const;
+  const wall = startWall(db, { port: 0, displays: [profile] });
+  const port = Number(new URL(wall.origin).port);
+  try {
+    const approved = wall.registry.manage({ op: "rotate", displayId: profile.displayId });
+    if (!approved?.challenge) throw new Error("Missing pairing challenge");
+    const paired = wall.registry.pair(approved.challenge);
+    if (!paired) throw new Error("Pairing failed");
+    expect(() => startWall(db, { port, displays: [] })).toThrow();
+    expect(wall.registry.resolve(paired.credential)?.audience).toBe("office");
+    wall.registry.manage({ op: "register", ...profile, displayId: "interactive" });
+  } finally {
+    wall.stop();
+  }
+  const conflict = { ...profile, displayId: "interactive" };
+  expect(() => startWall(db, { port, displays: [conflict] })).toThrow("already registered");
+  const restarted = startWall(db, { port, displays: [profile] });
+  restarted.stop();
 });

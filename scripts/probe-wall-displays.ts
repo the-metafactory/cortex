@@ -45,7 +45,7 @@ await runWithTemporaryHome(import.meta.path, async () => {
   using rig = wallRig();
   const browser = await chromium.launch();
   try {
-    const context = await browser.newContext({ bypassCSP: true });
+    const context = await browser.newContext();
     const day = await context.newPage();
     const wall = await context.newPage();
     await day.goto(rig.day + contract);
@@ -53,16 +53,22 @@ await runWithTemporaryHome(import.meta.path, async () => {
     await wall.goto(rig.origin + session);
     const read = () => call(wall, session);
     assert.equal((await read()).data.audience, "public");
-    await crossRead(wall, rig.day + contract);
-    await crossRead(day, rig.origin + session);
+    const hostile = await browser.newContext({ bypassCSP: true });
+    const foreignWall = await hostile.newPage();
+    const foreignDay = await hostile.newPage();
+    await foreignWall.goto(rig.origin + session);
+    await foreignDay.goto(rig.day + contract);
+    await crossRead(foreignWall, rig.day + contract);
+    await crossRead(foreignDay, rig.origin + session);
     for (const path of ["/ws", "/ws/desk/live-work"]) {
-      const connected = await wall.evaluate(url => new Promise<boolean>(resolve => {
+      const connected = await foreignWall.evaluate(url => new Promise<boolean>(resolve => {
         const ws = new WebSocket(url);
         ws.onopen = () => { ws.close(); resolve(true); };
         ws.onerror = () => resolve(false);
       }), rig.day.replace("http:", "ws:") + path);
       assert.equal(connected, false);
     }
+    await hostile.close();
     const target = { displayId: "screen" };
     const register = { ...target, op: "register", name: "Screen", audience: "public", ceiling: "office" };
     const manage = (command: unknown) => call(day, displaysPath, command, rig.otp());

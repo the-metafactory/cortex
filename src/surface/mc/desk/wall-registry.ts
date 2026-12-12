@@ -25,6 +25,11 @@ export const wallCommand = z.discriminatedUnion("op", [
 ]);
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+const credentialPrefix = "wall1_";
+const credentialBytes = 32;
+const encodedLength = Math.ceil(credentialBytes * 8 / 6);
+export const credentialPattern = `${credentialPrefix}[\\w-]{${encodedLength}}`;
+const issueCredential = () => credentialPrefix + randomBytes(credentialBytes).toString("base64url");
 const challengeLifetime = 120_000;
 const lifetime = 30 * DAY_MS;
 type Binding = Profile & { current: Profile["audience"]; issued: number; expires: number };
@@ -88,7 +93,7 @@ export class WallRegistry {
   }
 
   pair(challenge: string) {
-    const credential = "wall1_" + randomBytes(32).toString("base64url");
+    const credential = issueCredential();
     const now = this.now();
     const result = this.db.run(`UPDATE wall_displays SET challenge=NULL, deadline=NULL, credential=?, issued=?, expires=?
       WHERE challenge=? AND deadline>? AND deadline<=?`,
