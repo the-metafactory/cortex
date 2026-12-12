@@ -612,7 +612,15 @@ export function createLiveWorkProjection({
       const previousFact = prior.get(id);
       if (strict && history?.terminal && history.source === source && fact.run.source === source &&
           (fact.revision > history.revision || (fact.revision === history.revision && history.ownerOutageOrder === ownerOutageOrder)) &&
-          now >= completionDeadline(history.terminal.endedAt) && confirmsTerminal(fact.run, history.terminal)) continue;
+          now >= completionDeadline(history.terminal.endedAt) && confirmsTerminal(fact.run, history.terminal)) {
+        if (fact.revision > history.revision) {
+          incomingHistories.set(id, {
+            ...history, revision: fact.revision, ownerOutageOrder,
+            sessionId: fact.run.sessionId, ownerReportedSession: true,
+          });
+        }
+        continue;
+      }
       if (strict && strictReleaseConflict(fact, previousFact, context)) {
         conflict = true;
         break;

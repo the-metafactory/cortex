@@ -364,31 +364,36 @@ describe("Desk Live work lifecycle", () => {
       id: "finished", source: "codex", sessionId: "session", state: "completed",
       endedAt: rig.clock.now(), outcome: "succeeded",
     } as const;
-    rig.projection.update({
-      principal: PRINCIPAL, source: "codex", revision: 1, state: "ready", strictReleaseRevisions: true,
-      observations: [{ revision: 1, run: terminal }],
-    });
+    const publish = (revision: number, terminalRevision: number, active?: WorkingRun) => {
+      rig.projection.update({
+        principal: PRINCIPAL, source: "codex", revision, state: "ready", strictReleaseRevisions: true,
+        observations: [{ revision: terminalRevision, run: terminal }, ...(active ? [{ revision: 1, run: active }] : [])],
+      });
+    };
+    publish(1, 1);
     expect((await rig.get()).runs).toEqual([terminal]);
     rig.outage("codex", 2);
     rig.clock.advance(completionDeadline(terminal.endedAt));
     const active = working("active", { lastEvidenceAt: rig.clock.now() });
 
-    rig.projection.update({
-      principal: PRINCIPAL, source: "codex", revision: 3, state: "ready", strictReleaseRevisions: true,
-      observations: [{ revision: 1, run: terminal }, { revision: 1, run: active }],
-    });
+    publish(3, 1, active);
     const replay = await rig.get();
     expect(replay.sources).toContainEqual({ source: "codex", state: "unavailable" });
     expect(replay.runs).toEqual([]);
 
-    rig.projection.update({
-      principal: PRINCIPAL, source: "codex", revision: 4, state: "ready", strictReleaseRevisions: true,
-      observations: [{ revision: 2, run: terminal }, { revision: 1, run: active }],
-    });
+    publish(4, 3, active);
     const recovered = await rig.get();
     expect(recovered.sources).toContainEqual({ source: "codex", state: "ready" });
     expect(recovered.runs).toEqual([active]);
     expect(recovered.spotlightRunId).toBe(active.id);
+
+    publish(5, 3, active);
+    expect(await rig.get()).toEqual(recovered);
+
+    publish(6, 2, active);
+    const stale = await rig.get();
+    expect(stale.sources).toContainEqual({ source: "codex", state: "unavailable" });
+    expect(stale.runs).toEqual([]);
   });
 
   it("reports unavailable and rejects all replays once the attempt archive is full", async () => {
