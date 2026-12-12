@@ -8,6 +8,7 @@ import { DEFAULT_LOCAL_PRINCIPAL } from "./api/networks-admission";
 import { createLiveWorkIdentity } from "./desk/live-work-identity";
 import { createRangerLiveWork } from "./desk/sources/ranger-live-work";
 import { createLiveWorkProjection } from "./desk/live-work-projection";
+import { startLiveWorkSessionProviders, type LiveWorkSessionProvider } from "./desk/live-work-sessions";
 import { initDatabase } from "./db/init";
 import { startServer, type MissionControlViews } from "./server";
 import { ProcessManager } from "./session/process-manager";
@@ -32,6 +33,7 @@ export interface StartMissionControlOptions extends MissionControlViews {
   headless?: boolean;
   degraded?: DegradedInfo;
   onLiveWorkChange?: (principal: string) => void;
+  liveWorkSessionProviders?: readonly LiveWorkSessionProvider[];
 }
 
 /**
@@ -101,6 +103,7 @@ export async function startMissionControl(
     liveWorkProjections.clear();
   };
 
+  let stopLiveWorkSessions: (() => void) | undefined;
   let serverCtx: ReturnType<typeof startServer> | null = null;
   let hookPoller: HookStreamPoller | null = null;
   try {
@@ -150,11 +153,13 @@ export async function startMissionControl(
     const { port, wsRegistry } = serverCtx;
     hookPoller = new HookStreamPoller(db, config.hooks, wsRegistry);
     hookPoller.start();
+    stopLiveWorkSessions = startLiveWorkSessionProviders(db, opts.liveWorkSessionProviders ?? [], liveWorkForPrincipal);
 
     const startedPoller = hookPoller;
     const boundCtx = serverCtx;
     const stop = async (): Promise<void> => {
       startedPoller.stop();
+      stopLiveWorkSessions?.();
       disposeLiveWork();
       await processManager.closeAll();
       boundCtx.stop(true);
@@ -164,6 +169,7 @@ export async function startMissionControl(
     return { db, port, wsRegistry, liveWorkFeedPrincipal, liveWorkForPrincipal, stop };
   } catch (err) {
     hookPoller?.stop();
+    stopLiveWorkSessions?.();
     disposeLiveWork();
     serverCtx?.stop(true);
     db.close();

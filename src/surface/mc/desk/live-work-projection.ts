@@ -31,7 +31,8 @@ type SourceUpdate = {
   source: LiveWorkSource;
   revision: number;
 } & (
-  | { state: "ready"; observations?: readonly Observation[] }
+  | { state: "ready"; observations?: readonly Observation[]; strictReleaseRevisions?: never }
+  | { state: "ready"; observations: readonly Observation[]; strictReleaseRevisions: true }
   | { state: "unavailable"; authorizedCompletedRunIds?: readonly string[] }
 );
 
@@ -205,6 +206,7 @@ function readObservations(
   previous: ReadonlyMap<string, StoredObservation>,
   now: number,
   order: number,
+  strictReleaseRevisions: boolean,
 ): ReadonlyMap<string, StoredObservation> | null {
   const observations: readonly (Observation | null | undefined)[] = input;
   if (!Array.isArray(input) || observations.length > MAX_SNAPSHOT_ITEMS) return null;
@@ -216,7 +218,8 @@ function readObservations(
     const parsed = Run.safeParse(run);
     if (!validRevision(revision) || !parsed.success || !validRunFacts(parsed.data, now) || accepted.has(parsed.data.id)) return null;
     const prior = previous.get(parsed.data.id);
-    const fact = preserveFact(prior, { revision, run: parsed.data, order });
+    const next = { revision, run: parsed.data, order };
+    const fact = strictReleaseRevisions ? next : preserveFact(prior, next);
     accepted.set(fact.run.id, fact);
   }
   return accepted;
@@ -469,6 +472,21 @@ function acceptObservation(fact: StoredObservation, context: AcceptanceContext):
   return { fact, history: { ...history, terminal } };
 }
 
+function strictReleaseConflict(
+  fact: StoredObservation,
+  prior: StoredObservation | undefined,
+  context: AcceptanceContext,
+): boolean {
+  const { history, reporter, ownerOutageOrder } = context;
+  if (fact.run.source !== reporter) return true;
+  if (!history) return false;
+  if (fact.run.source !== history.source || fact.revision < history.revision) return true;
+  if (history.terminal && !confirmsTerminal(fact.run, history.terminal)) return true;
+  if (fact.revision > history.revision) return false;
+  return history.ownerOutageOrder !== ownerOutageOrder ||
+    prior?.revision !== fact.revision || !isDeepStrictEqual(prior.run, fact.run);
+}
+
 function resolveObservation(
   fact: StoredObservation,
   prior: StoredObservation | undefined,
@@ -577,7 +595,8 @@ export function createLiveWorkProjection({
       return;
     }
     const prior = previous?.observations ?? new Map<string, StoredObservation>();
-    const observations = input.observations === undefined ? prior : readObservations(input.observations, prior, now, order);
+    const strict = input.strictReleaseRevisions === true;
+    const observations = input.observations === undefined ? prior : readObservations(input.observations, prior, now, order, strict);
     const archived = observations && archive.readMissing(observations.keys(), histories);
     if (archived === undefined) {
       failArchive(now);
@@ -585,18 +604,35 @@ export function createLiveWorkProjection({
     }
     const incomingHistories = new Map<string, AttemptHistory>();
     const authorized = new Map<string, StoredObservation>();
+    let conflict = false;
     for (const [id, fact] of observations ?? []) {
       const history = histories.get(id) ?? archived?.get(id);
       const ownerOutageOrder = ownerOutages.get(fact.run.source) ?? 0;
-      const accepted = resolveObservation(fact, prior.get(id), { reporter: source, history, readings, ownerOutageOrder, now });
-      if (!accepted) continue;
+      const context = { reporter: source, history, readings, ownerOutageOrder, now };
+      const previousFact = prior.get(id);
+      if (strict && history?.terminal && history.source === source && fact.run.source === source &&
+          (fact.revision > history.revision || (fact.revision === history.revision && history.ownerOutageOrder === ownerOutageOrder)) &&
+          now >= completionDeadline(history.terminal.endedAt) && confirmsTerminal(fact.run, history.terminal)) continue;
+      if (strict && strictReleaseConflict(fact, previousFact, context)) {
+        conflict = true;
+        break;
+      }
+      const candidate = strict && previousFact?.revision === fact.revision ? previousFact : fact;
+      const accepted = strict
+        ? acceptObservation(candidate, context)
+        : resolveObservation(candidate, previousFact, context);
+      if (!accepted) {
+        if (!strict) continue;
+        conflict = true;
+        break;
+      }
       authorized.set(id, accepted.fact);
       incomingHistories.set(id, accepted.history);
     }
     const reading = { revision, state: "ready", observations: authorized } as const;
     const nextReadings = new Map(readings).set(source, reading);
     discardExpiredCompletions(nextReadings, id => incomingHistories.get(id) ?? histories.get(id), now);
-    if (observations && withinReadingBudget(nextReadings)) {
+    if (observations && !conflict && withinReadingBudget(nextReadings)) {
       const nextHistories = new Map(histories);
       for (const [id, history] of incomingHistories) {
         nextHistories.delete(id);
