@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.6.0";
+export declare const DESK_API_VERSION = "2.7.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2911,7 +2911,16 @@ export interface WallCoverage {
 	goals: WallReady;
 	projects: WallReady;
 }
+export interface WallReviewSchedule {
+	id: string;
+	cadence: WallCadence;
+	lastReview?: string;
+	nextReview?: string;
+	once?: string;
+	overdue: boolean;
+}
 export interface WallCatalog {
+	reviewSchedules?: WallReviewSchedule[];
 	version: string;
 	revision: number;
 	records: (WallEntry & {

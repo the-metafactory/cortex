@@ -53,7 +53,16 @@ type WallAssignment = WallLink & { share: WallShare };
 interface WallPublication { id: string; share: WallShare }
 type WallReady = "ready" | "unavailable";
 interface WallCoverage { missions: WallReady; goals: WallReady; projects: WallReady }
+export interface WallReviewSchedule {
+  id: string;
+  cadence: WallCadence;
+  lastReview?: string;
+  nextReview?: string;
+  once?: string;
+  overdue: boolean;
+}
 export interface WallCatalog {
+  reviewSchedules?: WallReviewSchedule[];
   version: string;
   revision: number;
   records: (WallEntry & { share: WallShare })[];

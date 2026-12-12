@@ -1,4 +1,4 @@
-import type { ConversationDetail, DeskApiRouteTypes, DeskView, TypedResponse } from "@the-metafactory/cortex/desk-api";
+import type { ConversationDetail, DeskApiRouteTypes, DeskView, TypedResponse, WallReviewSchedule } from "@the-metafactory/cortex/desk-api";
 
 type DeskResponse = DeskApiRouteTypes["GET /api/desk"]["response"];
 
@@ -43,4 +43,11 @@ export function publishProject(catalog: DeskApiRouteTypes["GET /api/desk/wall/v1
   return { expectedVersion: catalog.version, change: {
     op: "project", project: { id: "P1", title: "Example", lifecycle: "active", share: ["office"] },
   } };
+}
+
+type CatalogRead = DeskApiRouteTypes["GET /api/desk/wall/v1/catalog"]["response"];
+type CatalogWrite = DeskApiRouteTypes["POST /api/desk/wall/v1/catalog"]["response"];
+
+export function reviewFor(catalog: CatalogRead | CatalogWrite, id: string): WallReviewSchedule | undefined {
+  return catalog.reviewSchedules?.find(schedule => schedule.id === id);
 }

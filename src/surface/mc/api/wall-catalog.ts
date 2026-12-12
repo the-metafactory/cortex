@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { DeskOptions } from "../desk/compose";
+import { reviewSchedules } from "../desk/wall-observations";
 import { catalogEdit, wallCatalog } from "../desk/wall-catalog";
 import { fail, notAllowed, reply } from "./conversations";
 import { stackPrincipalOf } from "./desk-connections";
@@ -25,7 +26,9 @@ export async function handleWallCatalog(req: Request, guard: MutationGuardContex
   }
   try {
     const result = await wallCatalog(db, principal, desk, edit);
-    return result.error ? fail(409, result.error) : reply(200, result);
+    if (result.error) return fail(409, result.error);
+    if (req.headers.get("X-Desk-Wall-Reviews") !== "1") return reply(200, result);
+    return reply(200, { ...result, reviewSchedules: reviewSchedules(result, Date.now()) });
   } catch (error) {
     process.stderr.write(error instanceof Error ? "Wall catalog storage failed\n" : "Wall catalog rejected\n");
     return fail(503, "Catalog unavailable.");

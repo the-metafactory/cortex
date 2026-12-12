@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { WallCatalog, WallObservation, WallReviewSchedule } from "../../../../desk-api";
 import { cp, rename, symlink, writeFile } from "node:fs/promises";
 import { assignmentChange, catalogFixture, projectChange, publishChange } from "../fixtures/wall-catalog";
 import { unregistered, wallDisplay, wallNow } from "../fixtures/wall-audience";
@@ -185,4 +186,80 @@ test("switching Soma homes preserves projects but never inherits publications or
   expect((await fixture.view()).records.map(row => row.id)).toEqual(["P1"]);
   fixture.restart();
   expect(await fixture.view()).toEqual(initial);
+});
+
+const schedules = { "X-Desk-Wall-Reviews": "1" };
+
+async function withSchedules(body?: unknown) {
+  const response = await fixture.request(body, schedules);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  return await response.json() as WallCatalog;
+}
+
+test("only opt-in Day catalog responses include effective schedules without changing the version", async () => {
+  await goal();
+  const base = await apply(projectChange("P1"));
+  expect(base).not.toHaveProperty("reviewSchedules");
+  const { reviewSchedules, ...catalog } = await withSchedules();
+  expect(catalog).toEqual(base);
+  expect(reviewSchedules).toEqual([
+    { id: "M1", cadence: "quarterly", overdue: false },
+    { id: "M2", cadence: "quarterly", overdue: false },
+    { id: "G1", cadence: "monthly", overdue: false },
+    { id: "P1", cadence: "weekly", overdue: false },
+  ]);
+  for (const value of ["0", "true", "1, 1"]) {
+    const response = await fixture.request(undefined, { "X-Desk-Wall-Reviews": value });
+    expect(await response.json()).toEqual(base);
+  }
+  const edit = { expectedVersion: base.version, change: projectChange("P2") };
+  const updated = await withSchedules(edit);
+  expect(updated.reviewSchedules?.at(-1)?.id).toBe("P2");
+  expect(updated.version).not.toBe(base.version);
+  expect((await fixture.request(edit, schedules)).status).toBe(409);
+  for (const body of [undefined, edit]) {
+    expect((await fixture.request(body, { ...schedules, cookie: "__Host-cortex-wall=wall1_example" })).status).toBe(403);
+  }
+});
+
+test("the active one-off survives manual input, stays off displays and is consumed only by an explicit review", async () => {
+  await goal();
+  let catalog = await withSchedules();
+  const observe = async (input: WallObservation) => {
+    catalog = await withSchedules({ expectedVersion: catalog.version, change: { op: "observe", id: "G1", input } });
+    return catalog.reviewSchedules?.find(row => row.id === "G1");
+  };
+  const lastReview = "2024-01-31T12:00:00Z";
+  expect(await observe({ type: "review", at: lastReview })).toEqual({
+    id: "G1", cadence: "monthly", lastReview, nextReview: "2024-02-29", overdue: true,
+  });
+  const once = "2099-05-01";
+  const scheduled: WallReviewSchedule = { id: "G1", cadence: "weekly", lastReview, once, nextReview: once, overdue: false };
+  expect(await observe({ type: "schedule", cadence: "weekly", once })).toEqual(scheduled);
+  await observe({ type: "metric", measurement: "quality", direction: "higher" });
+  expect(await observe({ type: "sample", measurement: "quality", value: 3, unit: "points", at: "2024-02-01T12:00:00Z" })).toEqual(scheduled);
+  expect(await observe({ type: "assessment", status: "at-risk", at: "2024-02-02T12:00:00Z" })).toEqual(scheduled);
+  const legacy = await fixture.view();
+  const personal = projectWallCatalog(wallDisplay("personal"), legacy, wallNow);
+  const record = personal?.records.find(row => row.id === "G1");
+  expect(record?.nextReview).toBe(once);
+  expect(record).not.toHaveProperty("once");
+  expect(personal).not.toHaveProperty("reviewSchedules");
+  const at = "2024-02-03T12:00:00Z";
+  const consumed: WallReviewSchedule = { id: "G1", cadence: "weekly", lastReview: at, nextReview: "2024-02-10", overdue: true };
+  expect(await observe({ type: "review", at })).toEqual(consumed);
+  fixture.restart();
+  expect((await withSchedules()).reviewSchedules?.find(row => row.id === "G1")).toEqual(consumed);
+});
+
+test("review history does not add inaccessible records to schedules during a source outage", async () => {
+  await goal();
+  await apply(projectChange("P1"), { op: "observe", id: "G1", input: { type: "schedule", once: "2099-01-01" } });
+  await fixture.answer({ ...fixture.response, coverage: { missions: "ready", goals: "unavailable" },
+    records: fixture.response.records.filter(row => row.kind !== "goal"), links: [] });
+  const offline = await withSchedules();
+  expect(offline.coverage.goals).toBe("unavailable");
+  expect(offline.reviewSchedules?.map(row => row.id)).toEqual(["M1", "M2", "P1"]);
+  expect(offline.reviewSchedules?.map(row => row.id)).toEqual(offline.records.map(row => row.id));
 });

@@ -53,6 +53,22 @@ All times and calendar dates use UTC. Review, availability and assessment events
 
 A schedule replaces earlier settings. Omit cadence to use quarterly for missions, monthly for goals and weekly for projects. A one-off date lasts until the next recorded review. Recurrence starts from the actual review, clamping to the last day of the target month when necessary. Without a review or one-off date there is no due date. A review becomes overdue the day after its due date.
 
+Starting with Cortex 6.55.0 and Desk API 2.7.0, Day can request effective schedules by sending `X-Desk-Wall-Reviews: 1` on each personal catalog GET and POST. The header grants no access and leaves `version` and `expectedVersion` checks unchanged. A successful response includes one `WallReviewSchedule` per authorized record in catalog order. For example, a goal reviewed on January 31 with a pending override could return this field.
+
+```json
+{
+  "reviewSchedules": [
+    {"id":"G1","cadence":"monthly","lastReview":"2024-01-31T10:00:00Z","nextReview":"2099-03-01","once":"2099-03-01","overdue":false}
+  ]
+}
+```
+
+Cortex computes `overdue` at read time. It stays false through the due date and changes at 00:00 UTC the following day. Crossing that boundary leaves the catalog `version` unchanged. Refresh the catalog after midnight UTC even if the last version still matches.
+
+Only a pending one-off has `once`. Its date takes precedence in `nextReview`. Recording a review consumes the one-off even before the due day. Samples and assessments leave it pending. Missing `lastReview` and `nextReview` mean no recorded review and no due date respectively. Use `coverage` to distinguish unavailable sources from empty ones. When the header is absent or the Cortex runtime predates this feature, the field is omitted. Day should treat it as unsupported and avoid reconstructing schedules from history. Display snapshots never include `reviewSchedules` or `once`. The personal display retains its existing due date projection.
+
+Run `bun scripts/check-desk-api-export.ts` to verify the GET and POST types from an external consumer and `bun scripts/check-wall-readings.ts` to exercise the opt-in against a temporary database.
+
 A metric belongs to one goal and one source. Reconfigure it with the same identity to change direction, baseline or freshness. Manual samples have no expiry. Sensor age can equal the effective freshness limit. An outage lasts until explicitly cleared with `available: true`. Stale and unavailable readings retain the last authorized sample and timestamp without generating a trend or signal. A configured metric without a sample reports never-measured even during an outage. The independent `available` flag reflects the latest explicit sensor report, if any.
 
 Use `projectWallCatalog(authority, view, now, comparison)` after loading the catalog. The default `baseline` compares to the exact earlier sample at `baselineAt`. For `previous-week` or `previous-month`, count back seven days or one calendar month from the latest sample and use the latest sample at or before that boundary, less than seven or 31 days earlier respectively. Missing or incompatible units give insufficient-history. Delta is latest minus baseline in the original unit.
