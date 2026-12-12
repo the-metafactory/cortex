@@ -136,8 +136,8 @@ async function exercise() {
   assert.equal(portfolio.audience, "personal");
   assert.equal(portfolio.strategy.view, "portfolio");
   assert.equal(portfolio.panels.length, 8);
-  assert.equal(portfolio.strategy.totals.project, 3);
-  assert.equal(portfolio.strategy.totals.mission, 2);
+  assert.deepEqual(portfolio.strategy.totals, { mission: 2, goal: 1, project: 3, work: 3 });
+  assert.deepEqual(portfolio.strategy.work.map(row => row.kind).sort(), ["meeting", "run", "task"]);
   assert.equal(portfolio.strategy.records.find(row => row.id === goal)?.assessment, "on-track");
   const latency = portfolio.strategy.measurements.find(row => row.id === "latency");
   assert.ok(latency && "state" in latency && latency.state === "fresh" && latency.discrepancy && latency.signal === "at-risk");
@@ -147,11 +147,15 @@ async function exercise() {
   assert.ok(portfolio.operational.comingUp.some(row => row.title === event.title));
   assert.equal(portfolio.operational.now?.title, task.title);
   const current = await read(personal, "?view=current&horizon=now");
+  assert.deepEqual(current.strategy.totals, { mission: 2, goal: 1, project: 1, work: 2 });
+  assert.deepEqual(current.strategy.work.map(row => row.kind).sort(), ["run", "task"]);
   assert.deepEqual(current.strategy.work.find(row => row.id === "Rprivate")?.projects, ["Pprivate"]);
   assert.deepEqual(current.strategy.records.map(row => row.id).sort(), [goal, "M1", "M2", "Pprivate"].sort());
   const exceptions = await read(personal, "?view=exceptions");
   const reasons = new Set(exceptions.strategy.exceptions.map(row => row.reason));
-  assert.ok(reasons.has("assessment-disagreement") && reasons.has("stale") && reasons.has("never-measured"));
+  assert.deepEqual(reasons, new Set([
+    "worsening-trend", "at-risk", "assessment-disagreement", "stale", "never-measured", "unlinked-project",
+  ]));
   const shared = (snapshot: typeof portfolio) => {
     assert.equal(snapshot.audience, "office");
     assert.deepEqual(snapshot.strategy.totals, { mission: 1, goal: 1, project: 2, work: 0 });
