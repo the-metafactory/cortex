@@ -11,14 +11,17 @@ export async function waitUntil(done: () => boolean, description: string): Promi
 export function connectWebSocket(url: string | URL, headers?: Record<string, string>) {
   const Socket = WebSocket as unknown as new (url: string | URL, options: { headers?: Record<string, string> }) => WebSocket;
   const ws = new Socket(url, { headers });
+  let accepted: boolean | undefined;
+  ws.addEventListener("open", () => { accepted ??= true; }, { once: true });
+  ws.addEventListener("error", () => { accepted ??= false; }, { once: true });
   const frames: string[] = [];
   ws.addEventListener("message", (event: MessageEvent<unknown>) => frames.push(String(event.data)));
   return {
     ws,
     frames,
     async opened(): Promise<boolean> {
-      await waitUntil(() => ws.readyState !== WebSocket.CONNECTING, "WebSocket upgrade");
-      return ws.readyState === WebSocket.OPEN;
+      await waitUntil(() => accepted !== undefined, "WebSocket upgrade");
+      return accepted === true;
     },
     async close(): Promise<void> {
       ws.close();

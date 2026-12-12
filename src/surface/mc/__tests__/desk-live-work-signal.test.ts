@@ -149,6 +149,7 @@ it("rechecks authority on reconnect and releases the subscriber refresh on close
   expect(await second.opened()).toBe(true);
   expect(refreshes).toHaveLength(1);
   await Promise.all([first.close(), second.close()]);
+  expect(await first.opened()).toBe(true);
   await waitUntil(() => refreshes[0]?.aborted === true, "refresh cancellation");
 
   const denied = [
