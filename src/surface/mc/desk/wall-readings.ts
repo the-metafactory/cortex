@@ -78,14 +78,14 @@ export function strategicReadings<T extends { id: string }>(records: T[], histor
   const rows = records.map(record => {
     const id = record.id;
     const inputs = byRecord.get(id)?.map(row => row.input) ?? [];
-    const status = reviewStatus(id, inputs, now);
+    const { assessment, assessedAt, schedule } = reviewStatus(id, inputs, now);
     const groups = Map.groupBy(metricEvents(inputs), input => input.measurement);
     const readings = Array.from(groups.values(), events => {
       const metric = events.findLast(event => event.type === "metric");
       if (!metric) throw new Error("Missing Wall metric definition");
-      return reading(id, events, metric, now, period, status.assessment);
+      return reading(id, events, metric, now, period, assessment);
     });
-    return { record: { ...record, ...status }, readings };
+    return { record: { ...record, assessment, assessedAt, ...schedule }, readings };
   });
   const all = rows.flatMap(row => row.readings);
   return {

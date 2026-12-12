@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { WallCatalog, WallReviewSchedule } from "../../../desk-api";
 import { wallId } from "./wall-audience";
 
 const cadence = z.enum(["weekly", "monthly", "quarterly"]);
@@ -77,8 +78,18 @@ export function reviewStatus(id: string, inputs: Input[], now: number) {
   return {
     assessment: rating?.type === "assessment" && rating.status ? rating.status : "unknown" as const,
     assessedAt: rating?.type === "assessment" ? rating.at : undefined,
-    cadence: interval, lastReview, nextReview, overdue: !!nextReview && nextReview < new Date(now).toISOString().slice(0, 10),
+    schedule: { cadence: interval, lastReview, nextReview, overdue: !!nextReview && nextReview < new Date(now).toISOString().slice(0, 10) },
+    once,
   };
+}
+
+export function reviewSchedules({ records, history }: Pick<WallCatalog, "records" | "history">, now: number): WallReviewSchedule[] {
+  const byRecord = Map.groupBy(history, row => row.id);
+  return records.map(({ id }) => {
+    const inputs = byRecord.get(id)?.map(row => row.input) ?? [];
+    const { schedule, once } = reviewStatus(id, inputs, now);
+    return { id, ...schedule, once };
+  });
 }
 
 export const metricEvents = (inputs: Input[]) => inputs.filter(input => "measurement" in input);
