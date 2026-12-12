@@ -72,7 +72,7 @@ interface StrategicProject extends WallProject {
   weights?: Record<string, number>;
 }
 export interface WallCatalog {
-  portfolio?: { status: WallReady; projects: StrategicProject[]; work: null };
+  portfolio?: { status: WallReady; projects: StrategicProject[] };
   reviewSchedules?: WallReviewSchedule[];
   version: string;
   revision: number;

@@ -129,7 +129,8 @@ contributions and effective goals. Only the primary parent passes goals
 down. A missing source, malformed hierarchy, unknown goal or ID collision
 with a Desk project yields unavailable status and an empty list. A valid
 empty file with a version and an empty project array yields ready status.
-Work is null until an authoritative work source is connected.
+The goals and projects commands run in parallel. This read supplies no
+work totals.
 
 Keep the hierarchy separate from Desk-owned project records. The existing
 catalog version covers Desk edits only. Never use it to authorize a

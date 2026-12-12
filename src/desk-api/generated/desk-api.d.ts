@@ -2933,7 +2933,6 @@ export interface WallCatalog {
 	portfolio?: {
 		status: WallReady;
 		projects: StrategicProject[];
-		work: null;
 	};
 	reviewSchedules?: WallReviewSchedule[];
 	version: string;

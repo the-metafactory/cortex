@@ -3,7 +3,7 @@ import type { WallCatalog } from "../../../desk-api";
 import { orderedProjects } from "./portfolio-progress";
 import { wallProjectId } from "./wall-audience";
 import { projectFields } from "./wall-catalog";
-import { goalId, somaCatalogCommand, type WallSomaOptions } from "./wall-soma";
+import { goalId } from "./wall-soma";
 
 const unique = (id: z.ZodString) => z.array(id).max(1024).refine(ids => new Set(ids).size === ids.length);
 const weight = z.number().positive();
@@ -49,10 +49,10 @@ function consistent(rows: Project[], records: WallCatalog["records"]) {
   });
 }
 
-export async function readPortfolio(options: WallSomaOptions, catalog: Pick<WallCatalog, "records" | "coverage">): Promise<Portfolio> {
-  const unavailable: Portfolio = { status: "unavailable", projects: [], work: null };
+export function portfolioFrom(input: unknown, catalog: Pick<WallCatalog, "records" | "coverage">): Portfolio {
+  const unavailable: Portfolio = { status: "unavailable", projects: [] };
   if (catalog.coverage.goals !== "ready" || catalog.coverage.projects !== "ready") return unavailable;
-  const parsed = source.safeParse(await somaCatalogCommand(options, "projects"));
+  const parsed = source.safeParse(input);
   if (!parsed.success || !consistent(parsed.data.projects, catalog.records)) return unavailable;
-  return { status: "ready", projects: parsed.data.projects, work: null };
+  return { status: "ready", projects: parsed.data.projects };
 }

@@ -284,8 +284,8 @@ test("only an opted-in principal read can see the separate strategic hierarchy",
   expect(await fixture.view()).not.toHaveProperty("portfolio");
   expect((await fixture.request(undefined, { ...hierarchyHeader, authorization: "Bearer wall1_example" })).status).toBe(403);
   expect((await fixture.request(undefined, { ...hierarchyHeader, origin: "https://foreign.invalid" })).status).toBe(403);
-  expect(await hierarchy()).toEqual({ status: "ready", projects: [parent, child], work: null });
-  const unavailable = { status: "unavailable" as const, projects: [], work: null };
+  expect(await hierarchy()).toEqual({ status: "ready", projects: [parent, child] });
+  const unavailable = { status: "unavailable" as const, projects: [] };
   for (const projects of [[parent, parent], [child], [{ ...parent, parent: "P2" }, child],
     [parent, { ...child, contributesTo: ["P1"] }], [parent, { ...child, effectiveGoals: [] }],
     [{ ...parent, addGoals: ["G7"], effectiveGoals: ["G7"] }]]) {
@@ -296,7 +296,7 @@ test("only an opted-in principal read can see the separate strategic hierarchy",
   await apply(projectChange("P1"));
   expect(await hierarchy()).toEqual(unavailable);
   await answer([]);
-  expect(await hierarchy()).toEqual({ status: "ready", projects: [], work: null });
+  expect(await hierarchy()).toEqual({ status: "ready", projects: [] });
   fixture.restart(undefined, "");
   expect(await hierarchy()).toEqual(unavailable);
 });
