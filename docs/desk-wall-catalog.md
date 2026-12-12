@@ -64,3 +64,37 @@ Observations and their derived facts are personal only. Publishing the record re
 To release membership alone, send `{"op":"publish-metric","id":"latency","goal":"G1","share":["office"]}`. The audience must also have an active release for that exact goal. The result contains only `{"id":"latency","goal":"G1","masked":true}`. A masked metric says nothing about availability or measurement history. An empty share list revokes membership, including during source loss.
 
 Cortex stores these observations as principal-supplied facts. A configured sensor name identifies the reported source. The principal submits its samples and availability through the same authorized route as manual observations. Cortex neither executes a sensor command nor reads or updates Soma's native sensor or `reviewBy` through catalog v1. A rule suggestion has no authority. The stack principal must explicitly confirm the rule on the management route.
+
+## Select the strategy for a display
+
+The snapshot owner calls `projectWallStrategy({ authority, catalog, work, now, timeZone, selection })` in `desk/wall-strategy.ts`. The Cortex runtime supplies current display authority, the principal's catalog and work facts, one timestamp in epoch milliseconds and an IANA timezone. Omit `selection` to use the defaults. A null result denies projection. The only display choices in `wallSelection` are view, horizon, comparison and optional severity. Comparison uses the reading periods above. The selector has no access to Day, the database, credentials or source commands.
+
+The operational provider supplies open work as `WallWorkFact[]` from `desk/wall-work.ts`. It owns safe titles, stable display IDs unique within each kind, UTC instants and publication of every field on the row. Bind native IDs to the correct source and principal before calling. Never pass a raw Day payload. Explicit release to each audience is required separately for a row, each project reference and a principal wait. Use independent audience lists even for Personal. In this example, Office sees the task title and deadline even when P1 is private. Office sees the project reference only if the catalog also releases P1 to Office. Only Personal sees the decision.
+
+```json
+{
+  "kind": "task",
+  "id": "task1",
+  "title": "Check the service report",
+  "publishedTo": ["office", "personal"],
+  "projects": [{"id": "P1", "publishedTo": ["office", "personal"]}],
+  "due": "2024-03-03T11:00:00Z",
+  "wait": {"principal": true, "attentionKey": "review:1", "publishedTo": ["personal"]}
+}
+```
+
+The catalog applies its own release rules first. Work resolves only against released project IDs. A missing or concealed reference leaves the work unlinked. First released occurrence wins per kind and ID. Different kinds of work can share an ID. Needs you is independent of the strategic filter. Merge these explicit waits with operational decisions by exact, case-sensitive attention key. An overdue task, blocked activity, metric warning or title match never establishes a decision.
+
+| View | Selection |
+| --- | --- |
+| `portfolio` (default) | Active catalog records and missions with unknown lifecycle. Keep work and only its in-scope links. |
+| `current` | Work in the horizon and its explicitly linked projects and ancestors. Include unlinked work. |
+| `exceptions` | Matching reasons across the released catalog and open work, with their subjects and ancestors. |
+
+Now (`now`) includes explicitly active work and intervals containing the current instant. Intervals include start and exclude end. A start alone is a point event. Calendar horizons also include active work, intervals overlapping the range, and deadlines in the range. Today (`today`, default) is the local calendar day, `this-week` runs Monday through Sunday, and `next-30-days` includes today and the following 29 local dates. These boundaries follow daylight saving changes. Reviews retain the catalog's UTC schedule. An open deadline strictly before now is missed. Overdue alone does not mean active. Use Exceptions to see older deadlines outside the horizon.
+
+Exceptions rank critical (missed deadline or off-track), warning (blocked, overdue review, worsening or at-risk), attention (explicit neglect, stale, unavailable, never measured or assessment disagreement) and informational (project without a visible parent). Filter with the exact lowercase severity. The provider owns blocked and neglected evidence. A rule signal references the confirmed rule. A sensor outage can coexist with a missing first sample. A masked metric and a qualitative goal without a configured metric imply no reading exception. Source coverage reports collection failures independently.
+
+Each rollup counts distinct descendant goals, projects and work, even across multiple paths. The global totals count each selected record once. Primary links appear first. Only released explicit direct weights enter the sum. Zero counts, omitted weights have no default, and an overflowing sum is null. No weight is propagated through ancestors or converted to progress.
+
+Use `bun scripts/check-wall-strategy.ts` to compare Public, Office and Personal with a synthetic catalog and fixed clock. The probe compares UTC with Zurich over a daylight saving transition and checks hidden work, a shared project, masked readings and disagreement. The focused test command is `bun run test src/surface/mc/desk/__tests__/wall-`.
