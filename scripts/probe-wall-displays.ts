@@ -1,4 +1,7 @@
 import { strict as assert } from "node:assert";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium, type Page } from "playwright";
 import { runWithTemporaryHome } from "./probe-temp-home";
 import { wallRig } from "../src/surface/mc/testing/wall-rig";
@@ -41,12 +44,25 @@ async function crossRead(page: Page, url: string) {
 }
 
 await runWithTemporaryHome(import.meta.path, async () => {
-  using rig = wallRig();
+  const dir = mkdtempSync(join(tmpdir(), "display-ui-"));
+  writeFileSync(join(dir, "wall.html"), "<main>Display</main>");
+  writeFileSync(join(dir, "index.html"), "<main>Day</main>");
+  using rig = wallRig(undefined, undefined, { dir });
   const browser = await chromium.launch();
   try {
     const context = await browser.newContext();
     const day = await context.newPage();
     const wall = await context.newPage();
+    await day.goto(rig.day);
+    await day.evaluate(origin => {
+      const link = document.createElement("a");
+      link.href = origin;
+      link.textContent = "Open Wall";
+      document.body.append(link);
+    }, rig.origin);
+    await day.getByRole("link", { name: "Open Wall" }).click();
+    assert.equal(await day.locator("main").innerText(), "Display");
+    assert.equal(day.url(), rig.origin + "/");
     await day.goto(rig.day + contract);
     await context.addCookies([{ url: rig.day, name: "day", value: "synthetic" }]);
     await wall.goto(rig.origin + session);

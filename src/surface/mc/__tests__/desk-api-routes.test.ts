@@ -5,13 +5,11 @@ import { DEFAULT_CONFIG } from "../config";
 import { join } from "path";
 import { tmpdir } from "os";
 import { rmSync } from "fs";
-import { DESK_API_ROUTES } from "../../../desk-api/routes";
+import { DESK_API_ROUTES, wallRoutes } from "../../../desk-api/routes";
 import type { Database } from "bun:sqlite";
 import type { ConversationHost } from "../../../conversations/host";
 import type { ConnectionSetupService } from "../../../conversations/connection-setup";
 import type { FlowSurfaceReader } from "../desk/flow-surfaces";
-import type { Server } from "bun";
-import type { WsData } from "../ws/types";
 
 const UUID = "00000000-0000-4000-8000-000000000000";
 const FIXTURE_IDS: Record<string, string> = {
@@ -38,13 +36,14 @@ const withFixtureIds = (path: string): string => path.replace(/\{(\w+)\}/g, (_ma
 
 describe("pinned Desk API routes", () => {
   let db: Database;
-  let server: Server<WsData>;
+  let server: ReturnType<typeof startServer>;
+  const displayPaths = new Set<string>([wallRoutes.capabilities, wallRoutes.pair, wallRoutes.session, wallRoutes.snapshot, wallRoutes.changes]);
   const tmpDir = join(tmpdir(), `desk-api-routes-test-${Date.now()}`);
   const port = 18768;
 
   beforeAll(() => {
     db = initDatabase(join(tmpDir, "test.db"));
-    server = startServer({ ...DEFAULT_CONFIG, port }, db, { flowSurfaces: () => unreadableFlows, conversations: readyConversations, connectionSetup: () => connectionService }).server;
+    server = startServer({ ...DEFAULT_CONFIG, port, wall: { port: 0 } }, db, { flowSurfaces: () => unreadableFlows, conversations: readyConversations, connectionSetup: () => connectionService });
   });
 
   afterAll(() => {
@@ -56,10 +55,16 @@ describe("pinned Desk API routes", () => {
   const probe = async (method: string, path: string): Promise<number> => {
     const hasBody = method !== "GET" && method !== "DELETE";
     const abort = new AbortController();
-    const res = await fetch(`http://localhost:${port}${path}`, {
+    const display = displayPaths.has(path) ? new URL(server.wallOrigin!) : undefined;
+    const origin = display ? "http://127.0.0.1:" + display.port : `http://localhost:${port}`;
+    const res = await fetch(origin + path, {
       method,
       signal: abort.signal,
-      ...(hasBody ? { body: "{}", headers: { "content-type": "application/json" } } : {}),
+      headers: {
+        ...(hasBody ? { "content-type": "application/json" } : {}),
+        ...(display ? { host: display.host, origin: display.origin } : {}),
+      },
+      ...(hasBody ? { body: "{}" } : {}),
     });
     abort.abort();
     return res.status;

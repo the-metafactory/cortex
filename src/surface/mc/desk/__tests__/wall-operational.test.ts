@@ -1,0 +1,164 @@
+import { expect, test } from "bun:test";
+import { initDatabase } from "../../db/init";
+import { DEFAULT_SETTINGS } from "../../../../balance";
+import { saveBalanceState } from "../balance-store";
+import { HandledLedger } from "../actions";
+import { SourceCache } from "../sources/command";
+import { wallDeskSources } from "../sources/wall-desk";
+import { readWallOperational, type WallOperationalSources } from "../wall-operational";
+
+const now = Date.parse("2026-05-05T12:00:00Z");
+const signal = new AbortController().signal;
+const key = "ranger:example/repo#12";
+const href = "https://github.com/example/repo/issues/12";
+const event = { kind: "meeting" as const, key: "secret", at: now, end: now + 1000, title: "Planning", area: null, url: "secret" };
+const item = { key, kind: "decision" as const, title: "Review", score: 3, excerpt: "secret" };
+const task = { task: { id: "secret", title: "Test", dueDate: "2026-05-05", note: "secret" }, path: [], areaTitle: "Office" };
+const sources: WallOperationalSources = {
+  workProjects: [{ kind: "run", id: "Ptest", project: "Pbound" }],
+  desk: async () => ({ items: [item, { ...item, kind: "mail", title: "secret" }], sources: [], today: [event], ahead: [event] }),
+  myDay: async () => ({ items: [task], selection: { kind: "manual", id: "secret" }, suggested: null }),
+  studio: async () => ({ partial: false, waits: [{ slug: "one", question: "Keep?" }] }),
+  live: async () => ({
+    version: 1, observedAt: now, spotlightRunId: null, sources: [{ source: "ranger", state: "ready" }],
+    runs: [
+      { id: "a", source: "ranger", sessionId: "one", projectId: "Ptest", state: "waiting", waitingOn: "principal", attentionKey: key,
+        title: "Review", criteria: [{ id: "check", label: "Smoke", state: "passed", evidence: { summary: "Passed", href } }] },
+      { id: "b", source: "ranger", sessionId: "two", state: "waiting", waitingOn: "other", title: "Review" },
+      { id: "c", source: "ranger", sessionId: "three", state: "waiting", waitingOn: "principal", title: "Review", attentionKey: key + "3" },
+    ],
+  }),
+};
+
+test("personal projections join exact waits, retain evidence and omit Day fields and ungranted links", async () => {
+  const result = await readWallOperational("personal", now, signal, sources);
+  const { operational, work } = result;
+  expect(operational.needsYou.map(row => row.kind)).toEqual(["decision", "thread", "run"]);
+  expect(operational.now?.title).toBe("Test");
+  expect(operational.comingUp.map(row => row.kind)).toEqual(["meeting", "todo"]);
+  expect(work.find(row => row.id === "a")?.projects).toEqual([{ id: "Pbound", publishedTo: ["personal"] }]);
+  expect(work.map(row => row.kind).sort()).toEqual(["meeting", "run", "run", "run", "task"]);
+  expect(JSON.stringify(result)).not.toMatch(/secret|github.com/);
+  expect(operational.liveWork?.runs[0]?.criteria?.[0]?.evidence).toEqual({ summary: "Passed" });
+});
+
+test("no personal source is consulted for a shared audience", async () => {
+  let reads = 0;
+  for (const audience of ["office", "public"] as const) {
+    const result = await readWallOperational(audience, now, signal, {
+      ...sources, desk: async () => { reads++; throw new Error("secret"); },
+    });
+    expect(result.work).toEqual([]);
+    expect(result.operational.needsYou).toEqual([]);
+    expect(result.operational.coverage.desk).toBe("withheld");
+  }
+  expect(reads).toBe(0);
+});
+
+test("Desk loss preserves independent Studio, My day and Live work readings", async () => {
+  const { operational } = await readWallOperational("personal", now, signal, {
+    ...sources, desk: async () => { throw new Error("secret"); },
+  });
+  expect(operational.coverage.desk).toBe("unavailable");
+  expect(operational.needsYou.map(row => row.kind)).toEqual(["thread", "run", "run"]);
+  expect(operational.now?.title).toBe("Test");
+});
+
+test("production Desk reader projects a calendar fixture and binds live readers to the configured principal", async () => {
+  using db = initDatabase(":memory:");
+  const calls: string[] = [];
+  const sourceCache = new SourceCache(async () => JSON.stringify({
+    events: [{ id: "confidential", title: "Planning", start: new Date(now).toISOString(), end: new Date(now + 600000).toISOString(), location: "confidential" }],
+  }));
+  const runtime = {
+    ledger: new HandledLedger(), sourceCache,
+    options: { enabled: true, displayName: "confidential", topN: 5, rangerUrl: "", areas: [{ id: "lab", label: "Lab", color: "", repos: [], goals: [] }],
+      sources: [{ id: "fixture", command: ["confidential"], everySeconds: 60, timeoutSeconds: 1 }] },
+  };
+  const common = { weight: 100, ordering: "parallel" as const };
+  saveBalanceState(db, {
+    outline: { ...common, title: "Inbox", id: "root", children: [
+      { ...common, title: "Lab", id: "area:lab", children: [
+        { ...common, title: "Prepare", id: "confidential", effort: 1, children: [] },
+      ] },
+    ] },
+    log: [], settings: { ...DEFAULT_SETTINGS }, dayState: null, history: { deficits: {}, lastSurfaced: {} },
+  });
+  await sourceCache.read(runtime.options.sources, now);
+  const changes = () => db.query("SELECT total_changes() AS n").get();
+  const before = changes();
+  const readers = wallDeskSources(db, runtime, undefined, "owner@example.invalid",
+    async principal => { calls.push(principal); return sources.live?.(signal); },
+    async principal => { calls.push(principal); return undefined; });
+  const { operational } = await readWallOperational("personal", now, signal, readers);
+  expect(calls).toEqual(["owner@example.invalid", "owner@example.invalid"]);
+  expect(operational.liveWork?.runs[0]?.criteria?.[0]?.evidence?.href).toBe(href);
+  expect(operational.coverage.desk).toBe("ready");
+  expect(operational.coverage.myDay).toBe("ready");
+  expect(operational.comingUp[0]?.title).toBe("Planning");
+  expect(JSON.stringify(operational)).not.toContain("confidential");
+  const stale = await readWallOperational("personal", now + 61000, signal, readers);
+  expect(stale.operational.coverage.calendar).toBe("unavailable");
+  expect(stale.operational.comingUp.map(row => row.title)).toEqual(["Prepare"]);
+  expect(stale.operational.now?.selection).toBe("unverified");
+  expect(changes()).toEqual(before);
+});
+
+test("expired placement amounts disappear, and only exact granted safe links survive", async () => {
+  const observation = {
+    requestId: "req", mode: "auto" as const, state: "refused" as const, receipt: "unknown" as const,
+    targets: [{ decision: "refused" as const, reason: "busy" as const, command: "secret" }],
+    budget: { ageMs: 2, validUntil: now, resetsAt: now + 50, freshness: "fresh" as const, spentUsd: 2, limitUsd: 3 },
+  };
+  const { operational } = await readWallOperational("personal", now, signal, {
+    ...sources, grants: [
+      { kind: "evidence", key: "a", href },
+      { kind: "attention", key, href: "https://github.com/example/../issues/12" },
+      { kind: "meeting", key: event.key, href: "/mc/" },
+      { kind: "task", key: task.task.id, href },
+    ],
+    placement: async () => ({ version: 1, coverage: "ready", observedAt: now, observations: [observation] }),
+  });
+  expect(operational.liveWork?.runs[0]?.criteria?.[0]?.evidence?.href).toBe(href);
+  expect(operational.needsYou[0]?.review).toBeUndefined();
+  expect(operational.comingUp[0]?.review).toBeUndefined();
+  expect(operational.now?.review).toBe(href);
+  expect(operational.placement?.observations[0]?.budget?.freshness).toBe("expired");
+  expect(JSON.stringify(operational)).not.toMatch(/spentUsd|limitUsd|secret/);
+});
+
+test("cancelling an outstanding read discards completed personal data even when the provider ignores abort", async () => {
+  const controller = new AbortController();
+  const pending = readWallOperational("personal", now, controller.signal, {
+    ...sources, studio: () => new Promise(() => {}),
+  });
+  controller.abort();
+  const snapshot = await pending;
+  expect(snapshot.operational.needsYou).toEqual([]);
+  expect(snapshot.work).toEqual([]);
+});
+
+test("explicit and unkeyed waits stay independent of forged key collisions and title matches", async () => {
+  const { operational, work } = await readWallOperational("personal", now, signal, {
+    ...sources,
+    live: async () => ({
+      version: 1, observedAt: now, spotlightRunId: null, sources: [{ source: "soma", state: "ready" }],
+      runs: [
+        { id: "x", source: "soma", sessionId: "four", state: "waiting", waitingOn: "principal", title: "Review", project: "Ptest" },
+        { id: "y", source: "soma", sessionId: "five", state: "waiting", waitingOn: "principal", title: "Review", attentionKey: "run:x" },
+      ],
+    }),
+  });
+  expect(operational.needsYou.filter(entry => entry.kind === "run").map(entry => entry.id)).toEqual(["x", "y"]);
+  expect(work.find(row => row.id === "x")?.projects).toBeUndefined();
+  expect(work.find(row => row.id === "x")?.wait).toBeUndefined();
+});
+
+test("a hung Studio read leaves the other panels usable after the provider deadline", async () => {
+  const { operational } = await readWallOperational("personal", now, signal, {
+    ...sources, studio: () => new Promise(() => {}),
+  });
+  expect(operational.coverage.studio).toBe("unavailable");
+  expect(operational.now?.title).toBe("Test");
+  expect(operational.liveWork?.runs).toHaveLength(3);
+}, 10000);

@@ -5,10 +5,9 @@ import { z } from "zod";
 import { membership, observationStore, sharing, somaId } from "./wall-history";
 import { appendObservation, observe } from "./wall-observations";
 import { comparisonPeriod, strategicReadings } from "./wall-readings";
-import { projectWall } from "./wall-audience";
+import { projectWall, wallProjectId as projectId } from "./wall-audience";
 import { readWallSoma, type WallSomaOptions } from "./wall-soma";
 
-const projectId = z.string().regex(/^P[A-Za-z0-9_-]{1,127}$/);
 const project = z.strictObject({
   id: projectId, title: z.string().trim().min(1).max(512),
   lifecycle: z.enum(["draft", "active", "paused", "completed", "archived"]),
@@ -165,9 +164,8 @@ export async function wallCatalog(db: Database, principal: string, options: Wall
   const home = options.catalogHome;
   const principalHash = digest(principal.trim().toLowerCase());
   const scope = digest(home ? resolve(home) : null);
-  db.run("CREATE TABLE IF NOT EXISTS wall_catalog (principal_hash TEXT PRIMARY KEY, body TEXT NOT NULL)");
   const observations = observationStore(db, principalHash, scope);
-  return db.transaction(() => {
+  const transaction = db.transaction(() => {
     const result = db.query<{ body: string }, [string]>("SELECT body FROM wall_catalog WHERE principal_hash = ?").get(principalHash);
     const stored = registry.parse(result ? JSON.parse(result.body) : { revision: 0, projects: [], sources: {} });
     const version = () => digest([principalHash, scope, stored.revision, source]);
@@ -193,5 +191,6 @@ export async function wallCatalog(db: Database, principal: string, options: Wall
       publications: state.publications.map(({ id, share, fingerprint }) => ({
         id, share, active: fingerprints.get(id) === fingerprint,
       })) };
-  }).immediate();
+  });
+  return edit ? transaction.immediate() : transaction.deferred();
 }

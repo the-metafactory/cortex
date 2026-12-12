@@ -4,6 +4,12 @@ import { credentialPattern, wallCommand, wallConfig, WallRegistry } from "../des
 import { stackPrincipalOf } from "./desk-connections";
 import type { MutationGuardContext } from "./mutation-guard";
 import { wallRoutes } from "./wall-routes";
+import { DESK_API_VERSION } from "../../../desk-api";
+import type { Server } from "bun";
+import { realpath, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { selectionOf, WallRead, type WallSources } from "../desk/wall-snapshot";
+import { visibleDigest, wallChanges, type WallSubscription } from "./wall-changes";
 
 const cookieName = "__Host-cortex-wall";
 const displayCookie = new RegExp(`^${cookieName}=(${credentialPattern})$`);
@@ -11,6 +17,7 @@ const cookieAssignment = new RegExp(`(?:^|[;,]\\s*)${cookieName}\\s*=`);
 const embeddedCredential = new RegExp(`(?:^|[^\\w-])${credentialPattern}(?![\\w-])`);
 const pairing = z.strictObject({ challenge: z.string().regex(/^[\w-]{22}$/) });
 const headers = {
+  "X-Desk-Api-Version": DESK_API_VERSION,
   "Cache-Control": "no-store",
   "Cross-Origin-Resource-Policy": "same-origin",
   "Content-Security-Policy": "default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
@@ -48,9 +55,10 @@ export function layoutInput(req: Request) {
   return input(req, 65536);
 }
 
-export async function manageDisplays(req: Request, guard: MutationGuardContext, wall?: WallRegistry, layouts?: unknown) {
+export async function manageDisplays(req: Request, guard: MutationGuardContext, listener?: ReturnType<typeof startWall>, layouts?: unknown) {
+  const wall = listener?.registry;
   if (!wall) return denied(404);
-  if (!guard.localPrincipal && !guard.principals.size) return denied();
+  if (guard.principals.size !== 1) return denied();
   const who = await stackPrincipalOf(req, guard, "Only the stack principal may manage displays.");
   if (who instanceof Response) return who;
   if (new URL(req.url).search) return denied(400);
@@ -59,7 +67,7 @@ export async function manageDisplays(req: Request, guard: MutationGuardContext, 
     const result = wall.manageLayouts(layouts);
     return result.status === 200 ? Response.json(result.body, { headers }) : denied(result.status);
   }
-  if (req.method === "GET") return Response.json({ displays: wall.list() }, { headers });
+  if (req.method === "GET") return Response.json({ origin: listener.origin, displays: wall.list() }, { headers });
   if (req.method !== "POST") return denied(405);
   const parsed = wallCommand.safeParse(await input(req));
   if (!parsed.success) return denied(400);
@@ -71,13 +79,44 @@ function presentationHost(port: number) {
   return `wall-${port}.localhost${port === 80 ? "" : ":" + String(port)}`;
 }
 
-async function present(req: Request, host: string, registry: WallRegistry) {
+const assets = new Map([
+  ["/", "wall.html"], ["/wall.html", "wall.html"], ["/wall.js", "wall.js"], ["/wall.css", "wall.css"],
+]);
+
+interface Presentation extends WallSources {
+  uiDirectory?: string;
+  maxClients?: number;
+}
+
+async function asset(directory: string, name: string, host: string) {
+  const path = join(directory, name);
+  try {
+    if (await realpath(path) !== path || !(await stat(path)).isFile()) return denied(404);
+    return new Response(Bun.file(path), { headers: {
+      ...headers,
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Content-Security-Policy": headers["Content-Security-Policy"].replace("connect-src 'self'",
+        "script-src 'self'; style-src 'self'; worker-src 'none'; connect-src 'self' ws://" + host),
+    } });
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return denied(404);
+    throw error;
+  }
+}
+
+async function present(req: Request, server: Server<WallSubscription>, host: string, registry: WallRegistry,
+  db: Database, options: Presentation) {
   const url = new URL(req.url);
   const origin = req.headers.get("origin");
   const site = req.headers.get("sec-fetch-site");
-  if (req.headers.get("host") !== host || url.search || req.headers.has("authorization") ||
+  const snapshot = url.pathname === wallRoutes.snapshot;
+  const socket = url.pathname === wallRoutes.changes;
+  const landing = url.pathname === "/" && req.method === "GET" && req.headers.get("sec-fetch-mode") === "navigate" &&
+    req.headers.get("sec-fetch-dest") === "document" && req.headers.get("sec-fetch-user") === "?1";
+  if (req.headers.get("host") !== host || (url.search && !snapshot && !socket) || req.headers.has("authorization") ||
       req.headers.has("cf-access-jwt-assertion") || req.headers.has("cf-access-authenticated-user-email") ||
-      (origin !== null && origin !== "http://" + host) || (site !== null && site !== "none" && site !== "same-origin")) return denied();
+      (origin !== null && origin !== "http://" + host) ||
+      (site !== null && site !== "none" && site !== "same-origin" && !landing)) return denied();
   const cookie = req.headers.get("cookie");
   const credential = cookie?.match(displayCookie)?.[1];
   if (cookie !== null && !credential) return denied(401);
@@ -90,27 +129,59 @@ async function present(req: Request, host: string, registry: WallRegistry) {
     const set = `${cookieName}=${result.credential}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${result.maxAge}`;
     return new Response(null, { status: 204, headers: { ...headers, "Set-Cookie": set } });
   }
-  if (url.pathname !== wallRoutes.session || req.method !== "GET") return denied(404);
+  if (req.method !== "GET") return denied(404);
+  const name = assets.get(url.pathname);
+  if (name && options.uiDirectory) return asset(options.uiDirectory, name, host);
+  if (url.pathname === wallRoutes.capabilities) return Response.json({ version: 1 }, { headers });
+  if (socket || snapshot) {
+    if (socket && (!origin || req.headers.get("upgrade")?.toLowerCase() !== "websocket")) return denied();
+    const selection = selectionOf(url);
+    if (!selection) return denied(400);
+    const limit = options.maxClients && options.maxClients > 0 ? options.maxClients : 32;
+    if (server.pendingRequests > limit || (socket && server.pendingWebSockets >= limit)) return denied(429);
+    const read = new WallRead(registry, credential);
+    req.signal.addEventListener("abort", read.stop, { once: true });
+    let upgraded = false;
+    try {
+      const body = await read.snapshot(db, options, selection);
+      if (!read.valid()) return denied(401);
+      if (!body) return denied(503);
+      if (!socket) return Response.json(body, { headers });
+      const data = { read, credential, selection, digest: visibleDigest(body) };
+      if (server.pendingWebSockets >= limit) return denied(429);
+      upgraded = server.upgrade(req, { data, headers });
+      return upgraded ? undefined : denied(400);
+    } catch (error) {
+      if (read.signal.aborted) return denied(401);
+      throw error;
+    } finally {
+      req.signal.removeEventListener("abort", read.stop);
+      if (!upgraded) read.stop();
+    }
+  }
+  if (url.pathname !== wallRoutes.session) return denied(404);
   if (!credential) return Response.json({ audience: "public" }, { headers });
   const authority = registry.resolve(credential);
   if (!authority) return denied(401);
   return Response.json({ audience: authority.audience, expiresAt: authority.lease.expiresAt }, { headers });
 }
 
-export function startWall(db: Database, config: z.input<typeof wallConfig>) {
+export function startWall(db: Database, config: z.input<typeof wallConfig>, options: Presentation = {}) {
   const { port, displays } = wallConfig.parse(config);
   let registry: WallRegistry;
-  const listener = Bun.serve({
+  const changes = wallChanges(db, () => registry, options);
+  const listener = Bun.serve<WallSubscription>({
+    websocket: changes.websocket,
     port, hostname: "127.0.0.1", maxRequestBodySize: 4096, development: false, reusePort: false,
-    fetch: (req, server) => present(req, presentationHost(server.port ?? port), registry),
+    fetch: (req, server) => present(req, server, presentationHost(server.port ?? port), registry, db, options),
     error: () => denied(503),
   });
-  const stop = () => { void listener.stop(true); };
+  const stop = () => { changes.stop(); void listener.stop(true); };
   try {
-    registry = new WallRegistry(db, displays);
+    registry = new WallRegistry(db, displays, Date.now, options.principal);
   } catch (error) {
     stop();
     throw error;
   }
-  return { origin: "http://" + presentationHost(listener.port ?? port), registry, stop };
+  return { origin: "http://" + presentationHost(listener.port ?? port), registry, stop, refresh: () => { changes.refresh(); } };
 }

@@ -17,7 +17,7 @@ const all = () => new Set(WALL_PANEL_IDS);
 function open(db: Database) {
   const registry = new WallRegistry(db, []);
   const activate = (id: string) => {
-    const registration = registry.manage({ op: "register", displayId: id, name: "Screen", audience: "office", ceiling: "office" });
+    const registration = registry.manage({ op: "register", displayId: id, name: "Screen", audience: "office", ceiling: "personal" });
     const pair = registration?.challenge && registry.pair(registration.challenge);
     if (!pair) throw new Error("Expected pairing");
     return pair.credential;

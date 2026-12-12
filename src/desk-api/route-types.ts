@@ -1,4 +1,4 @@
-import type { WallLayoutRequest, WallLayoutResponse, ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
+import type { WallApproval, WallAudience, WallCatalog, WallCatalogEdit, WallCommand, WallDisplays, WallSelection, WallSignal, WallSnapshot, WallLayoutRequest, WallLayoutResponse, ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
 
 declare const BODY: unique symbol;
 
@@ -67,6 +67,15 @@ export interface ConversationWrittenResponse {
 
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
 export interface DeskApiRouteTypes {
+  "GET /api/desk/wall/v1/catalog": { response: WallCatalog };
+  "POST /api/desk/wall/v1/catalog": { request: WallCatalogEdit; response: WallCatalog };
+  "GET /api/desk/wall/v1/displays": { response: WallDisplays };
+  "POST /api/desk/wall/v1/displays": { request: WallCommand; response: WallApproval };
+  "POST /api/desk/wall/v1/pair": { request: { challenge: string }; response: never; status: 204 };
+  "GET /api/desk/wall/v1/session": { response: { audience: WallAudience; expiresAt?: number } };
+  "GET /api/desk/wall/v1/capabilities": { response: { version: 1 } };
+  "GET /api/desk/wall/v1/snapshot": { selection: WallSelection; response: WallSnapshot };
+  "GET /api/desk/wall/v1/changes": { selection: WallSelection; response: never; frame: WallSignal };
   "POST /api/desk/wall/v1/layouts": { request: WallLayoutRequest; response: WallLayoutResponse };
   "GET /api/desk": { response: DeskView | DeskDisabled };
   "GET /api/desk/live-work": { response: LiveWorkSnapshot };

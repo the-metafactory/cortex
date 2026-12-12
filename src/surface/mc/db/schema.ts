@@ -110,6 +110,9 @@ const ATTENTION_INDEX_SQL = [
  */
 
 export const TABLE_NAMES = [
+  "wall_observations",
+  "wall_metric_grants",
+  "wall_catalog",
   "desk_escalation_statuses",
   "desk_decisions",
   "tasks",
@@ -196,6 +199,15 @@ export const TABLE_NAMES = [
 ] as const;
 
 export const SCHEMA_SQL: string[] = [
+  `CREATE TABLE IF NOT EXISTS wall_observations (
+    principal TEXT NOT NULL, scope TEXT NOT NULL, revision INTEGER NOT NULL,
+    record_id TEXT NOT NULL, input TEXT NOT NULL, PRIMARY KEY (principal, scope, revision)
+  ) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS wall_metric_grants (
+    principal TEXT NOT NULL, scope TEXT NOT NULL, measurement TEXT NOT NULL,
+    grant_json TEXT NOT NULL, PRIMARY KEY (principal, scope, measurement)
+  ) WITHOUT ROWID`,
+  "CREATE TABLE IF NOT EXISTS wall_catalog (principal_hash TEXT PRIMARY KEY, body TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS desk_decisions (id TEXT PRIMARY KEY, operation_key TEXT NOT NULL UNIQUE, item_key TEXT NOT NULL, action TEXT NOT NULL, repo TEXT NOT NULL, node_id TEXT NOT NULL, title TEXT NOT NULL, text TEXT, decided_at INTEGER NOT NULL, outcome TEXT NOT NULL, outcome_detail TEXT, outcome_at INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS desk_decisions_decided ON desk_decisions (decided_at)",
   "CREATE TABLE IF NOT EXISTS desk_escalation_statuses (source TEXT NOT NULL, ref TEXT NOT NULL, expires_at INTEGER NOT NULL, refusal TEXT, PRIMARY KEY (source, ref))",

@@ -29,13 +29,10 @@ export async function exerciseWallLayouts() {
   const registration = await manage({ op: "register", displayId, name: "Hall", audience: "office", ceiling: "office" });
   const { challenge } = await registration.json() as { challenge: string };
   assert.equal((await request(read)).status, 403);
-  const paired = await post(listener + wallRoutes.pair, { challenge }, wall);
-  assert.equal(paired.status, 204);
-  const cookie = paired.headers.get("set-cookie")?.split(";")[0];
-  assert.ok(cookie);
+  const cookie = await rig.pair(challenge);
   assert.equal((await post(rig.day + wallRoutes.layouts, read, {})).status, 403);
   const { document, presets } = await success(read);
-  assert.deepEqual(document.layouts[0]?.panels, presets.operational);
+  assert.deepEqual(document.layouts[0]?.panels, presets.strategic);
   const morning = { id: "new:1", name: "Morning", preset: "overview" as const, panels: presets.overview };
   const create = save({ ...document, active: morning.id, layouts: [...document.layouts, morning] });
   const first = (await success(create)).document;

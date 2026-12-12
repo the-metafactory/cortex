@@ -24,3 +24,23 @@ export function conversationLabel(response: DeskApiRouteTypes["GET /api/conversa
 export function askPayload(startId: string, text: string, area?: string): DeskApiRouteTypes["POST /api/conversations/asks"]["request"] {
   return area ? { startId, text, area } : { startId, text };
 }
+
+type DisplayRead = DeskApiRouteTypes["GET /api/desk/wall/v1/snapshot"];
+type Change = DeskApiRouteTypes["GET /api/desk/wall/v1/changes"];
+
+export function wallRefresh(frame: Change["frame"], response: DisplayRead["response"]): DisplayRead["selection"] {
+  const view = response.strategy?.view ?? "portfolio";
+  const selected: Change["selection"] = { view };
+  return frame === "changed" ? selected : {};
+}
+
+export function displayOrigin(response: DeskApiRouteTypes["GET /api/desk/wall/v1/displays"]["response"]): string {
+  return response.origin;
+}
+
+export function publishProject(catalog: DeskApiRouteTypes["GET /api/desk/wall/v1/catalog"]["response"]):
+  DeskApiRouteTypes["POST /api/desk/wall/v1/catalog"]["request"] {
+  return { expectedVersion: catalog.version, change: {
+    op: "project", project: { id: "P1", title: "Example", lifecycle: "active", share: ["office"] },
+  } };
+}

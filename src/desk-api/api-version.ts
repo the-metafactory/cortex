@@ -1,1 +1,1 @@
-export const DESK_API_VERSION = "2.5.0";
+export const DESK_API_VERSION = "2.6.0";

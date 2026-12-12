@@ -1,5 +1,5 @@
 {
-  "version": "2.5.0",
+  "version": "2.6.0",
   "routes": [
     "DELETE /api/conversations/grants/{grantId}",
     "DELETE /api/desk/corrections",
@@ -59,6 +59,12 @@
     "GET /api/desk/studio/{thread}/draft/snapshots/{snapshot}",
     "GET /api/desk/unimportant",
     "GET /api/desk/vips",
+    "GET /api/desk/wall/v1/capabilities",
+    "GET /api/desk/wall/v1/catalog",
+    "GET /api/desk/wall/v1/changes",
+    "GET /api/desk/wall/v1/displays",
+    "GET /api/desk/wall/v1/session",
+    "GET /api/desk/wall/v1/snapshot",
     "GET /api/vigil/subjects",
     "PATCH /api/conversations/{id}",
     "PATCH /api/conversations/{id}/proposals/{proposalId}",
@@ -123,7 +129,10 @@
     "POST /api/desk/vips",
     "POST /api/desk/voice/speak",
     "POST /api/desk/voice/transcribe",
+    "POST /api/desk/wall/v1/catalog",
+    "POST /api/desk/wall/v1/displays",
     "POST /api/desk/wall/v1/layouts",
+    "POST /api/desk/wall/v1/pair",
     "PUT /api/conversations/{id}/draft",
     "PUT /api/desk/graph-repositories/{ref}",
     "PUT /api/desk/studio/{thread}/draft"

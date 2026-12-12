@@ -42,9 +42,14 @@ export class WallLayoutStore {
     return this.db.query<Stored, [string]>("SELECT * FROM wall_layouts WHERE displayId=?").get(displayId);
   }
 
+  private initial(displayId: string) {
+    const row = this.db.query<{ ceiling: string }, [string]>("SELECT ceiling FROM wall_displays WHERE displayId=?").get(displayId);
+    return initialLayout(row?.ceiling === "personal" ? "operational" : "strategic");
+  }
+
   read(displayId: string) {
     const row = this.row(displayId);
-    return row ? decode(row) : initialLayout();
+    return row ? decode(row) : this.initial(displayId);
   }
 
   private put(displayId: string, { revision, ...payload }: WallLayoutDocument, requestId: string | null, fingerprint: string | null) {
@@ -64,7 +69,7 @@ export class WallLayoutStore {
       if (!authorized(displayId)) return { status: 403 };
       const row = this.row(displayId);
       if (!row && !writing) return null;
-      const current = row ? decode(row) : initialLayout();
+      const current = row ? decode(row) : this.initial(displayId);
       if (!current) return { status: 422 };
       const reply = (document: WallLayoutDocument, changed = false): Result => ({
         status: 200, body: { document, presets: layoutPresets() }, changed,

@@ -1,7 +1,7 @@
 import { randomBytes, createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
-import { audience, maxLeaseMs, wallId } from "./wall-audience";
+import { audience, maxLeaseMs, wallId, wallProjectId } from "./wall-audience";
 import type { WallPanelId } from "../../../desk-api";
 import { effectivePanels } from "./wall-layout";
 import { WallLayoutStore } from "./wall-layout-store";
@@ -17,6 +17,9 @@ const withinCeiling = ({ audience: level, ceiling }: Pick<Profile, "audience" | 
 
 export const wallConfig = z.strictObject({
   port: z.int().min(0).max(65535),
+  workProjects: z.array(z.strictObject({
+    kind: z.enum(["task", "meeting", "run"]), id: z.string().trim().min(1).max(512), project: wallProjectId,
+  })).max(4096).optional(),
   displays: z.array(profile.refine(withinCeiling)).default([]),
 }).refine(({ displays }) => new Set(displays.map(row => row.displayId)).size === displays.length);
 
@@ -38,9 +41,18 @@ const lifetime = 30 * DAY_MS;
 type Binding = Profile & { current: Profile["audience"]; issued: number; expires: number };
 
 export class WallRegistry {
-  private readonly layouts: WallLayoutStore;
+  private readonly bindings = new EventTarget();
 
-  constructor(private db: Database, configured: Profile[], private now = Date.now) {
+  onBindingChange(displayId: string, stop: () => void) {
+    this.bindings.addEventListener(displayId, stop);
+    return () => { this.bindings.removeEventListener(displayId, stop); };
+  }
+
+  private readonly layouts: WallLayoutStore;
+  private readonly owner: string;
+
+  constructor(private db: Database, configured: Profile[], private now = Date.now, principal = "") {
+    this.owner = digest(principal.trim().toLowerCase());
     db.run(`CREATE TABLE IF NOT EXISTS wall_displays (
       displayId TEXT PRIMARY KEY, name TEXT NOT NULL, audience TEXT NOT NULL, ceiling TEXT NOT NULL,
       configured INTEGER NOT NULL, current TEXT NOT NULL, challenge TEXT UNIQUE, deadline INTEGER,
@@ -48,6 +60,7 @@ export class WallRegistry {
     )`);
     this.layouts = new WallLayoutStore(db);
     db.transaction(() => {
+      this.activateOwner();
       const existing = db.query<Profile, []>("SELECT displayId, name, audience, ceiling FROM wall_displays WHERE configured=1").all();
       const pending = new Map(configured.map(row => [row.displayId, row]));
       for (const row of existing) {
@@ -68,6 +81,31 @@ export class WallRegistry {
     }).immediate();
   }
 
+  private activeOwner() {
+    return this.db.query<{ fingerprint: string }, []>("SELECT fingerprint FROM wall_owner WHERE singleton=1").get()?.fingerprint;
+  }
+
+  private activateOwner() {
+    const db = this.db;
+    db.run("CREATE TABLE IF NOT EXISTS wall_owner (singleton INTEGER PRIMARY KEY CHECK(singleton=1), fingerprint TEXT NOT NULL)");
+    const prior = this.activeOwner();
+    if (prior === this.owner) return;
+    db.run(`CREATE TABLE IF NOT EXISTS wall_archives (
+      owner TEXT NOT NULL, displayId TEXT NOT NULL, name TEXT NOT NULL, audience TEXT NOT NULL, ceiling TEXT NOT NULL,
+      configured INTEGER NOT NULL, payload TEXT, PRIMARY KEY(owner, displayId)
+    )`);
+    db.run(`INSERT INTO wall_archives(owner,displayId,name,audience,ceiling,configured,payload)
+      SELECT ?,d.displayId,d.name,d.audience,d.ceiling,d.configured,l.payload
+      FROM wall_displays d LEFT JOIN wall_layouts l ON d.displayId=l.displayId`, [prior ?? "unbound"]);
+    db.run("DELETE FROM wall_displays");
+    db.run(`INSERT INTO wall_displays(displayId,name,audience,ceiling,configured,current)
+      SELECT displayId,name,audience,ceiling,configured,audience FROM wall_archives WHERE owner=?`, [this.owner]);
+    db.run(`INSERT INTO wall_layouts(displayId,revision,payload)
+      SELECT displayId,lower(hex(randomblob(16))),payload FROM wall_archives WHERE owner=? AND payload IS NOT NULL`, [this.owner]);
+    db.run("DELETE FROM wall_archives WHERE owner=?", [this.owner]);
+    db.run("INSERT OR REPLACE INTO wall_owner VALUES(1,?)", [this.owner]);
+  }
+
   private insert(row: Profile, configured: boolean) {
     const { displayId, name, audience, ceiling } = row;
     return this.db.run(`INSERT INTO wall_displays(displayId,name,audience,ceiling,current,configured)
@@ -78,11 +116,12 @@ export class WallRegistry {
   list() {
     return this.db.query(`SELECT displayId,name,audience,ceiling,current,configured,expires,
       CASE WHEN expires > ? THEN 'active' WHEN deadline > ? THEN 'pending' ELSE 'inactive' END AS status
-      FROM wall_displays ORDER BY displayId`).all(this.now(), this.now());
+      FROM wall_displays WHERE EXISTS (SELECT 1 FROM wall_owner WHERE fingerprint=?) ORDER BY displayId`).all(this.now(), this.now(), this.owner);
   }
 
   manage(command: z.infer<typeof wallCommand>) {
-    return this.db.transaction(() => {
+    const result = this.db.transaction(() => {
+      if (this.activeOwner() !== this.owner) return null;
       const { displayId, op } = command;
       const now = this.now();
       if (op === "register" && !this.insert(command, false)) return null;
@@ -100,19 +139,22 @@ export class WallRegistry {
       if (!result.changes) return null;
       return challenge ? { challenge, deadline } : { ok: true };
     }).immediate();
+    if (result) this.bindings.dispatchEvent(new Event(command.displayId));
+    return result;
   }
 
   pair(challenge: string) {
     const credential = issueCredential();
     const now = this.now();
     const result = this.db.run(`UPDATE wall_displays SET challenge=NULL, deadline=NULL, credential=?, issued=?, expires=?
-      WHERE challenge=? AND deadline>? AND deadline<=?`,
-    [digest(credential), now, now + lifetime, digest(challenge), now, now + challengeLifetime]);
+      WHERE challenge=? AND deadline>? AND deadline<=? AND EXISTS (SELECT 1 FROM wall_owner WHERE fingerprint=?)`,
+    [digest(credential), now, now + lifetime, digest(challenge), now, now + challengeLifetime, this.owner]);
     return result.changes ? { credential, maxAge: lifetime / 1000 } : null;
   }
 
   manageLayouts(input: unknown) {
     return this.layouts.manage(input, displayId => {
+      if (this.activeOwner() !== this.owner) return false;
       const row = this.db.query<Binding, [string]>("SELECT * FROM wall_displays WHERE displayId=? AND credential IS NOT NULL").get(displayId);
       return this.active(row) !== null;
     });
@@ -132,7 +174,8 @@ export class WallRegistry {
   }
 
   resolve(credential: string) {
-    return this.active(this.db.query<Binding, [string]>("SELECT * FROM wall_displays WHERE credential=?").get(digest(credential)));
+    return this.active(this.db.query<Binding, [string, string]>(`SELECT * FROM wall_displays WHERE credential=?
+      AND EXISTS (SELECT 1 FROM wall_owner WHERE fingerprint=?)`).get(digest(credential), this.owner));
   }
 
   private active(row: Binding | null) {

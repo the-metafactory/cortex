@@ -205,6 +205,7 @@ import type { ProcessManager } from "./session/process-manager";
 import type { SpawnFn } from "./session/endpoint-resolver";
 import { join, dirname, relative, isAbsolute, sep } from "path";
 import { fileURLToPath } from "url";
+import { wallDeskSources } from "./desk/sources/wall-desk";
 
 const VERSION = "0.1.0";
 const startTime = Date.now();
@@ -514,7 +515,7 @@ export function startServer(
           authorizer,
           deskRuntime,
           { ...options, vigil: deskVigil(options) },
-          wall?.registry,
+          wall,
         )));
       }
 
@@ -633,7 +634,12 @@ export function startServer(
 
   if (config.wall) {
     try {
-      wall = startWall(db, config.wall);
+      const principal = guardBase.principals.size === 1 ? [...guardBase.principals][0] : undefined;
+      wall = startWall(db, config.wall, {
+        principal, uiDirectory, maxClients,
+        catalog: options.desk?.enabled ? options.desk : undefined,
+        operational: principal ? wallDeskSources(db, deskRuntime, deskVigil(options), principal, options.liveWork, options.placement, config.wall.workProjects) : undefined,
+      });
     } catch (error) {
       void server.stop(true);
       throw error;
@@ -669,7 +675,7 @@ export function startServer(
   return {
     wallOrigin: wall?.origin,
     server, port: server.port ?? config.port, wsRegistry, stop,
-    notifyLiveWorkChange: principal => { liveWorkSubscribers.notify(principal.trim().toLowerCase()); },
+    notifyLiveWorkChange: principal => { liveWorkSubscribers.notify(principal.trim().toLowerCase()); wall?.refresh(); },
   };
 }
 
@@ -689,7 +695,7 @@ async function handleApi(
   authorizer: Authorizer | null = null,
   desk?: DeskRuntime,
   views: MissionControlViews = {},
-  wall?: ReturnType<typeof startWall>["registry"],
+  wall?: ReturnType<typeof startWall>,
 ): Promise<Response> {
   const { conversations, connectionSetup, adapterAssets, graphScope, graphSurfaces, balanceSurfaces, flowSurfaces, vigil } = views;
   const { pathname } = url;
@@ -697,7 +703,11 @@ async function handleApi(
   if (pathname === "/api/conversations" || pathname.startsWith("/api/conversations/")) return handleConversations(req, url, guard, conversations, { db, runtime: desk });
 
   if (pathname === DESK_PLACEMENT_PATH) return handleDeskPlacement(req, guard, views.placement);
-  if (pathname === wallRoutes.catalog) return handleWallCatalog(req, guard, db, desk?.options);
+  if (pathname === wallRoutes.catalog) {
+    const response = await handleWallCatalog(req, guard, db, desk?.options);
+    if (response.ok && req.method === "POST") wall?.refresh();
+    return response;
+  }
   if (pathname === DESK_LIVE_WORK_PATH) return handleDeskLiveWork(req, guard, views.liveWork);
 
   if (pathname === DESK_BALANCE_READ_PATH) return handleDeskBalanceRead(req, guard, views.balanceConnection);

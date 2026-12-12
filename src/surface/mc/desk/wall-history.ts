@@ -10,14 +10,6 @@ const grants = z.array(z.strictObject({ ...membership, fingerprint: z.string() }
 const projects = "projects";
 
 export function observationStore(db: Database, principal: string, home: string) {
-  db.run(`CREATE TABLE IF NOT EXISTS wall_observations (
-    principal TEXT NOT NULL, scope TEXT NOT NULL, revision INTEGER NOT NULL,
-    record_id TEXT NOT NULL, input TEXT NOT NULL, PRIMARY KEY (principal, scope, revision)
-  ) WITHOUT ROWID`);
-  db.run(`CREATE TABLE IF NOT EXISTS wall_metric_grants (
-    principal TEXT NOT NULL, scope TEXT NOT NULL, measurement TEXT NOT NULL,
-    grant_json TEXT NOT NULL, PRIMARY KEY (principal, scope, measurement)
-  ) WITHOUT ROWID`);
   function history(scope: string) {
     const rows = db.query<{ id: string; input: string }, [string, string]>(
       "SELECT record_id AS id, input FROM wall_observations WHERE principal = ? AND scope = ? ORDER BY revision",
