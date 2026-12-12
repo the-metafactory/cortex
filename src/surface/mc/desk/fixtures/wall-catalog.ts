@@ -13,15 +13,28 @@ const principal = "owner@example.invalid";
 export async function catalogFixture() {
   const root = await mkdtemp(join(await realpath(tmpdir()), "wall-catalog-"));
   const home = join(root, "soma");
-  const profile = join(home, "profile");
-  const goals = join(profile, "goals");
-  await mkdir(goals, { recursive: true });
-  await writeFile(join(profile, "purpose.md"), "## Missions\n- M1: Service\n- M2: Hidden mission\n## Principles\n- Private\n");
+  const somaBin = join(root, "soma-cli");
+  const output = join(home, "response");
+  await mkdir(home);
+  await writeFile(somaBin, `#!/bin/sh
+[ "$#" = 5 ] && [ "$1" = goal ] && [ "$2" = catalog ] && [ "$3" = --wording ] && [ "$4" = --soma-home ] || exit 2
+exec cat "$5/response"
+`, { mode: 0o700 });
+  const response = {
+    version: 1,
+    coverage: { missions: "ready", goals: "ready" },
+    records: ["Service", "Hidden mission"].map((title, index) => ({
+      id: "M" + String(index + 1), kind: "mission", title, lifecycle: "unknown", source: "soma",
+    })),
+    links: [] as { from: string; to: string }[],
+  };
+  const answer = (payload: unknown = response) => writeFile(output, JSON.stringify(payload));
+  await answer();
   function start(principals = [principal], catalogHome = home) {
     const db = initDatabase(join(root, "mc.db"));
     const server = startServer({
       ...DEFAULT_CONFIG, port: 0, governance: { principals, localPrincipal: principal },
-    }, db, { desk: { enabled: true, displayName: "", topN: 5, rangerUrl: "", areas: [], sources: [], catalogHome } });
+    }, db, { desk: { enabled: true, displayName: "", topN: 5, rangerUrl: "", areas: [], sources: [], somaBin, catalogHome } });
     const url = `http://127.0.0.1:${server.port}${wallRoutes.catalog}`;
     const stop = () => { server.stop(true); db.close(); };
     return { url, stop };
@@ -36,7 +49,7 @@ export async function catalogFixture() {
     return await response.json() as View;
   }
   return {
-    home, profile, goals, root, request, view,
+    home, output, somaBin, response, answer, root, request, view,
     restart(principals?: string[], path?: string) { service.stop(); service = start(principals, path); },
     async close() { service.stop(); await rm(root, { recursive: true, force: true }); },
   };

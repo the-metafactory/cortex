@@ -24,7 +24,7 @@ export async function handleWallCatalog(req: Request, guard: MutationGuardContex
     edit = parsed.data;
   }
   try {
-    const result = await wallCatalog(db, principal, desk.catalogHome, edit);
+    const result = await wallCatalog(db, principal, desk, edit);
     return result.error ? fail(409, result.error) : reply(200, result);
   } catch (error) {
     process.stderr.write(error instanceof Error ? "Wall catalog storage failed\n" : "Wall catalog rejected\n");

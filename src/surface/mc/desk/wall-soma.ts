@@ -1,85 +1,63 @@
-import { constants } from "node:fs";
-import { open, readdir, realpath } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { realpath } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
+import { runCommand } from "../common/spawn";
+import type { DeskOptions } from "./compose";
 
-const goalFields = z.object({
-  id: z.string().regex(/^G\d{1,127}$/),
-  status: z.enum(["draft", "active", "paused", "achieved", "dropped"]),
-  supports: z.array(z.string().regex(/^M\d{1,127}$/)).default([]),
-  sensor: z.string().min(1).optional(),
-  review_by: z.iso.date().optional(),
-  pursuit_window: z.int().positive().optional(),
+const coverage = z.enum(["ready", "unavailable"]);
+const goalId = z.string().regex(/^G\d{1,127}$/);
+const missionId = z.string().regex(/^M\d{1,127}$/);
+const fields = {
+  title: z.string().trim().min(1).regex(/^[^\r\n]+$/),
+  source: z.literal("soma"),
+};
+const record = z.discriminatedUnion("kind", [
+  z.strictObject({ ...fields, id: missionId, kind: z.literal("mission"), lifecycle: z.literal("unknown") }),
+  z.strictObject({
+    ...fields, id: goalId, kind: z.literal("goal"),
+    lifecycle: z.enum(["draft", "active", "paused", "achieved", "dropped"]),
+  }),
+]);
+const catalog = z.strictObject({
+  version: z.literal(1),
+  coverage: z.strictObject({ missions: coverage, goals: coverage }),
+  records: z.array(record).max(2048),
+  links: z.array(z.strictObject({ from: goalId, to: missionId })),
+}).refine(result => {
+  const ids = new Set<string>();
+  const edges = new Set<string>();
+  const counts = { mission: 0, goal: 0 };
+  for (const row of result.records) {
+    if (result.coverage[row.kind === "mission" ? "missions" : "goals"] !== "ready" || ids.has(row.id)) return false;
+    if (++counts[row.kind] > 1024) return false;
+    ids.add(row.id);
+  }
+  for (const { from, to } of result.links) {
+    const key = from + "/" + to;
+    if (!ids.has(from) || !ids.has(to) || edges.has(key)) return false;
+    edges.add(key);
+  }
+  return true;
 });
 
-async function readProfileFile(path: string) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+type Source = z.infer<typeof catalog>;
+const unavailable = (): Source => ({
+  version: 1, coverage: { missions: "unavailable", goals: "unavailable" }, records: [], links: [],
+});
+
+export type WallSomaOptions = Pick<DeskOptions, "catalogHome" | "somaBin">;
+
+export async function readWallSoma({ catalogHome, somaBin }: WallSomaOptions = {}): Promise<Source> {
+  if (!catalogHome || !isAbsolute(catalogHome) || !somaBin) return unavailable();
   try {
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error("Unsupported profile file");
-    return await file.readFile("utf8");
-  } finally {
-    await file.close();
+    const home = resolve(catalogHome);
+    if (await realpath(catalogHome) !== home) return unavailable();
+    const result = await runCommand([somaBin, "goal", "catalog", "--wording", "--soma-home", home],
+      3000, undefined, undefined, true, { maxOutputBytes: 1024 * 1024 });
+    if (result.code !== 0 || result.signal !== null) return unavailable();
+    return catalog.parse(JSON.parse(result.stdout));
+  } catch (error) {
+    if (error instanceof Error) return unavailable();
+    throw error;
   }
-}
-
-async function checkedDirectory(path: string) {
-  if (await realpath(path) !== path) throw new Error("Redirected profile directory");
-  return path;
-}
-
-async function missions(profile: string) {
-  const text = await readProfileFile(join(profile, "purpose.md")).catch((error: unknown) => {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    return readProfileFile(join(profile, "telos.md"));
-  });
-  const lines = text.split(/\r?\n/).map(line => line.trim());
-  const start = lines.indexOf("## Missions");
-  const heading = start < 0 ? lines.indexOf("## Goals") : start;
-  if (heading < 0) throw new Error("Mission section absent");
-  const seen = new Set<string>();
-  const rows = [];
-  for (const line of lines.slice(heading + 1)) {
-    if (line.startsWith("## ")) break;
-    if (!line.startsWith("- ")) continue;
-    const match = /^-\s+(M\d{1,127})\b(.*)$/.exec(line);
-    const id = match?.[1];
-    const title = match?.[2]?.replace(/^[:\s-]+/, "").trim();
-    if (!id || !title || seen.has(id)) throw new Error("Ambiguous mission identity");
-    seen.add(id);
-    rows.push({ id, title, lifecycle: "unknown" as const, kind: "mission" as const, source: "soma" as const });
-  }
-  return rows;
-}
-
-async function goals(profile: string) {
-  const dir = await checkedDirectory(join(profile, "goals"));
-  const rows = [];
-  const links = [];
-  for (const file of (await readdir(dir)).sort()) {
-    if (!/^G\d+\.md$/.test(file)) continue;
-    const parts = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(await readProfileFile(join(dir, file)));
-    const title = parts?.[2]?.split(/\r?\n/).find(line => line.trim())?.trim().replace(/^#+\s+/, "");
-    if (!parts?.[1] || !title) throw new Error("Malformed goal");
-    const { id, status, supports } = goalFields.parse(Bun.YAML.parse(parts[1]));
-    if (file !== id + ".md") throw new Error("Mismatched goal identity");
-    rows.push({ id, title, lifecycle: status, kind: "goal" as const, source: "soma" as const });
-    for (const to of new Set(supports)) links.push({ from: id, to });
-  }
-  return { rows, links };
-}
-
-export async function readWallSoma(home?: string) {
-  const profile = home && isAbsolute(home)
-    ? checkedDirectory(resolve(home)).then(root => checkedDirectory(join(root, "profile")))
-    : Promise.reject(new Error("No authorized Soma home"));
-  const [mission, goal] = await Promise.allSettled([profile.then(missions), profile.then(goals)]);
-  return {
-    coverage: {
-      missions: mission.status === "fulfilled" ? "ready" : "unavailable",
-      goals: goal.status === "fulfilled" ? "ready" : "unavailable",
-    },
-    records: [...(mission.status === "fulfilled" ? mission.value : []), ...(goal.status === "fulfilled" ? goal.value.rows : [])],
-    links: goal.status === "fulfilled" ? goal.value.links : [],
-  };
 }

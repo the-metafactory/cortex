@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cp, rename, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { assignmentChange, catalogFixture, projectChange, publishChange } from "../fixtures/wall-catalog";
 import { unregistered, wallDisplay, wallNow } from "../fixtures/wall-audience";
 import { projectWallCatalog } from "../wall-catalog";
@@ -10,16 +9,15 @@ let fixture: Awaited<ReturnType<typeof catalogFixture>>;
 beforeEach(async () => { fixture = await catalogFixture(); });
 afterEach(async () => { await fixture.close(); });
 
-const goal = (id = "G1", supports = "M1, M2", title = "Service") =>
-  writeFile(join(fixture.goals, id + ".md"), `---
-id: ${id}
-status: paused
-supports: [${supports}]
-sensor: confidential
----
-# ${title}
-Private body
-`);
+async function goal(id = "G1", supports = "M1, M2", title = "Service") {
+  const { response } = fixture;
+  response.records = response.records.filter(row => row.id !== id);
+  response.records.push({ id, title, kind: "goal", lifecycle: "paused", source: "soma" });
+  response.links = response.links.filter(edge => edge.from !== id);
+  for (const to of supports.split(", ").filter(Boolean)) response.links.push({ from: id, to });
+  await fixture.answer();
+}
+
 async function apply(...changes: unknown[]) {
   let view = await fixture.view();
   for (const change of changes) view = await fixture.view({ expectedVersion: view.version, change });
@@ -102,11 +100,11 @@ test("native membership changes allow primary replacement and offline revocation
   const updated = await apply(assignmentChange("G1", "M2"));
   expect(updated.publications[0]?.active).toBe(false);
   expect(updated.links).toMatchObject([{ to: "M2", primary: true }]);
-  await rename(fixture.goals, fixture.goals + "-offline");
+  await rename(fixture.output, fixture.output + "-offline");
   const offline = await apply({ ...publishChange("G1"), share: [] });
   expect(offline.coverage.goals).toBe("unavailable");
   expect(offline.links).toEqual([]);
-  await rename(fixture.goals + "-offline", fixture.goals);
+  await rename(fixture.output + "-offline", fixture.output);
   await goal();
   const restored = await fixture.view();
   expect(restored.links.filter(row => row.primary).map(row => row.to)).toEqual(["M2"]);
@@ -114,22 +112,62 @@ test("native membership changes allow primary replacement and offline revocation
 });
 
 test("missing, malformed and redirected sources differ from authorized empty collections", async () => {
-  expect((await readWallSoma()).coverage).toEqual({ missions: "unavailable", goals: "unavailable" });
-  await writeFile(join(fixture.profile, "purpose.md"), "## Missions\n");
+  const unavailable = { missions: "unavailable", goals: "unavailable" } as const;
+  const { somaBin, home, response, output } = fixture;
+  for (const config of [{}, { somaBin }, { catalogHome: home }, { somaBin, catalogHome: "." }, { somaBin: somaBin + "-missing", catalogHome: home }]) {
+    expect((await readWallSoma(config)).coverage).toEqual(unavailable);
+  }
+  await fixture.answer({ ...response, records: [] });
   const empty = await fixture.view();
   expect(empty.records).toEqual([]);
   expect(empty.coverage).toEqual({ missions: "ready", goals: "ready", projects: "ready" });
-  for (const bullet of ["M1:", "Missing code"]) {
-    await writeFile(join(fixture.profile, "purpose.md"), "## Missions\n- " + bullet + "\n");
-    expect((await fixture.view()).coverage.missions).toBe("unavailable");
+  await goal();
+  const first = response.records[0]!;
+  for (const invalid of [
+    { ...response, version: 2 },
+    { ...response, extra: "private" },
+    { ...response, records: [...response.records, first] },
+    { ...response, records: [{ ...first, id: "G1" }] },
+    { ...response, records: [{ ...first, title: "" }] },
+    { ...response, records: [{ ...first, sensor: "private" }] },
+    { ...response, coverage: { missions: "unavailable", goals: "ready" } },
+    { ...response, links: [{ from: "G1", to: "M3" }] },
+    { ...response, links: [...response.links, response.links[0]] },
+  ]) {
+    await fixture.answer(invalid);
+    expect((await fixture.view()).coverage).toEqual({ ...unavailable, projects: "ready" });
   }
-  await symlink(join(fixture.profile, "purpose.md"), join(fixture.goals, "G1.md"));
-  expect((await fixture.view()).coverage).toEqual({ missions: "unavailable", goals: "unavailable", projects: "ready" });
+  await writeFile(output, "private invalid JSON");
+  expect((await fixture.view()).records).toEqual([]);
+  await writeFile(output, JSON.stringify(response) + " ".repeat(1024 * 1024));
+  expect((await fixture.view()).coverage.goals).toBe("unavailable");
+  await fixture.answer({ ...response, records: [first], links: [], coverage: { missions: "ready", goals: "unavailable" } });
+  expect((await fixture.view()).records.map(row => row.id)).toEqual(["M1"]);
 });
+
+test("the CLI must exit successfully within the time limit", async () => {
+  for (const last of ["exit 1", "exec sleep 30"]) {
+    await writeFile(fixture.somaBin, `#!/bin/sh
+cat "$5/response"
+echo confidential >&2
+${last}
+`);
+    const result = await fixture.view();
+    expect(result.coverage.missions).toBe("unavailable");
+    expect(result.records).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain("confidential");
+  }
+}, 10000);
 
 test("switching Soma homes preserves projects but never inherits publications or edges for reused codes", async () => {
   await goal();
   const initial = await apply(projectChange("P1"), publishChange("G1"), assignmentChange("P1", "G1"));
+  const deletion = async (expectedVersion: string) => {
+    const response = await fixture.request({ expectedVersion, change: { op: "delete", id: "P1" } });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: "linked-project" });
+  };
+  await deletion(initial.version);
   fixture.restart(undefined, fixture.home + "/");
   expect(await fixture.view()).toEqual(initial);
   const copy = fixture.home + "-copy";
@@ -140,6 +178,7 @@ test("switching Soma homes preserves projects but never inherits publications or
   expect(other.assignments).toEqual([]);
   expect(other.publications).toEqual([]);
   expect(other.version).not.toBe(initial.version);
+  await deletion(other.version);
   const alias = fixture.home + "-alias";
   await symlink(copy, alias);
   fixture.restart(undefined, alias);

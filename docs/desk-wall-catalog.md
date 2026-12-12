@@ -1,20 +1,18 @@
 # Strategic Wall catalog
 
-The personal workspace uses `GET /api/desk/wall/v1/catalog` and `POST /api/desk/wall/v1/catalog` on Mission Control. Both require enabled Desk, the stack principal and a single owner in `mc.governance.principals`. Configure the matching local principal for loopback. The display never receives the management response. The Wall snapshot can consume `projectWallCatalog` with server authority and the current time.
+The personal workspace uses `GET /api/desk/wall/v1/catalog` and `POST /api/desk/wall/v1/catalog` on Mission Control. Both require enabled Desk, the stack principal and a single principal in `mc.governance.principals`. Configure the matching local principal for loopback. The display never receives the management response. The Wall snapshot can consume `projectWallCatalog` with authority from the Cortex runtime and the current time.
 
 ## Authorize a Soma source
 
-Set `mc.desk.soma.catalogHome` to the absolute canonical directory of the authorized Soma home. The provider has no ambient home fallback. Redirected directories and symbolic links to files fail closed. One principal's Threva projects persist in the MC database when the source changes. Each home has independent assignments and publication grants, even if two profiles reuse the same IDs.
+Set `mc.desk.soma.bin` to the Soma executable and `mc.desk.soma.catalogHome` to the absolute canonical directory of the authorized Soma home. Both settings are required. The provider has no ambient home fallback. Each principal's Threva projects persist in the MC database when the source changes. Each home has independent assignments and publication grants, even if two profiles reuse the same IDs.
 
-The provider follows Soma's `src/home/soma-home.ts` and `src/goal-records.ts` formats.
+Desk requests `soma goal catalog --wording --soma-home <directory>` through the version 1 contract tracked in [Soma #1359](https://github.com/the-metafactory/soma/issues/1359). [Cortex #3926](https://github.com/the-metafactory/cortex/issues/3926) tracks replacing this transitional CLI integration with the bus. Soma owns profile storage, source confinement and parsing. Desk validates the version, collection coverage, record identities, lifecycle and native edges. It treats an older executable, a failed command, a response exceeding one MiB, a three-second timeout or an invalid payload as unavailable coverage.
 
-- In `profile/purpose.md`, use `## Missions` and a unique leading code on every mission bullet, for example `- M1: Improve service`. The provider accepts the legacy `telos.md` filename and `## Goals` heading. Soma supplies no mission lifecycle, so these records carry `unknown`.
-- In `profile/goals/G<n>.md`, the filename and frontmatter ID must match. Desk reads the status, first nonblank wording line and explicit `supports` codes. It omits the private body, sensor and commands.
-- A present empty mission section or empty goals directory is ready. A missing source, malformed record, duplicate code or uncoded starter mission makes that collection unavailable. This is stricter than a profile load that can skip records with warnings. No mission IDs are derived from titles or list position.
+A ready collection can be empty. Soma reports missing or malformed collections separately. Give each mission a unique leading code such as `M1`. An uncoded starter mission makes mission coverage unavailable. Mission lifecycle is unknown. Only explicit Soma relationships establish membership.
 
 ## Edit projects and relationships
 
-GET returns records, visible links, source coverage, private assignments, publication status, revision and an opaque version. POST a JSON body containing `expectedVersion` from the last response and one `change`. A successful edit returns the updated catalog. On HTTP 409 reload and resolve the conflict. The version includes Soma observations, so a changed title or relationship can invalidate an outstanding edit.
+GET returns records, visible links, source coverage, private assignments, publication status, revision and an opaque version. POST a JSON payload containing `expectedVersion` from the last response and one `change`. A successful edit returns the updated catalog. On HTTP 409 reload and resolve the conflict. The version includes Soma observations, so a changed title or relationship can invalidate an outstanding edit.
 
 | Operation | Example change |
 | --- | --- |
@@ -28,6 +26,10 @@ Project IDs begin with P. Project lifecycle is draft, active, paused, completed 
 
 Personal includes all authorized records. Public and Office each require explicit release of both endpoints and the link. Contribution weights stay personal. A Soma publication binds the record's ID, title and lifecycle. Changed or absent records make the grant inactive. Use an empty share list to revoke the grant even during source loss. Remove project contributions in their respective homes before deleting a project.
 
-## Verify with synthetic data
+## Verify with a synthetic profile
 
-Run `bun scripts/check-wall-catalog.ts ../soma/src/cli.ts` with a Soma checkout and dependencies. The probe creates an isolated profile, exercises Soma goal creation, listing and profile loading, checks the management HTTP routes and audience projections, reopens the database and disconnects and restores the source. The regression suite runs with `bun run test src/surface/mc/desk/__tests__/wall-catalog.test.ts`.
+With a Soma checkout containing the catalog command and its dependencies, use `bun scripts/check-wall-catalog.ts ../soma/src/cli.ts`. The probe creates an isolated profile, exercises Soma goal creation and catalog delivery through the CLI, checks the management HTTP routes and audience projections, reopens the database and disconnects and restores the source. The Cortex regression suite uses a stub executable and needs no Soma installation.
+
+```sh
+bun run test src/surface/mc/desk/__tests__/wall-catalog.test.ts
+```

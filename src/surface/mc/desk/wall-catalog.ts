@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { projectWall } from "./wall-audience";
-import { readWallSoma } from "./wall-soma";
+import { readWallSoma, type WallSomaOptions } from "./wall-soma";
 
 const sharing = z.array(z.enum(["public", "office"])).max(2);
 const projectId = z.string().regex(/^P[A-Za-z0-9_-]{1,127}$/);
@@ -43,22 +43,23 @@ type Change = z.infer<typeof catalogEdit>["change"];
 const key = (edge: Edge) => edge.from + "/" + edge.to;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-function apply(state: State, source: Source, change: Change) {
+type Fingerprints = ReadonlyMap<string, string>;
+
+function apply(state: State, source: Source, change: Change, fingerprints: Fingerprints) {
   switch (change.op) {
     case "project":
       state.projects = state.projects.filter(row => row.id !== change.project.id);
       state.projects.push(change.project);
       return true;
     case "delete":
-      if (state.assignments.some(edge => edge.from === change.id)) return false;
       if (!state.projects.some(row => row.id === change.id)) return false;
       state.projects = state.projects.filter(row => row.id !== change.id);
       return true;
     case "publish": {
-      const record = source.records.find(row => row.id === change.id);
-      if (!record && change.share.length) return false;
+      const fingerprint = fingerprints.get(change.id);
+      if (!fingerprint && change.share.length) return false;
       state.publications = state.publications.filter(row => row.id !== change.id);
-      if (record && change.share.length) state.publications.push({ id: record.id, fingerprint: digest(record), share: change.share });
+      if (fingerprint && change.share.length) state.publications.push({ id: change.id, fingerprint, share: change.share });
       return true;
     }
     case "remove": {
@@ -69,7 +70,7 @@ function apply(state: State, source: Source, change: Change) {
     }
     case "assign": {
       const { from, to, primary, weight, share } = change;
-      if (!source.records.some(row => row.id === to)) return false;
+      if (!fingerprints.has(to)) return false;
       const native = source.links.some(row => key(row) === key(change));
       if (!native && !state.projects.some(row => row.id === from)) return false;
       const others = state.assignments.filter(row => key(row) !== key(change));
@@ -86,12 +87,12 @@ function apply(state: State, source: Source, change: Change) {
   }
 }
 
-function catalog(state: State, source: Source) {
+function catalog(state: State, source: Source, fingerprints: Fingerprints) {
   const publications = new Map(state.publications.map(row => [row.id, row]));
   const records = [
     ...source.records.map(row => {
       const permit = publications.get(row.id);
-      return { ...row, share: permit?.fingerprint === digest(row) ? permit.share : [] };
+      return { ...row, share: permit && permit.fingerprint === fingerprints.get(row.id) ? permit.share : [] };
     }),
     ...state.projects.map(row => ({ ...row, kind: "project" as const, source: "threva" as const })),
   ];
@@ -125,31 +126,33 @@ export function projectWallCatalog(authority: unknown, input: Catalog, now: numb
   };
 }
 
-export async function wallCatalog(db: Database, principal: string, home?: string, edit?: z.infer<typeof catalogEdit>) {
-  const source = await readWallSoma(home);
-  const owner = digest(principal.trim().toLowerCase());
+export async function wallCatalog(db: Database, principal: string, options: WallSomaOptions, edit?: z.infer<typeof catalogEdit>) {
+  const source = await readWallSoma(options);
+  const fingerprints = new Map(source.records.map(row => [row.id, digest(row)]));
+  const home = options.catalogHome;
+  const principalHash = digest(principal.trim().toLowerCase());
   const scope = digest(home ? resolve(home) : null);
-  db.run("CREATE TABLE IF NOT EXISTS wall_catalog (owner TEXT PRIMARY KEY, body TEXT NOT NULL)");
+  db.run("CREATE TABLE IF NOT EXISTS wall_catalog (principal_hash TEXT PRIMARY KEY, body TEXT NOT NULL)");
   return db.transaction(() => {
-    const result = db.query<{ body: string }, [string]>("SELECT body FROM wall_catalog WHERE owner = ?").get(owner);
+    const result = db.query<{ body: string }, [string]>("SELECT body FROM wall_catalog WHERE principal_hash = ?").get(principalHash);
     const stored = registry.parse(result ? JSON.parse(result.body) : { revision: 0, projects: [], sources: {} });
     const state: State = { projects: stored.projects, ...(stored.sources[scope] ?? { assignments: [], publications: [] }) };
-    const version = () => digest([owner, scope, stored.revision, source]);
+    const version = () => digest([principalHash, scope, stored.revision, source]);
     if (edit) {
       if (edit.expectedVersion !== version()) return { error: "stale" as const };
-      if (!apply(state, source, edit.change)) return { error: "invalid-relationship" as const };
       const change = edit.change;
       if (change.op === "delete" && Object.values(stored.sources).some(rows => rows.assignments.some(edge => edge.from === change.id))) {
         return { error: "linked-project" as const };
       }
+      if (!apply(state, source, change, fingerprints)) return { error: "invalid-relationship" as const };
       stored.revision++;
       stored.projects = state.projects;
       stored.sources[scope] = { assignments: state.assignments, publications: state.publications };
-      db.run("INSERT INTO wall_catalog(owner, body) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET body=excluded.body", [owner, JSON.stringify(stored)]);
+      db.run("INSERT INTO wall_catalog(principal_hash, body) VALUES (?, ?) ON CONFLICT(principal_hash) DO UPDATE SET body=excluded.body", [principalHash, JSON.stringify(stored)]);
     }
-    return { ...catalog(state, source), version: version(), revision: stored.revision, assignments: state.assignments,
+    return { ...catalog(state, source, fingerprints), version: version(), revision: stored.revision, assignments: state.assignments,
       publications: state.publications.map(({ id, share, fingerprint }) => ({
-        id, share, active: source.records.some(row => row.id === id && digest(row) === fingerprint),
+        id, share, active: fingerprints.get(id) === fingerprint,
       })) };
   }).immediate();
 }
