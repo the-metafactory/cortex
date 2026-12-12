@@ -209,8 +209,8 @@ function compareFacts(left: ReportedObservation, right: ReportedObservation): nu
 function foldAttempt(observations: ReportedObservation[], now: number, history: AttemptHistory | undefined): LiveWorkRun | undefined {
   if (!history) return undefined;
   observations.sort(compareFacts);
-  const current = observations.filter(fact => fact.revision === history.revision);
-  const latest = current.find(fact => matchesCanonicalFact(fact, history));
+  const current = observations.filter(fact => matchesCanonicalFact(fact, history));
+  const latest = current[0];
   let released: LiveWorkRun;
   if (history.terminal) {
     const completed = observations.find(({ run }) => run.state === "completed");

@@ -375,6 +375,18 @@ describe("Desk Live work lifecycle", () => {
     expect((await rig.get()).runs).toEqual([active]);
   });
 
+  it("only resolves relationships and project labels from the canonical session", async () => {
+    const rig = start();
+    const canonical = working("a", { sessionId: "canonical" });
+    const linked = { ...canonical, parentRunId: "parent", projectId: "project" };
+    rig.update("codex", 1, [canonical, working("parent")]);
+    rig.update("soma", 1, [{ ...linked, sessionId: "conflicting", project: "Conflicting label" }]);
+    expect((await rig.get()).runs.find(run => run.id === canonical.id)).toEqual(canonical);
+
+    rig.update("ranger", 1, [linked]);
+    expect((await rig.get()).runs.find(run => run.id === canonical.id)).toEqual(linked);
+  });
+
   it("uses fresh links and the canonical session for equal revisions", async () => {
     const rig = start();
     const first = working("first", { source: "ranger", sessionId: "canonical", parentRunId: "parent", projectId: "p1" });
@@ -445,7 +457,7 @@ describe("Desk Live work lifecycle", () => {
     rig.update("claude", 1, [working("a", { sessionId: "conflicting", parentRunId: "other" })], 7);
     const correlated = (await rig.get()).runs.find(run => run.id === "a");
     expect(correlated?.sessionId).toBe("first");
-    expect(correlated?.parentRunId).toBeUndefined();
+    expect(correlated?.parentRunId).toBe("parent");
 
     rig.update("codex", 2, [working("a", { sessionId: "canonical" })], 7);
     expect((await rig.get()).runs.find(run => run.id === "a")).toMatchObject({ sessionId: "canonical" });
