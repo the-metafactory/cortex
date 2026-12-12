@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { LiveWorkRun } from "../../../desk-api/wire/live-work";
 import { createLiveWorkIdentity } from "./live-work-identity";
 import { MAX_SNAPSHOT_ITEMS } from "./live-work";
+import type { LiveWorkProgress } from "./live-work-progress";
 import type { createLiveWorkProjection } from "./live-work-projection";
 
 const SESSION_SOURCES = ["codex", "claude", "soma"] as const;
@@ -27,6 +28,7 @@ type Observation = {
   title?: string;
   phase?: string;
   activity?: string;
+  progress?: LiveWorkProgress;
   startedAt?: number;
 } & ReleasedStateFields<LiveWorkRun>;
 
@@ -116,14 +118,14 @@ function bindProvider(
         unavailable();
         return;
       }
-      const observations: { revision: number; run: LiveWorkRun }[] = [];
+      const observations: { revision: number; run: LiveWorkRun; progress?: LiveWorkProgress }[] = [];
       for (const observed of input) {
         const run = observed && releaseRun(source, observed, identify);
         if (!observed || !run) {
           unavailable();
           return;
         }
-        observations.push({ revision: observed.revision, run });
+        observations.push({ revision: observed.revision, run, progress: observed.progress });
       }
       projection.update({ principal, source, state: "ready", revision, observations, strictReleaseRevisions: true });
     });
