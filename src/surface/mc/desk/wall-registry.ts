@@ -1,10 +1,10 @@
 import { randomBytes, createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
-import { audience, maxLeaseMs } from "./wall-audience";
+import { audience, maxLeaseMs, wallId } from "./wall-audience";
 import { DAY_MS } from "./time";
 
-const target = { displayId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/) };
+const target = { displayId: wallId };
 const profile = z.strictObject({
   ...target, name: z.string().trim().min(1).max(96), audience, ceiling: audience,
 });

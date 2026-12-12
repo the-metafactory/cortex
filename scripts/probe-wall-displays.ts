@@ -2,10 +2,9 @@ import { strict as assert } from "node:assert";
 import { chromium, type Page } from "playwright";
 import { runWithTemporaryHome } from "./probe-temp-home";
 import { wallRig } from "../src/surface/mc/testing/wall-rig";
-import { displaysPath } from "../src/surface/mc/api/wall";
+import { wallRoutes } from "../src/surface/mc/api/wall-routes";
 
-const session = "/api/desk/wall/v1/session";
-const pair = "/api/desk/wall/v1/pair";
+const { session, pair, displays } = wallRoutes;
 const contract = "/api/desk/contract";
 
 async function call(page: Page, path: string, command?: unknown, extra?: Record<string, string>) {
@@ -61,19 +60,22 @@ await runWithTemporaryHome(import.meta.path, async () => {
     await crossRead(foreignWall, rig.day + contract);
     await crossRead(foreignDay, rig.origin + session);
     for (const path of ["/ws", "/ws/desk/live-work"]) {
-      const connected = await foreignWall.evaluate(url => new Promise<boolean>(resolve => {
-        const ws = new WebSocket(url);
-        ws.onopen = () => { ws.close(); resolve(true); };
-        ws.onerror = () => resolve(false);
-      }), rig.day.replace("http:", "ws:") + path);
-      assert.equal(connected, false);
+      for (const [page, origin, expected] of [[day, rig.day, 101], [foreignWall, rig.origin, 403]] as const) {
+        assert.equal(await rig.upgrade(path, origin), expected);
+        const connected = await page.evaluate(url => new Promise<boolean>(resolve => {
+          const ws = new WebSocket(url);
+          ws.onopen = () => { ws.close(); resolve(true); };
+          ws.onerror = () => resolve(false);
+        }), rig.day.replace("http:", "ws:") + path);
+        assert.equal(connected, expected === 101);
+      }
     }
     await hostile.close();
     const target = { displayId: "screen" };
     const register = { ...target, op: "register", name: "Screen", audience: "public", ceiling: "office" };
-    const manage = (command: unknown) => call(day, displaysPath, command, rig.otp());
-    assert.equal((await call(day, displaysPath, register)).status, 403);
-    assert.equal((await call(wall, displaysPath, register)).status, 404);
+    const manage = (command: unknown) => call(day, displays, command, rig.otp());
+    assert.equal((await call(day, displays, register)).status, 403);
+    assert.equal((await call(wall, displays, register)).status, 404);
     const { challenge } = (await manage(register)).data;
     assert.ok(challenge);
     assert.equal((await call(wall, pair, { challenge, audience: "personal" })).status, 400);
@@ -84,12 +86,12 @@ await runWithTemporaryHome(import.meta.path, async () => {
     assert.ok(!(await context.cookies(rig.day)).some(cookie => cookie.name === display.name));
     assert.ok(await wall.evaluate(() => !document.cookie && !localStorage.length && !sessionStorage.length));
     const cookie = display.name + "=" + display.value;
-    for (const path of [contract, displaysPath, "/api/desk", "/api/desk/create"]) {
+    for (const path of [contract, displays, "/api/desk", "/api/desk/create"]) {
       const method = path.endsWith("create") ? "POST" : "GET";
       assert.equal((await fetch(rig.day + path, { method, headers: { cookie } })).status, 403);
     }
     const elevate = { ...target, op: "setAudience", audience: "office" };
-    assert.equal((await call(day, displaysPath, elevate)).status, 403);
+    assert.equal((await call(day, displays, elevate)).status, 403);
     assert.equal((await manage({ ...elevate, audience: "personal" })).status, 403);
     assert.equal((await read()).data.audience, "public");
     assert.equal((await manage(elevate)).status, 200);

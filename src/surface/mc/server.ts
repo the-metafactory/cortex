@@ -1,4 +1,5 @@
-import { displayRequest, displaysPath, manageDisplays, startWall } from "./api/wall";
+import { wallRoutes } from "./api/wall-routes";
+import { displayRequest, manageDisplays, startWall } from "./api/wall";
 import { DESK_LIVE_WORK_PATH, DESK_PLACEMENT_PATH } from "../../desk-api/routes";
 import { handleDeskLiveWork, handleDeskPlacement, type PlacementAccess } from "./api/desk-live-work";
 import type { LiveWorkAccess } from "./desk/live-work";
@@ -739,7 +740,7 @@ async function handleApi(
     if (stepUpDenial) return stepUpDenial;
   }
 
-  if (pathname === displaysPath) return manageDisplays(req, guard, wall);
+  if (pathname === wallRoutes.displays) return manageDisplays(req, guard, wall);
 
   if (pathname === "/api/desk") {
     if (req.method !== "GET") return methodNotAllowed(["GET"]);

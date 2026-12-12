@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import { createConnection } from "node:net";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +9,32 @@ import { STEP_UP_HEADER } from "../api/step-up-mfa";
 import { loadConfig } from "../config";
 import { initDatabase } from "../db/init";
 import { startServer } from "../server";
+
+function upgradeStatus(day: string, route: string, origin: string) {
+  const { host, hostname, port } = new URL(day);
+  return new Promise<number>((resolve, reject) => {
+    const socket = createConnection({ host: hostname, port: Number(port) });
+    socket.setTimeout(3000, () => socket.destroy(new Error("WebSocket handshake timeout")));
+    socket.once("error", reject);
+    socket.once("close", () => { reject(new Error("Missing WebSocket handshake")); });
+    socket.once("connect", () => {
+      socket.write([
+        `GET ${route} HTTP/1.1`, `Host: ${host}`, `Origin: ${origin}`,
+        "Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13",
+        `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`, "", "",
+      ].join("\r\n"));
+    });
+    let response = "";
+    socket.on("data", (chunk: Buffer) => {
+      response += chunk.toString("ascii");
+      if (!response.includes("\r\n")) return;
+      const status = /^HTTP\/1\.1 (\d{3}) /.exec(response)?.[1];
+      if (status) resolve(Number(status));
+      else reject(new Error("Invalid WebSocket handshake"));
+      socket.destroy();
+    });
+  });
+}
 
 export function wallRig() {
   const dir = mkdtempSync(join(tmpdir(), "wall-mc-"));
@@ -31,6 +59,7 @@ export function wallRig() {
   return {
     get day() { return active.day; },
     get origin() { return active.origin; },
+    upgrade: (route: string, origin: string) => upgradeStatus(active.day, route, origin),
     otp: () => ({ [STEP_UP_HEADER]: hotp(base32Decode(enrollment.secret), totpStep(Date.now())) }),
     restart() {
       const port = Number(new URL(active.origin).port);

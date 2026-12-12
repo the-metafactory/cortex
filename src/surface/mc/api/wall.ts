@@ -3,9 +3,8 @@ import type { Database } from "bun:sqlite";
 import { credentialPattern, wallCommand, wallConfig, WallRegistry } from "../desk/wall-registry";
 import { stackPrincipalOf } from "./desk-connections";
 import type { MutationGuardContext } from "./mutation-guard";
+import { wallRoutes } from "./wall-routes";
 
-const base = "/api/desk/wall/v1";
-export const displaysPath = base + "/displays";
 const cookieName = "__Host-cortex-wall";
 const displayCookie = new RegExp(`^${cookieName}=(${credentialPattern})$`);
 const cookieAssignment = new RegExp(`(?:^|[;,]\\s*)${cookieName}\\s*=`);
@@ -72,7 +71,7 @@ async function present(req: Request, host: string, registry: WallRegistry) {
   const cookie = req.headers.get("cookie");
   const credential = cookie?.match(displayCookie)?.[1];
   if (cookie !== null && !credential) return denied(401);
-  if (url.pathname === base + "/pair" && req.method === "POST") {
+  if (url.pathname === wallRoutes.pair && req.method === "POST") {
     if (!origin) return denied();
     const parsed = pairing.safeParse(await input(req));
     if (!parsed.success) return denied(400);
@@ -81,7 +80,7 @@ async function present(req: Request, host: string, registry: WallRegistry) {
     const set = `${cookieName}=${result.credential}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${result.maxAge}`;
     return new Response(null, { status: 204, headers: { ...headers, "Set-Cookie": set } });
   }
-  if (url.pathname !== base + "/session" || req.method !== "GET") return denied(404);
+  if (url.pathname !== wallRoutes.session || req.method !== "GET") return denied(404);
   if (!credential) return Response.json({ audience: "public" }, { headers });
   const authority = registry.resolve(credential);
   if (!authority) return denied(401);
