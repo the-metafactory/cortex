@@ -110,6 +110,7 @@ test("session handover, generation changes and revision mismatches cannot transf
   for (const change of [{ revision: "a".repeat(64) }, { generation: 4 }, { sessionId: "new" }, { attemptId: "new" }]) {
     const { update, snapshot, tick } = rig();
     update([pending]);
+    expect(snapshot().coverage).toBe("ready");
     tick();
     update([{ ...approved, ...change }]);
     expect(snapshot().coverage).toBe("unavailable");

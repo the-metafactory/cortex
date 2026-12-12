@@ -4,7 +4,7 @@ Cortex v6.48.0 is the first release with `GET /api/desk/placement` (Desk API 2.4
 
 Read placement alongside [Live work v1](live-work-compatibility.md). The two responses have independent coverage. If the route is missing, a read fails or the version is unknown, keep existing cards usable and treat placement as unavailable. Only a fresh `ready` reading with zero observations means there are no placements. Refresh both resources on reconnect, on the [Live work signal](live-work-signal.md) and during visible polling. A signal carries no evidence of progress or success.
 
-Placement reuses the optional loopback [Ranger display source](live-work-ranger.md). This adds no new cross-application calls or commands. Myelin remains the integration bus.
+Placement reuses the optional loopback [Ranger display source](live-work-ranger.md). Each authorized read can refresh the same Ranger endpoint. Concurrent reads share one in-flight request. Myelin remains the primary bus.
 
 ## Reading an observation
 
