@@ -134,12 +134,16 @@ export async function submitDiscovery(db: Database, context: Context, input: Por
     return { error: "invalid" };
   }
   const view = derive(context, state, before.versionAt(revision + 1), at, { kind: action.kind, requestId });
-  const body = encodeDiscovery(state);
+  const { body, health } = encodeDiscovery(state);
   return db.transaction((): PortfolioDiscoveryResponse | Rejection => {
     const seen = replay(db, scope, requestId, operation, () => current(db, context, at).view());
     if (seen) return seen;
     if (expectedVersion !== authority(db, context).version) return { error: "conflict" };
     persistPages(db, scope, pages, more, revoked);
+    if (context.health && health) db.run(
+      "INSERT INTO desk_portfolio_health(scope, body) VALUES (?, ?) ON CONFLICT(scope) DO UPDATE SET body=excluded.body",
+      [scope, health],
+    );
     db.run("INSERT INTO desk_portfolio_discovery(scope, revision, body) VALUES (?, ?, ?) ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision, body=excluded.body",
       [scope, revision + 1, body]);
     db.run("INSERT INTO desk_portfolio_actions(scope, request_id, operation, at) VALUES (?, ?, ?, ?)", [scope, requestId, operation, at]);

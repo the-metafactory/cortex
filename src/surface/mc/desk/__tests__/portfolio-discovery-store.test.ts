@@ -247,3 +247,30 @@ test("a disabled source removes all dependent progress, history and replay even 
   setGraphRepositoryEnabled(db, ref, true, 3);
   expect(read().health).toMatchObject(hidden);
 });
+
+test("adding a parent keeps prior readings and tracks membership without changing the discovery format", async () => {
+  using db = fixture();
+  const row = { id: "Pfilm", title: "Film", lifecycle: "active" as const, parent: null, contributesTo: [],
+    addGoals: [], excludeGoals: [], effectiveGoals: [] };
+  const catalog = {
+    version: "catalog", revision: 1, records: [], links: [], assignments: [], publications: [], memberships: [], history: [],
+    coverage: { goals: "ready" as const, projects: "ready" as const, missions: "ready" as const },
+  };
+  const capture = (projects: (Omit<typeof row, "parent"> & { parent: string | null })[], at: number) => {
+    const ctx = { ...context, projects, health: { days: 1, projects, catalog } };
+    const expectedVersion = discoveryView(db, ctx).discovery.version;
+    return submitDiscovery(db, ctx, { approved: true, action: refresh, expectedVersion }, crypto.randomUUID(), at, run);
+  };
+  await capture([row], 1);
+  const result = await capture([{ ...row, parent: "Pnew" }, { ...row, id: "Pnew", title: "New" }], 86_400_001);
+  if ("error" in result) throw Error(result.error);
+  expect(result.health?.history).toHaveLength(2);
+  expect(result.health?.comparison?.changes.map(item => item.id)).toContain("Pfilm");
+  expect(result.health?.events.at(-1)?.membershipChanged).toEqual(["Pfilm"]);
+  const saved = db.query<{ body: string }, []>("SELECT body FROM desk_portfolio_discovery").get();
+  expect(Object.keys(JSON.parse(saved!.body) as object).sort()).toEqual(["decisions", "overrides", "rules", "sources"]);
+  db.run("CREATE TEMP TRIGGER stop_receipt BEFORE INSERT ON desk_portfolio_actions BEGIN SELECT RAISE(ABORT, 'no receipt'); END");
+  await expect(capture([row], 86_400_002)).rejects.toThrow("no receipt");
+  const view = discoveryView(db, { ...context, health: { days: 1, projects: [row], catalog } });
+  expect(view.health?.history).toHaveLength(2);
+});

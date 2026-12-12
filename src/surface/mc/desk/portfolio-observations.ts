@@ -3,17 +3,21 @@ import { z } from "zod";
 import { discoveryPage, discoveryState, type DiscoveryPage, type DiscoveryState } from "./portfolio-discovery";
 
 const header = discoveryPage.omit({ rows: true }).extend({ count: z.int().nonnegative() });
-const metadata = discoveryState.extend({ sources: z.array(header) });
+const metadata = discoveryState.omit({ health: true }).extend({ sources: z.array(header) });
 
 export function encodeDiscovery(state: DiscoveryState) {
   const sources = state.sources.map(({ rows, ...page }) => ({ ...page, count: rows.length }));
-  return JSON.stringify(metadata.parse({ ...state, sources }));
+  const { health, ...base } = state;
+  const body = JSON.stringify(metadata.parse({ ...base, sources }));
+  return { body, health: health && JSON.stringify(discoveryState.shape.health.parse(health)) };
 }
 
 export function readDiscovery(db: Database, scope: string, access: Map<string, string | null>) {
   const stored = db.query<{ body: string }, [string]>("SELECT body FROM desk_portfolio_discovery WHERE scope = ?").get(scope);
   const { sources, ...data } = metadata.parse(stored ? JSON.parse(stored.body) : { sources: [], rules: [], overrides: [], decisions: [] });
   const state: DiscoveryState = { ...data, sources: [] };
+  const history = db.query<{ body: string }, [string]>("SELECT body FROM desk_portfolio_health WHERE scope = ?").get(scope);
+  if (history) state.health = discoveryState.shape.health.parse(JSON.parse(history.body));
   const revoked: string[] = [];
   const query = db.query<{ key: string; body: string }, [string, string]>(
     "SELECT key, body FROM desk_portfolio_observations WHERE scope = ? AND source = ?",
