@@ -242,7 +242,7 @@ null. Progress deltas are differences in fractions.
 
 Health history lives in a separate table under the same private scope.
 Each capture commits with its discovery revision and receipt. The preceding
-release can still read its discovery records after rollback. Adding projects
+release can still read its discovery records after rollback. Adding private projects
 preserves earlier observations for projects that remain visible.
 
 Use `bun scripts/probe-portfolio-health.ts` to exercise a two-day comparison,

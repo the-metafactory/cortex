@@ -251,8 +251,12 @@ test("a disabled source removes all dependent progress, history and replay even 
 test("adding a parent keeps prior readings and tracks membership without changing the discovery format", async () => {
   using db = fixture();
   const row = film;
+  const privateCatalog = { ...catalog, records: [
+    { id: "Pdesk", title: "Area", source: "threva" as const, kind: "project" as const, lifecycle: "active" as const, share: [] },
+    { id: "Gnew", title: "Goal", source: "soma" as const, kind: "goal" as const, lifecycle: "active" as const, share: [] },
+  ] };
   const capture = (projects: (Omit<typeof row, "parent"> & { parent: string | null })[], at: number) => {
-    const ctx = { ...context, projects, health: { days: 1, projects, catalog } };
+    const ctx = { ...context, projects, health: { days: 1, projects, catalog: at === 1 ? catalog : privateCatalog } };
     const expectedVersion = discoveryView(db, ctx).discovery.version;
     return submitDiscovery(db, ctx, { approved: true, action: refresh, expectedVersion }, crypto.randomUUID(), at, run);
   };
@@ -268,4 +272,6 @@ test("adding a parent keeps prior readings and tracks membership without changin
   await expect(capture([row], 86_400_002)).rejects.toThrow("no receipt");
   const view = discoveryView(db, { ...context, health: { days: 1, projects: [row], catalog } });
   expect(view.health?.history).toHaveLength(2);
+  const released = { ...privateCatalog, records: privateCatalog.records.map(record => ({ ...record, share: ["office" as const] })) };
+  expect(discoveryView(db, { ...context, health: { days: 1, projects: [row], catalog: released } }).health?.history).toHaveLength(0);
 });

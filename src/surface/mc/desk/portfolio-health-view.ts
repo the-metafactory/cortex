@@ -47,7 +47,7 @@ export function portfolioHealth(
   const preferences = new Map(log.preferences.map(row => [row.project, row]));
   const scope = discoveryHash([
     state.sources.map(row => [row.source, row.stamp]),
-    catalog.records.map(row => [row.id, row.share]),
+    catalog.records.filter(row => row.share.length).map(row => [row.id, row.share]),
     catalog.memberships, catalog.publications,
   ]);
   const work = discovery.work;
