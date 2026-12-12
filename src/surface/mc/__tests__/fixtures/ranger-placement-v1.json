@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-12T10:00:00.000Z",
+  "observations": [
+    {
+      "requestId": "2e455064955046429cd3a4a13c0dbaf03533dd0f4ed94a0bcc7f035bb8316740",
+      "mode": "default",
+      "targets": [
+        {
+          "decision": "selected",
+          "alias": "Atlas",
+          "observedAt": 1797069599990,
+          "validUntil": 1797069600100
+        }
+      ],
+      "state": "assigned",
+      "receipt": "unknown",
+      "attemptId": "attempt-0",
+      "sessionId": "session-0",
+      "generation": 3
+    },
+    {
+      "requestId": "434f0c5254940daa526efff769b567bab809174ea0ebc120b2ef57c9461d7078",
+      "mode": "default",
+      "targets": [
+        {
+          "decision": "selected",
+          "alias": "Birch",
+          "observedAt": 1797069599990,
+          "validUntil": 1797069600100
+        }
+      ],
+      "state": "assigned",
+      "receipt": "unknown",
+      "attemptId": "attempt-1",
+      "sessionId": "session-1",
+      "generation": 3
+    },
+    {
+      "requestId": "1ffbac7899246b202b91d03249ba0c062a2af8afae8c8fa39ff6da4e92b2e586",
+      "mode": "default",
+      "targets": [
+        {
+          "decision": "selected",
+          "alias": "Atlas",
+          "observedAt": 1797069599990,
+          "validUntil": 1797069600100
+        }
+      ],
+      "state": "disconnected",
+      "receipt": "unknown",
+      "attemptId": "attempt-2",
+      "sessionId": "session-2",
+      "generation": 3
+    },
+    {
+      "requestId": "cfbeda238b9507ea05e1fdae495c21fe4630146509018e4997272b53547db21d",
+      "mode": "default",
+      "targets": [
+        {
+          "decision": "selected",
+          "alias": "Birch",
+          "observedAt": 1797069599990,
+          "validUntil": 1797069600100
+        }
+      ],
+      "state": "awaiting-verification",
+      "receipt": "validated",
+      "attemptId": "attempt-3",
+      "sessionId": "session-3",
+      "generation": 3,
+      "revision": "66e6f0b7d1647d6f3a953170b12f600a15caaa3c8db05e1519adf151bbfba751"
+    },
+    {
+      "requestId": "91171810f50d246d50235d363ebe45faa8a4dcf6d3aa20dbc3b0ed169e7aa769",
+      "mode": "default",
+      "targets": [
+        {
+          "decision": "selected",
+          "alias": "Atlas",
+          "observedAt": 1797069599990,
+          "validUntil": 1797069600100
+        }
+      ],
+      "state": "cancelled",
+      "receipt": "validated",
+      "attemptId": "attempt-4",
+      "sessionId": "session-4",
+      "generation": 3
+    },
+    {
+      "requestId": "865f4d5d17ebc7faa1b1d7acafca1c174ca787dcf3b6d3694be2f49e43ce4dbc",
+      "mode": "default",
+      "targets": [
+        {
+          "decision": "selected",
+          "alias": "Birch",
+          "observedAt": 1797069599990,
+          "validUntil": 1797069600100
+        }
+      ],
+      "state": "verified",
+      "receipt": "validated",
+      "attemptId": "attempt-5",
+      "sessionId": "session-5",
+      "generation": 3,
+      "revision": "47dffeccd826f56697fc312ddc27b9ec6f30e526046dd073e25f1121d8b9716a",
+      "adopted": true,
+      "verified": true
+    },
+    {
+      "requestId": "fcfe881ee94cb3912ba613ab1a1d017060e43f3f67f158dffb644c35f94718a1",
+      "mode": "auto",
+      "targets": [
+        {
+          "decision": "refused",
+          "alias": "Atlas",
+          "reason": "busy"
+        },
+        {
+          "decision": "refused",
+          "alias": "Birch",
+          "reason": "excluded"
+        }
+      ],
+      "state": "refused",
+      "receipt": "unknown"
+    }
+  ]
+}

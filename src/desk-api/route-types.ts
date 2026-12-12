@@ -1,4 +1,4 @@
-import type { ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, Organize, OverviewPage, StudioLookResponse, SubmissionView } from "./wire";
+import type { ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
 
 declare const BODY: unique symbol;
 
@@ -69,6 +69,7 @@ export interface ConversationWrittenResponse {
 export interface DeskApiRouteTypes {
   "GET /api/desk": { response: DeskView | DeskDisabled };
   "GET /api/desk/live-work": { response: LiveWorkSnapshot };
+  "GET /api/desk/placement": { response: PlacementSnapshot };
   "GET /api/desk/studio": { response: DeskStudioResponse };
   "POST /api/desk/studio/look": { response: StudioLookResponse };
   "GET /api/desk/studio/{thread}/draft": { response: DeskStudioDraftResponse };

@@ -26,7 +26,7 @@ export interface MissionControlHandle {
   stop(): Promise<void>;
 }
 
-export interface StartMissionControlOptions extends MissionControlViews {
+export interface StartMissionControlOptions extends Omit<MissionControlViews, "placement"> {
   configPath?: string;
   dbPath: string;
   port?: number;
@@ -109,6 +109,12 @@ export async function startMissionControl(
     await refreshRanger(identity, signal);
     return liveWorkProjections.get(identity)?.access(identity, signal);
   };
+  const readPlacement: MissionControlViews["placement"] = async (principal, signal) => {
+    const identity = principal.trim().toLowerCase();
+    if (identity !== liveWorkFeedPrincipal || signal.aborted) return undefined;
+    await refreshRanger(identity, signal);
+    return rangerLiveWork?.placement(identity);
+  };
   const disposeLiveWork = () => {
     rangerLiveWork?.stop();
     for (const projection of liveWorkProjections.values()) projection.dispose();
@@ -123,7 +129,7 @@ export async function startMissionControl(
       if (projection) {
         try {
           const identify = createLiveWorkIdentity(db, liveWorkFeedPrincipal);
-          rangerLiveWork = createRangerLiveWork(opts.desk.rangerUrl, liveWorkFeedPrincipal, identify, projection);
+          rangerLiveWork = createRangerLiveWork(opts.desk.rangerUrl, liveWorkFeedPrincipal, identify, projection, onLiveWorkChange);
         } catch {
           process.stderr.write("[desk-live-work] Ranger identity is unavailable\n");
         }
@@ -159,6 +165,7 @@ export async function startMissionControl(
       ...(opts.balanceSurfaces ? { balanceSurfaces: opts.balanceSurfaces } : {}),
       ...(opts.flowSurfaces ? { flowSurfaces: opts.flowSurfaces } : {}),
       liveWork: opts.liveWork ?? readLiveWork,
+      placement: readPlacement,
       refreshLiveWork: opts.refreshLiveWork ?? (rangerLiveWork ? refreshRanger : undefined),
       ...(opts.lifecycles ? { lifecycles: opts.lifecycles } : {}),
     });

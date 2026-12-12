@@ -1,5 +1,5 @@
-import { DESK_LIVE_WORK_PATH } from "../../desk-api/routes";
-import { handleDeskLiveWork } from "./api/desk-live-work";
+import { DESK_LIVE_WORK_PATH, DESK_PLACEMENT_PATH } from "../../desk-api/routes";
+import { handleDeskLiveWork, handleDeskPlacement, type PlacementAccess } from "./api/desk-live-work";
 import type { LiveWorkAccess } from "./desk/live-work";
 import { handleDeskAdapterFrames, type AdapterFrameAccess } from "./api/desk-adapter-frames";
 import { DESK_ADAPTER_FRAMES_PATH, shellFrameCsp } from "./desk/adapter-frame-contract";
@@ -298,6 +298,7 @@ export interface MissionControlViews {
   balanceSurfaces?: BalanceSurfaceAccess;
   flowSurfaces?: FlowSurfaceAccess;
   liveWork?: LiveWorkAccess;
+  placement?: PlacementAccess;
   refreshLiveWork?: RefreshLiveWork;
   drafts?: DeskDraftAccess;
   graphDrafts?: GraphDraftSetup;
@@ -675,6 +676,7 @@ async function handleApi(
   if (pathname === DESK_DRAFTS_PATH || pathname.startsWith(`${DESK_DRAFTS_PATH}/`)) return handleDeskDrafts(req, url, guard, views.drafts);
   if (pathname === "/api/conversations" || pathname.startsWith("/api/conversations/")) return handleConversations(req, url, guard, conversations, { db, runtime: desk });
 
+  if (pathname === DESK_PLACEMENT_PATH) return handleDeskPlacement(req, guard, views.placement);
   if (pathname === DESK_LIVE_WORK_PATH) return handleDeskLiveWork(req, guard, views.liveWork);
 
   if (pathname === DESK_BALANCE_READ_PATH) return handleDeskBalanceRead(req, guard, views.balanceConnection);

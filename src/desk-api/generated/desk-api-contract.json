@@ -1,5 +1,5 @@
 {
-  "version": "2.3.0",
+  "version": "2.4.0",
   "routes": [
     "DELETE /api/conversations/grants/{grantId}",
     "DELETE /api/desk/corrections",
@@ -42,6 +42,7 @@
     "GET /api/desk/meeting-brief",
     "GET /api/desk/my-day",
     "GET /api/desk/outline/history",
+    "GET /api/desk/placement",
     "GET /api/desk/routine-display",
     "GET /api/desk/routine-editor",
     "GET /api/desk/routine-history",
