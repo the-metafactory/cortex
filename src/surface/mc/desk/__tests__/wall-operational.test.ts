@@ -110,25 +110,36 @@ test("production Desk reader projects a calendar fixture and binds live readers 
   expect(changes()).toEqual(before);
 });
 
-test("expired placement amounts disappear, and only exact granted safe links survive", async () => {
+test("principal evidence keeps canonical review links and strips Day sessions and path traversal", async () => {
+  using db = initDatabase(":memory:");
+  const session = "/mc/?desk=conversation&conversation=00000000-0000-0000-0000-000000000000";
+  const pull = "https://github.com/example/service/pull/15";
+  const links = [href, pull, session, "https://github.com/example/../issues/12"];
+  const readers = wallDeskSources(db, undefined, undefined, "owner@example.invalid", () => ({
+    version: 1, observedAt: now, spotlightRunId: null, sources: [{ source: "soma", state: "ready" }],
+    runs: [{
+      id: "evidence", source: "soma", sessionId: "one", state: "waiting", waitingOn: "principal", openSession: session,
+      criteria: links.map((url, index) => ({
+        id: `check${index}`, label: "Smoke", state: "passed", evidence: { summary: "Verified", href: url },
+      })),
+    }],
+  }));
+  const { operational } = await readWallOperational("personal", now, signal, readers);
+  const run = operational.liveWork?.runs[0];
+  expect(run?.criteria?.map(row => row.evidence?.href)).toEqual([href, pull, undefined, undefined]);
+  expect(run?.criteria?.every(row => row.evidence?.summary === "Verified")).toBe(true);
+  expect(run?.openSession).toBeUndefined();
+});
+
+test("expired placement amounts and raw command fields disappear", async () => {
   const observation = {
     requestId: "req", mode: "auto" as const, state: "refused" as const, receipt: "unknown" as const,
     targets: [{ decision: "refused" as const, reason: "busy" as const, command: "secret" }],
     budget: { ageMs: 2, validUntil: now, resetsAt: now + 50, freshness: "fresh" as const, spentUsd: 2, limitUsd: 3 },
   };
   const { operational } = await readWallOperational("personal", now, signal, {
-    ...sources, grants: [
-      { kind: "evidence", key: "a", href },
-      { kind: "attention", key, href: "https://github.com/example/../issues/12" },
-      { kind: "meeting", key: event.key, href: "/mc/" },
-      { kind: "task", key: task.task.id, href },
-    ],
     placement: async () => ({ version: 1, coverage: "ready", observedAt: now, observations: [observation] }),
   });
-  expect(operational.liveWork?.runs[0]?.criteria?.[0]?.evidence?.href).toBe(href);
-  expect(operational.needsYou[0]?.review).toBeUndefined();
-  expect(operational.comingUp[0]?.review).toBeUndefined();
-  expect(operational.now?.review).toBe(href);
   expect(operational.placement?.observations[0]?.budget?.freshness).toBe("expired");
   expect(JSON.stringify(operational)).not.toMatch(/spentUsd|limitUsd|secret/);
 });
@@ -182,24 +193,33 @@ test("budget and target expiry during catalog composition strips amounts before 
     const credential = registry.pair(registration!.challenge!)!.credential;
     const read = new WallRead(registry, credential);
     const validUntil = now + 1000;
+    let placementResolvedAt: number | undefined;
     const result = await read.snapshot(db, {
       principal,
-      get catalog() {
-        setSystemTime(validUntil);
-        return {};
+      catalog: {
+        get catalogHome() {
+          if (placementResolvedAt !== undefined) setSystemTime(validUntil);
+          return undefined;
+        },
       },
       operational: {
-        placement: async () => ({
-          version: 1, observedAt: now, coverage: "ready",
-          observations: [{
-            requestId: "test", mode: "auto", state: "refused", receipt: "unknown",
-            targets: [{ decision: "refused", reason: "busy", validUntil, ageMs: 10 }],
-            budget: { ageMs: 5, validUntil, resetsAt: now + 2000, freshness: "fresh", spentUsd: 3, limitUsd: 10 },
-          }],
-        }),
+        placement: async () => {
+          await Promise.resolve();
+          placementResolvedAt = Date.now();
+          return {
+            version: 1, observedAt: now, coverage: "ready",
+            observations: [{
+              requestId: "test", mode: "auto", state: "refused", receipt: "unknown",
+              targets: [{ decision: "refused", reason: "busy", validUntil, ageMs: 10 }],
+              budget: { ageMs: 5, validUntil, resetsAt: now + 2000, freshness: "fresh", spentUsd: 3, limitUsd: 10 },
+            }],
+          };
+        },
       },
     }, {});
     read.stop();
+    expect(placementResolvedAt).toBe(now);
+    expect(Date.now()).toBe(validUntil);
     const observation = result?.operational.placement?.observations[0];
     expect(observation?.budget?.freshness).toBe("expired");
     expect(observation?.targets).toEqual([{ decision: "refused", reason: "busy" }]);

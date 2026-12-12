@@ -22,7 +22,6 @@ type Desk = Pick<DeskView, "sources"> & {
 };
 interface Studio { waits: { slug: string; question: string }[]; partial: boolean }
 type Attention = WallOperational["needsYou"][number];
-interface Grant { kind: "attention" | "task" | "meeting" | "evidence"; key: string; href: string }
 
 export interface WallOperationalSources {
   calendar?: (now: number) => Promise<Calendar>;
@@ -31,7 +30,6 @@ export interface WallOperationalSources {
   studio?: (signal: AbortSignal) => Promise<Studio>;
   live?: (signal: AbortSignal) => Promise<LiveWorkSnapshot | null>;
   placement?: (signal: AbortSignal) => Promise<PlacementSnapshot | undefined>;
-  grants?: readonly Grant[];
   principalEvidence?: true;
   workProjects?: ReturnType<typeof indexWorkProjects>;
 }
@@ -60,14 +58,8 @@ function opaque(kind: string, key: string) {
   return createHash("sha256").update(JSON.stringify([kind, key])).digest("hex");
 }
 
-function review(grants: readonly Grant[], kind: Grant["kind"], key: string, match?: string) {
-  const grant = grants.find(row => row.kind === kind && row.key === key && (!match || row.href === match));
-  return safeReview(grant?.href);
-}
-
-function safeReview(href?: string) {
-  if (!href?.startsWith("https://github.com/") || !EvidenceHref.safeParse(href).success || new URL(href).href !== href) return {};
-  return { review: href };
+function safeEvidence(href: string) {
+  return href.startsWith("https://github.com/") && EvidenceHref.safeParse(href).success && new URL(href).href === href;
 }
 
 const decision = z.enum(["decision", "grilling", "agent-failed", "agent-blocked", "escalation", "mail-handoff", "task-handoff"]);
@@ -87,14 +79,14 @@ function coverage(target: WallAudience, { calendar, desk, day, studio, live, pla
   };
 }
 
-function attention({ desk, studio, live }: Readings, grants: readonly Grant[]) {
+function attention({ desk, studio, live }: Readings) {
   const entries: Attention[] = [];
   const keys = new Set<string>();
   function add(kind: Attention["kind"], key: string, title: string, run?: string) {
     const released = text(title);
     if (!released || keys.has(key)) return;
     keys.add(key);
-    entries.push({ id: run ?? opaque("attention", key), kind, title: released, ...review(grants, "attention", key) });
+    entries.push({ id: run ?? opaque("attention", key), kind, title: released });
   }
   for (const item of desk?.items.toSorted((a, b) => b.score - a.score) ?? []) {
     const kind = decision.safeParse(item.kind).data;
@@ -124,7 +116,7 @@ function meetings(now: number, calendar: Calendar | undefined, sources: WallOper
         !instant.safeParse(start).success || !instant.safeParse(end).success || seen.has(key)) continue;
     seen.add(key);
     const id = opaque("meeting", key);
-    entries.push({ kind: "meeting", title, start, end, id, ...review(sources.grants ?? [], "meeting", key) });
+    entries.push({ kind: "meeting", title, start, end, id });
     work.push({ id, kind: "meeting", title, publishedTo, ...projects(sources, "meeting", key), start: new Date(start).toISOString(), end: new Date(end).toISOString() });
   }
 
@@ -146,7 +138,7 @@ function tasks(day: Day | undefined, sources: WallOperationalSources) {
       const id = opaque("task", task.id);
       const context = [areaTitle, ...path].flatMap(label => text(label) ?? []);
       const dueDate = z.iso.date().safeParse(task.dueDate).data;
-      const todo = { id, title, context, ...(dueDate && { dueDate }), ...review(sources.grants ?? [], "task", task.id) };
+      const todo = { id, title, context, ...(dueDate && { dueDate }) };
       const active = chosen === task.id;
       if (active) current = { ...todo, selection: selection.kind === "manual" ? "manual" : suggested?.unverified ? "unverified" : "suggested" };
       entries.push({ ...todo, kind: "todo" });
@@ -159,15 +151,13 @@ function tasks(day: Day | undefined, sources: WallOperationalSources) {
 }
 
 function runs(live: LiveWorkSnapshot | undefined, sources: WallOperationalSources) {
-  const { grants = [], principalEvidence } = sources;
   const work: WallWorkFact[] = [];
   for (const run of live?.runs ?? []) {
     delete run.openSession;
     for (const criterion of run.criteria ?? []) {
       const evidence = criterion.evidence;
       if (!evidence?.href) continue;
-      const destination = principalEvidence ? safeReview(evidence.href) : review(grants, "evidence", run.id, evidence.href);
-      if (!destination.review) delete evidence.href;
+      if (!sources.principalEvidence || !safeEvidence(evidence.href)) delete evidence.href;
     }
     const title = run.title ?? run.worker ?? run.source;
     const attentionKey = run.state === "waiting" && run.waitingOn === "principal" ? run.attentionKey : undefined;
@@ -185,7 +175,7 @@ function project(now: number, target: WallAudience, sources: WallOperationalSour
   const operational: WallOperational = {
     coverage: coverage(target, readings),
     now: plan.current,
-    needsYou: attention(readings, sources.grants ?? []),
+    needsYou: attention(readings),
     comingUp: [...schedule.entries, ...plan.entries],
     liveWork: activity.liveWork,
     placement: readings.placement ?? null,
