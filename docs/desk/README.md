@@ -7,6 +7,7 @@ The Desk is the landing page of Mission Control, the dashboard that a Cortex sta
 | Page | Read it when |
 |---|---|
 | [Get started with the Desk](getting-started.md) | You have a Cortex stack and want to see the Desk, first on Cortex data alone, then with a calendar and mail. |
+| [Placement and recovery](placement.md) | You display Ranger placement alongside Live work. |
 | [Write a source adapter](write-a-source.md) | You want your own calendar, mail or task tool on the Desk. |
 | [Write a Desk domain adapter](write-a-domain-adapter.md) | You want to package domain objects, queries, observations, and confirmed actions through the Desk SDK. |
 | [Configuration reference](configuration.md) | You look up a key under `mc.desk`. |

@@ -9,6 +9,7 @@ import {
 import type { createLiveWorkIdentity } from "../live-work-identity";
 import type { createLiveWorkProjection } from "../live-work-projection";
 import { MAX_SNAPSHOT_ITEMS, WORKING_MS, isRangerAttentionKey } from "../live-work";
+import { createRangerPlacement } from "./ranger-placement";
 import { rangerItemKey, readRangerState, type RangerCurrent, type RangerNeedsYou, type RangerState } from "./ranger";
 
 const Identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
@@ -108,7 +109,9 @@ export function createRangerLiveWork(
   principal: string,
   identify: Identity,
   projection: Projection,
+  onPlacementChange: (principal: string) => void,
 ) {
+  const placement = createRangerPlacement(principal, identify);
   const lifetime = new AbortController();
   let reading: Promise<void> | undefined;
   let lastGeneratedAt = -1;
@@ -119,6 +122,7 @@ export function createRangerLiveWork(
     const nextRevision = ++revision;
     let generatedAt: number | undefined;
     let runs: LiveWorkRun[] | undefined;
+    let rawPlacement: unknown;
     try {
       const state = await readRangerState(url, (input, init) => fetch(input, {
         ...init,
@@ -130,12 +134,21 @@ export function createRangerLiveWork(
       if (reportedAt !== undefined && reportedAt <= now && now - reportedAt < WORKING_MS) {
         generatedAt = reportedAt;
         runs = readRuns(state, identify, generatedAt);
+        if (state.refreshError === null && (runs || state.liveWorkVersion === undefined)) {
+          rawPlacement = state.placement;
+        }
       }
     } catch {
       runs = undefined;
     }
     if (lifetime.signal.aborted) return;
-    if (runs && generatedAt === lastGeneratedAt && lastRuns && isDeepStrictEqual(runs, lastRuns)) return;
+    const repeated = runs && generatedAt === lastGeneratedAt && lastRuns && isDeepStrictEqual(runs, lastRuns);
+    const conflicting = generatedAt === lastGeneratedAt && lastRuns && !repeated;
+    const changed = placement.update(generatedAt === undefined || conflicting ? undefined : {
+      generatedAt, placement: rawPlacement, runs,
+    });
+    if (changed) onPlacementChange(principal);
+    if (repeated) return;
     if (generatedAt !== undefined && generatedAt > lastGeneratedAt) {
       lastGeneratedAt = generatedAt;
       if (runs) {
@@ -152,6 +165,7 @@ export function createRangerLiveWork(
   }
 
   return {
+    placement: (identity: string) => placement.snapshot(identity),
     refresh(): Promise<void> | undefined {
       if (lifetime.signal.aborted) return undefined;
       reading ??= refresh().finally(() => { reading = undefined; });
