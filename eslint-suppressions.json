@@ -2921,7 +2921,7 @@
   },
   "src/common/sideband/proxy.ts": {
     "cortex/no-comments": {
-      "count": 31
+      "count": 25
     }
   },
   "src/common/state-path.ts": {

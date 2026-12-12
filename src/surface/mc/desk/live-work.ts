@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseGitlabRef } from "./graph-repository-schema";
 import {
   LIVE_WORK_COVERAGE,
   LIVE_WORK_CRITERION_STATES,
@@ -61,12 +62,30 @@ const runFields = {
   outcome: z.never().optional(),
 };
 
+const RANGER_KEY = /^ranger:([^#]+)#[1-9]\d*$/;
+const GITHUB_REPO = /^(?:github:github\.com\/)?[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const SAFE_REPO_SEGMENT = /^[A-Za-z0-9_.-]+$/;
+
+export function isRangerAttentionKey(value: string): boolean {
+  if (value.length > 256 || /\s/.test(value)) return false;
+  const repo = RANGER_KEY.exec(value)?.[1];
+  if (!repo) return false;
+  const gitlab = parseGitlabRef(repo);
+  if (!gitlab && !GITHUB_REPO.test(repo)) return false;
+  return (gitlab?.path ?? repo.replace(/^github:github\.com\//, ""))
+    .split("/").every(segment => SAFE_REPO_SEGMENT.test(segment) && segment !== "." && segment !== "..");
+}
+
+const AttentionKey = z.string().max(256);
+
 export const Run = z.discriminatedUnion("state", [
   z.object({ ...runFields, state: z.literal("working"), lastEvidenceAt: Timestamp, interacting: z.boolean().optional() }),
-  z.object({ ...runFields, state: z.literal("waiting"), waitingOn: z.enum(LIVE_WORK_WAIT_TARGETS), attentionKey: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/).optional() }),
+  z.object({ ...runFields, state: z.literal("waiting"), waitingOn: z.enum(LIVE_WORK_WAIT_TARGETS), attentionKey: AttentionKey.optional() }),
   z.object({ ...runFields, state: z.literal("dormant") }),
   z.object({ ...runFields, state: z.literal("completed"), endedAt: Timestamp, outcome: z.enum(LIVE_WORK_OUTCOMES) }),
-]);
+]).refine(run => run.state !== "waiting" || run.attentionKey === undefined ||
+  /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/.test(run.attentionKey) ||
+  (run.source === "ranger" && run.waitingOn === "principal" && isRangerAttentionKey(run.attentionKey)));
 
 const Snapshot = z.object({
   version: z.literal(LIVE_WORK_VERSION),

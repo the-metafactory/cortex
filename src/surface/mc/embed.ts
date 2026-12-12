@@ -2,8 +2,11 @@ import type { Database } from "bun:sqlite";
 import { dirname, join } from "path";
 
 import type { DegradedInfo } from "../../common/config/degraded-state";
+import { isLoopbackSideband } from "../../common/sideband/loopback";
 import { loadConfig } from "./config";
 import { DEFAULT_LOCAL_PRINCIPAL } from "./api/networks-admission";
+import { createLiveWorkIdentity } from "./desk/live-work-identity";
+import { createRangerLiveWork } from "./desk/sources/ranger-live-work";
 import { createLiveWorkProjection } from "./desk/live-work-projection";
 import { initDatabase } from "./db/init";
 import { startServer, type MissionControlViews } from "./server";
@@ -16,6 +19,7 @@ export interface MissionControlHandle {
   db: Database;
   port: number | null;
   wsRegistry: WsClientRegistry | null;
+  liveWorkFeedPrincipal?: string;
   liveWorkForPrincipal(principal: string): ReturnType<typeof createLiveWorkProjection> | undefined;
   stop(): Promise<void>;
 }
@@ -73,19 +77,26 @@ export async function startMissionControl(
   }
 
   const configuredPrincipals = config.governance?.principals;
-  const principals = configuredPrincipals?.length ? configuredPrincipals : [config.governance?.localPrincipal ?? DEFAULT_LOCAL_PRINCIPAL];
+  const localPrincipal = config.governance?.localPrincipal?.trim().toLowerCase();
+  const principals = new Set((configuredPrincipals?.length ? configuredPrincipals : [localPrincipal ?? DEFAULT_LOCAL_PRINCIPAL])
+    .map(principal => principal.trim().toLowerCase()));
+  const localFeedPrincipal = localPrincipal ?? (principals.size === 1 ? principals.values().next().value : undefined);
+  const liveWorkFeedPrincipal = localFeedPrincipal && principals.has(localFeedPrincipal) ? localFeedPrincipal : undefined;
   const liveWorkProjections = new Map<string, ReturnType<typeof createLiveWorkProjection>>();
   if (!opts.liveWork) {
-    for (const identity of new Set(principals.map(principal => principal.trim().toLowerCase()))) {
+    for (const identity of principals) {
       liveWorkProjections.set(identity, createLiveWorkProjection({ principal: identity, onChange: opts.onLiveWorkChange }));
     }
   }
   const liveWorkForPrincipal = (principal: string) => liveWorkProjections.get(principal.trim().toLowerCase());
-  const readLiveWork: MissionControlViews["liveWork"] = (principal, signal) => {
+  let rangerLiveWork: ReturnType<typeof createRangerLiveWork> | undefined;
+  const readLiveWork: MissionControlViews["liveWork"] = async (principal, signal) => {
     const identity = principal.trim().toLowerCase();
+    if (identity === liveWorkFeedPrincipal && !signal.aborted) await rangerLiveWork?.refresh();
     return liveWorkProjections.get(identity)?.access(identity, signal);
   };
   const disposeLiveWork = () => {
+    rangerLiveWork?.stop();
     for (const projection of liveWorkProjections.values()) projection.dispose();
     liveWorkProjections.clear();
   };
@@ -93,6 +104,17 @@ export async function startMissionControl(
   let serverCtx: ReturnType<typeof startServer> | null = null;
   let hookPoller: HookStreamPoller | null = null;
   try {
+    if (opts.desk?.enabled && isLoopbackSideband(opts.desk.rangerUrl) && liveWorkFeedPrincipal) {
+      const projection = liveWorkForPrincipal(liveWorkFeedPrincipal);
+      if (projection) {
+        try {
+          const identify = createLiveWorkIdentity(db, liveWorkFeedPrincipal);
+          rangerLiveWork = createRangerLiveWork(opts.desk.rangerUrl, liveWorkFeedPrincipal, identify, projection);
+        } catch {
+          process.stderr.write("[desk-live-work] Ranger identity is unavailable\n");
+        }
+      }
+    }
     const processManager = new ProcessManager();
     serverCtx = startServer(config, db, {
       processManager,
@@ -139,7 +161,7 @@ export async function startMissionControl(
       db.close();
     };
 
-    return { db, port, wsRegistry, liveWorkForPrincipal, stop };
+    return { db, port, wsRegistry, liveWorkFeedPrincipal, liveWorkForPrincipal, stop };
   } catch (err) {
     hookPoller?.stop();
     disposeLiveWork();

@@ -1,0 +1,318 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { LiveWorkSnapshot } from "../../../desk-api";
+import type { DeskView } from "../desk/types";
+import { startMissionControl, type MissionControlHandle } from "../embed";
+
+const PRINCIPAL = "principal@example.invalid";
+const OTHER = "other@example.invalid";
+const NODE_URL = "https://github.com/example/demo/issues/9";
+const SENSITIVE = "fixture private transcript";
+const NOW = Date.now() - 1_000;
+const FIVE_MINUTES = 5 * 60 * 1000;
+const iso = (at: number) => new Date(at).toISOString();
+
+const current = {
+  attemptId: "node-first-try",
+  sessionId: "session-first-try",
+  repo: "example/demo",
+  nodeId: "5",
+  title: SENSITIVE,
+  status: "running",
+  phase: "review",
+  prNumber: 42,
+  prLabel: "PR #42",
+  startedAt: iso(NOW - 500),
+  lastEvidenceAt: iso(NOW - 200),
+  prompt: SENSITIVE,
+};
+
+const ruling = {
+  attemptId: "node-awaiting-ruling",
+  sessionId: "session-awaiting-ruling",
+  key: "example/demo#1",
+  repo: "example/demo",
+  nodeId: "9",
+  title: "Choose release approach",
+  url: NODE_URL,
+  status: "parked",
+  endedAt: iso(NOW - FIVE_MINUTES - 5_000),
+  lastEvidenceAt: iso(NOW - FIVE_MINUTES - 5_000),
+  reason: { class: "blocked", detail: SENSITIVE },
+  waitingOn: "principal",
+};
+
+const otherWait = {
+  ...current,
+  attemptId: "node-awaiting-dependency",
+  sessionId: "session-awaiting-dependency",
+  nodeId: "10",
+  phase: SENSITIVE,
+  prLabel: "MR !42",
+  waitingOn: "other",
+};
+
+const fixture = {
+  liveWorkVersion: 1 as number | undefined,
+  generatedAt: iso(NOW),
+  refreshError: null as string | null,
+  current: [current, otherWait],
+  needsYou: [ruling],
+  maps: [],
+};
+
+describe("Mission Control Ranger Live work", () => {
+  let dir: string;
+  let mc: MissionControlHandle | undefined;
+  let ranger: ReturnType<typeof Bun.serve> | undefined;
+  let body: typeof fixture;
+  let requests: number;
+  let rangerPort: number | undefined;
+  let fixtureResponse: (() => Response) | undefined;
+
+  function listen(port: number) {
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port,
+      fetch(req) {
+        if (req.method !== "GET" || new URL(req.url).pathname !== "/api/state") return new Response(null, { status: 404 });
+        requests++;
+        return fixtureResponse?.() ?? Response.json(body);
+      },
+    });
+    ranger = server;
+    rangerPort = server.port;
+  }
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "mc-live-ranger-"));
+    mc = undefined;
+    body = structuredClone(fixture);
+    requests = 0;
+    fixtureResponse = undefined;
+    listen(0);
+  });
+
+  afterEach(async () => {
+    try {
+      await mc?.stop();
+    } finally {
+      ranger?.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  async function start(rangerUrl = `http://127.0.0.1:${rangerPort}`) {
+    const configPath = join(dir, "mc.yaml");
+    writeFileSync(configPath, `port: 0
+governance:
+  principals: [${PRINCIPAL}, ${OTHER}]
+  local_principal: ${PRINCIPAL}
+hooks:
+  rawEventsDir: ${join(dir, "events")}
+`);
+    mc = await startMissionControl({
+      configPath,
+      dbPath: join(dir, "mc.db"),
+      desk: {
+        enabled: true,
+        displayName: "Fixture",
+        topN: 5,
+        rangerUrl,
+        areas: [],
+        sources: [],
+      },
+    });
+  }
+
+  async function get(path = "/api/desk/live-work", init?: RequestInit) {
+    return fetch(`http://127.0.0.1:${mc?.port}${path}`, init);
+  }
+
+  async function snapshot() {
+    const response = await get();
+    expect(response.status).toBe(200);
+    return await response.json() as LiveWorkSnapshot;
+  }
+
+  function coverage(value: LiveWorkSnapshot) {
+    return value.sources.find(source => source.source === "ranger")?.state;
+  }
+
+  it("keeps attempt IDs distinct across retries and stable through source and MC reconnects", async () => {
+    await start();
+    const first = await snapshot();
+    expect(coverage(first)).toBe("ready");
+    expect(first.runs).toHaveLength(3);
+    const working = first.runs.find(run => run.id === first.spotlightRunId);
+    expect(working).toEqual({
+      id: expect.stringMatching(/^[a-f0-9]{64}$/),
+      sessionId: expect.stringMatching(/^[a-f0-9]{64}$/),
+      source: "ranger", state: "working", worker: "Ranger", phase: "review", pullRequest: 42,
+      lastEvidenceAt: NOW - 200, startedAt: NOW - 500,
+    });
+    expect(JSON.stringify(first)).not.toContain(SENSITIVE);
+    expect(JSON.stringify(first)).not.toContain(NODE_URL);
+    expect(JSON.stringify(first)).not.toContain(current.attemptId);
+
+    const principalWaits = first.runs.filter(run => run.state === "waiting" && run.waitingOn === "principal");
+    expect(principalWaits).toHaveLength(1);
+    expect(principalWaits[0]).toMatchObject({ state: "waiting", waitingOn: "principal", attentionKey: "ranger:example/demo#9" });
+    const dependency = first.runs.find(run => run.state === "waiting" && run.waitingOn === "other");
+    expect(dependency).toBeDefined();
+    expect(dependency).not.toHaveProperty("attentionKey");
+    expect(dependency).not.toHaveProperty("phase");
+    expect(dependency).not.toHaveProperty("pullRequest");
+    const deskResponse = await get("/api/desk");
+    expect(deskResponse.status).toBe(200);
+    const desk = await deskResponse.json() as DeskView;
+    const cards = desk.items.filter(item => item.key === "ranger:example/demo#9");
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.detail.links).toEqual([expect.objectContaining({ url: NODE_URL })]);
+
+    expect((await snapshot()).runs).toEqual(first.runs);
+    body.current[0] = { ...current, attemptId: "node-second-try", sessionId: "session-second-try" };
+    expect(coverage(await snapshot())).toBe("unavailable");
+    body.generatedAt = iso(NOW + 1);
+    const retried = await snapshot();
+    expect(retried.spotlightRunId).not.toBe(first.spotlightRunId);
+    expect(retried.runs.some(run => run.id === working?.id)).toBe(false);
+
+    ranger?.stop(true);
+    const disconnected = await snapshot();
+    expect(coverage(disconnected)).toBe("unavailable");
+    expect(disconnected.runs).toEqual([]);
+    expect(disconnected.spotlightRunId).toBeNull();
+
+    if (!rangerPort) throw new Error("The fixture did not bind");
+    listen(rangerPort);
+    expect(coverage(await snapshot())).toBe("unavailable");
+    body.generatedAt = iso(NOW + 2);
+    expect((await snapshot()).runs).toEqual(retried.runs);
+    await mc?.stop();
+    mc = undefined;
+    await start();
+    expect((await snapshot()).runs).toEqual(retried.runs);
+  });
+
+  it("distinguishes a ready idle feed from an older, stale, or incomplete one", async () => {
+    await start();
+    body.current = [];
+    body.needsYou = [];
+    expect(coverage(await snapshot())).toBe("ready");
+
+    body.liveWorkVersion = undefined;
+    expect(coverage(await snapshot())).toBe("unavailable");
+    body.liveWorkVersion = 1;
+    body.generatedAt = iso(NOW - FIVE_MINUTES);
+    expect(coverage(await snapshot())).toBe("unavailable");
+
+    body.generatedAt = iso(NOW + 1);
+    body.current = [{ ...current, attemptId: "" }];
+    expect(coverage(await snapshot())).toBe("unavailable");
+
+    body.generatedAt = iso(NOW + 2);
+    body.current = [{ ...current, lastEvidenceAt: "" }];
+    expect(coverage(await snapshot())).toBe("unavailable");
+    body.generatedAt = iso(NOW + 3);
+    body.current = [{
+      ...current, startedAt: iso(NOW - FIVE_MINUTES - 10_000), lastEvidenceAt: iso(NOW - FIVE_MINUTES),
+    }];
+    const dormant = await snapshot();
+    expect(coverage(dormant)).toBe("ready");
+    expect(dormant.runs[0]?.state).toBe("dormant");
+    expect(dormant.spotlightRunId).toBeNull();
+
+    body.generatedAt = iso(NOW + 4);
+    body.refreshError = SENSITIVE;
+    const stale = await snapshot();
+    expect(coverage(stale)).toBe("unavailable");
+    expect(stale.runs).toEqual([]);
+    expect(JSON.stringify(stale)).not.toContain(SENSITIVE);
+    body.refreshError = null;
+    expect(coverage(await snapshot())).toBe("unavailable");
+    body.generatedAt = iso(NOW + 5);
+    expect(coverage(await snapshot())).toBe("ready");
+  });
+
+  it("correlates an explicitly classified awaiting-merge entry with its exact Desk ruling", async () => {
+    await start();
+    const awaitingMerge = { ...ruling, status: "awaiting-merge" };
+    body.current.push({ ...current, ...awaitingMerge, phase: "awaiting-merge", startedAt: ruling.endedAt });
+    body.needsYou = [awaitingMerge];
+    const merged = await snapshot();
+    expect(coverage(merged)).toBe("ready");
+    expect(merged.runs).toHaveLength(3);
+    expect(merged.runs.find(run => run.state === "waiting" && run.waitingOn === "principal")).toMatchObject({
+      attentionKey: "ranger:example/demo#9", phase: "awaiting-merge", pullRequest: 42,
+    });
+
+    body.generatedAt = iso(NOW + 1);
+    body.needsYou = [{ ...awaitingMerge, sessionId: "other-session" }];
+    expect(coverage(await snapshot())).toBe("unavailable");
+
+    body.generatedAt = iso(NOW + 2);
+    body.needsYou = [{ ...awaitingMerge, waitingOn: "other" }];
+    expect(coverage(await snapshot())).toBe("unavailable");
+  });
+
+  it("keeps the exact attention key for a dotted, nested GitLab repository", async () => {
+    await start();
+    body.current = [];
+    body.needsYou = [{ ...ruling, repo: "gitlab:forge.example.invalid/release.tools/group/demo" }];
+    const live = await snapshot();
+    expect(live.runs[0]).toMatchObject({ attentionKey: "ranger:gitlab:forge.example.invalid/release.tools/group/demo#9" });
+  });
+
+  it("withdraws an oversized streamed body and invalid worker freshness flags", async () => {
+    await start();
+    fixtureResponse = () => new Response(new ReadableStream({
+      start(controller) {
+        const encoder = new TextEncoder();
+        controller.enqueue(encoder.encode(JSON.stringify({ ...body, maps: undefined }).slice(0, -1) + ',"maps":[{"oversized":"'));
+        controller.enqueue(encoder.encode("a".repeat(4 * 1024 * 1024)));
+        controller.enqueue(encoder.encode('"}]}'));
+        controller.close();
+      },
+    }), { headers: { "Content-Type": "application/json" } });
+    expect(coverage(await snapshot())).toBe("unavailable");
+
+    fixtureResponse = () => Response.json({ ...body, current: [{ ...current, stale: "invalid" }] });
+    expect(coverage(await snapshot())).toBe("unavailable");
+    fixtureResponse = undefined;
+    body.generatedAt = iso(NOW + 1);
+    expect(coverage(await snapshot())).toBe("ready");
+  });
+
+  it("avoids identity storage for a non-loopback URL", async () => {
+    await start("https://ranger.example.invalid");
+    expect(coverage(await snapshot())).toBe("unavailable");
+    expect(mc?.db.query("SELECT name FROM sqlite_master WHERE name = 'live_work_identity'").get()).toBeNull();
+    expect(requests).toBe(0);
+  });
+
+  it("isolates an identity store failure from the Mission Control server", async () => {
+    const db = new Database(join(dir, "mc.db"));
+    db.run("CREATE TABLE live_work_identity (broken TEXT)");
+    db.close();
+    await start();
+    expect((await get("/health")).status).toBe(200);
+    expect(coverage(await snapshot())).toBe("unavailable");
+    expect(requests).toBe(0);
+  });
+
+  it("binds the unpartitioned local feed to its own principal", async () => {
+    await start();
+    const other = await get(undefined, { headers: { "cf-access-authenticated-user-email": OTHER } });
+    expect(other.status).toBe(200);
+    expect(coverage(await other.json() as LiveWorkSnapshot)).toBe("unavailable");
+    const unauthorized = await get(undefined, { headers: { "cf-access-authenticated-user-email": "unknown@example.invalid" } });
+    expect(unauthorized.status).toBe(403);
+    expect(requests).toBe(0);
+    expect(coverage(await snapshot())).toBe("ready");
+    expect(requests).toBe(1);
+  });
+});
