@@ -11,6 +11,7 @@ import { createLiveWorkProjection } from "../desk/live-work-projection";
 import { startServer } from "../server";
 import type { Config } from "../types";
 import type { RefreshLiveWork } from "../ws/desk-live-work";
+import { connectWebSocket, waitUntil } from "./fixtures/websocket-client";
 
 const PRINCIPAL = "principal@example.invalid";
 const OTHER_PRINCIPAL = "other@example.invalid";
@@ -74,22 +75,9 @@ function start(config: Partial<Config> = {}, refreshLiveWork?: RefreshLiveWork) 
 }
 
 function socket(url: string, headers?: Record<string, string>) {
-  const Socket = WebSocket as unknown as new (url: string, options: { headers?: Record<string, string> }) => WebSocket;
-  const ws = new Socket(url, { headers });
-  cleanup.push(() => ws.close());
-  const frames: string[] = [];
-  ws.addEventListener("message", (event: MessageEvent<unknown>) => frames.push(String(event.data)));
-  const opened = new Promise<boolean>(resolve => {
-    ws.addEventListener("open", () => resolve(true), { once: true });
-    ws.addEventListener("error", () => resolve(false), { once: true });
-  });
-  return { ws, frames, opened };
-}
-
-async function until(done: () => boolean): Promise<void> {
-  const deadline = performance.now() + 2_000;
-  while (!done() && performance.now() < deadline) await Bun.sleep(5);
-  expect(done()).toBe(true);
+  const client = connectWebSocket(url, headers);
+  cleanup.push(client.close);
+  return client;
 }
 
 it("scopes v1 invalidations to one authorized principal and leaves legacy MC clients working", async () => {
@@ -97,15 +85,15 @@ it("scopes v1 invalidations to one authorized principal and leaves legacy MC cli
   const wall = socket(rig.url, { Origin: rig.http });
   const other = socket(rig.url, { "Cf-Access-Authenticated-User-Email": OTHER_PRINCIPAL });
   const legacy = socket(rig.url.replace("/desk/live-work", ""));
-  expect(await Promise.all([wall.opened, other.opened, legacy.opened])).toEqual([true, true, true]);
-  await until(() => legacy.frames.length > 0);
+  expect(await Promise.all([wall.opened(), other.opened(), legacy.opened()])).toEqual([true, true, true]);
+  await legacy.waitForFrames(1);
   const handshake = legacy.frames[0]!;
   expect(handshake).toContain('"type":"connected"');
   expect(rig.server.wsRegistry.size).toBe(1);
   const health = await fetch(`${rig.http}/health`);
   expect(await health.json()).toMatchObject({ wsClients: 3 });
   const overLimit = [socket(rig.url), socket(rig.url.replace("/desk/live-work", ""))];
-  expect(await Promise.all(overLimit.map(client => client.opened))).toEqual([false, false]);
+  expect(await Promise.all(overLimit.map(client => client.opened()))).toEqual([false, false]);
 
   rig.server.wsRegistry.broadcast({ type: "ping" });
   wall.ws.send('{"type":"ping"}');
@@ -116,7 +104,7 @@ it("scopes v1 invalidations to one authorized principal and leaves legacy MC cli
     ...ACTIVE, activity: "Checking the preview",
     criteria: [{ id: "sample", label: "Open preview", state: "passed", evidence: { summary: "Preview opened" } }],
   });
-  await until(() => wall.frames.length > 0);
+  await wall.waitForFrames(1);
   expect(wall.frames).toEqual([SIGNAL]);
   expect(other.frames).toEqual([]);
   expect(legacy.frames).toEqual([handshake, '{"type":"ping"}']);
@@ -128,21 +116,21 @@ it("scopes v1 invalidations to one authorized principal and leaves legacy MC cli
   expect(wall.frames).toEqual([SIGNAL]);
 
   rig.advance(NOW + 300_000);
-  await until(() => wall.frames.length === 2);
+  await wall.waitForFrames(2);
   expect((await rig.snapshot()).runs[0]).toMatchObject({ state: "dormant" });
 
   rig.update(5, {
     ...ACTIVE, state: "completed", endedAt: NOW + 300_000, outcome: "succeeded",
   });
-  await until(() => wall.frames.length === 3);
+  await wall.waitForFrames(3);
   expect((await rig.snapshot()).runs[0]).toMatchObject({ state: "completed", outcome: "succeeded" });
 
   rig.advance(NOW + 900_000);
-  await until(() => wall.frames.length === 4);
+  await wall.waitForFrames(4);
   expect((await rig.snapshot()).runs).toEqual([]);
 
   rig.update(6);
-  await until(() => wall.frames.length === 5);
+  await wall.waitForFrames(5);
   expect((await rig.snapshot()).sources).toContainEqual({ source: "cortex", state: "unavailable" });
   expect(wall.frames).toEqual(Array<string>(5).fill(SIGNAL));
   expect(other.frames).toEqual([]);
@@ -156,13 +144,12 @@ it("rechecks authority on reconnect and releases the subscriber refresh on close
     refreshes.push(signal);
   });
   const first = socket(rig.url);
-  expect(await first.opened).toBe(true);
+  expect(await first.opened()).toBe(true);
   const second = socket(rig.url);
-  expect(await second.opened).toBe(true);
+  expect(await second.opened()).toBe(true);
   expect(refreshes).toHaveLength(1);
-  first.ws.close();
-  second.ws.close();
-  await until(() => refreshes[0]?.aborted === true);
+  await Promise.all([first.close(), second.close()]);
+  await waitUntil(() => refreshes[0]?.aborted === true, "refresh cancellation");
 
   const denied = [
     socket(rig.url, { Origin: "https://foreign.example.invalid" }),
@@ -170,14 +157,14 @@ it("rechecks authority on reconnect and releases the subscriber refresh on close
     socket(rig.url, { Host: "foreign.example.invalid" }),
     socket(rig.url, { "Cf-Access-Authenticated-User-Email": "denied@example.invalid" }),
   ];
-  expect(await Promise.all(denied.map(client => client.opened))).toEqual([false, false, false, false]);
+  expect(await Promise.all(denied.map(client => client.opened()))).toEqual([false, false, false, false]);
   expect(refreshes).toHaveLength(1);
 
   const reconnected = socket(rig.url, { Origin: rig.http });
-  expect(await reconnected.opened).toBe(true);
+  expect(await reconnected.opened()).toBe(true);
   expect(refreshes).toHaveLength(2);
   rig.update(1, ACTIVE);
-  await until(() => reconnected.frames.length > 0);
+  await reconnected.waitForFrames(1);
   expect(reconnected.frames).toEqual([SIGNAL]);
   for (const client of denied) expect(client.frames).toEqual([]);
 
@@ -188,7 +175,7 @@ it("rechecks authority on reconnect and releases the subscriber refresh on close
 it("does not upgrade the scoped subscription on a non-loopback bind", async () => {
   const rig = start({ hostname: "0.0.0.0" });
   const wall = socket(rig.url, { "Cf-Access-Authenticated-User-Email": PRINCIPAL });
-  expect(await wall.opened).toBe(false);
+  expect(await wall.opened()).toBe(false);
 });
 
 it("delivers the production embed projection change through its scoped socket", async () => {
@@ -199,13 +186,13 @@ it("delivers the production embed projection change through its scoped socket", 
   const handle = await startMissionControl({ configPath, dbPath: join(dir, "mc.db") });
   cleanup.push(handle.stop);
   const wall = socket(`ws://127.0.0.1:${handle.port}/ws/desk/live-work`);
-  expect(await wall.opened).toBe(true);
+  expect(await wall.opened()).toBe(true);
   const projection = handle.liveWorkForPrincipal(DEFAULT_LOCAL_PRINCIPAL);
   expect(projection).toBeDefined();
   projection?.update({
     principal: DEFAULT_LOCAL_PRINCIPAL, source: "cortex", revision: 1, state: "ready",
     observations: [{ revision: 1, run: { ...ACTIVE, lastEvidenceAt: Date.now() } }],
   });
-  await until(() => wall.frames.length > 0);
+  await wall.waitForFrames(1);
   expect(wall.frames).toEqual([SIGNAL]);
 });

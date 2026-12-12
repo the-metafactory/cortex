@@ -9,6 +9,7 @@ import { createLiveWorkIdentity } from "../desk/live-work-identity";
 import type { LiveWorkSessionProvider } from "../desk/live-work-sessions";
 import type { LiveWorkProgress, LiveWorkProgressRelease } from "../desk/live-work-progress";
 import { omitRunProgress, readProgressReferences, releaseRunProgress } from "../desk/live-work-progress";
+import { connectWebSocket } from "./fixtures/websocket-client";
 
 const principal = "principal@example.invalid";
 const privatePath = "/private/example/repo";
@@ -56,9 +57,15 @@ function releaseFor(overrides: Partial<LiveWorkProgressRelease> = {}): LiveWorkP
 describe("Desk Live work progress", () => {
   let mc: Awaited<ReturnType<typeof startMissionControl>> | undefined;
   let dir: string | undefined;
+  let socket: ReturnType<typeof connectWebSocket> | undefined;
 
   afterEach(async () => {
-    await mc?.stop();
+    try {
+      await socket?.close();
+    } finally {
+      socket = undefined;
+      await mc?.stop();
+    }
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -165,19 +172,12 @@ hooks:
     } as const;
     const socketUrl = new URL("/ws/desk/live-work", link);
     socketUrl.protocol = "ws:";
-    const socket = new WebSocket(socketUrl);
-    const opened = await new Promise<boolean>(resolve => {
-      socket.addEventListener("open", () => resolve(true), { once: true });
-      socket.addEventListener("error", () => resolve(false), { once: true });
-    });
-    expect(opened).toBe(true);
-    const nextFrame = () => new Promise<unknown>(resolve => {
-      socket.addEventListener("message", (event: MessageEvent<unknown>) => resolve(event.data), { once: true });
-    });
+    socket = connectWebSocket(socketUrl);
+    expect(await socket.opened()).toBe(true);
     const changed = '{"type":"desk.live-work.changed","version":1}';
-    const releaseFrame = nextFrame();
     publish({ state: "ready", observations: [observed] });
-    expect(await releaseFrame).toBe(changed);
+    await socket.waitForFrames(1);
+    expect(socket.frames).toEqual([changed]);
     const response = await fetch(link);
     expect(response.status).toBe(200);
     const raw = await response.text();
@@ -196,12 +196,22 @@ hooks:
     }
 
     revoked = true;
-    const withdrawnFrame = nextFrame();
-    projection.invalidateProgress();
-    expect(await withdrawnFrame).toBe(changed);
     const afterRevocation = await fetch(link).then(result => result.json()) as LiveWorkSnapshot;
     expect(afterRevocation.runs[0]?.criteria).toBeUndefined();
     expect(afterRevocation.runs[0]?.phase).toBe("Verify");
+    await socket.waitForFrames(2);
+    expect(socket.frames).toEqual([changed, changed]);
+
+    revoked = false;
+    const afterGrant = await fetch(link).then(result => result.json()) as LiveWorkSnapshot;
+    expect(afterGrant.runs[0]?.criteria).toEqual(snapshot.runs[0]?.criteria);
+    await socket.waitForFrames(3);
+    expect(socket.frames).toEqual([changed, changed, changed]);
+
+    revoked = true;
+    projection.invalidateProgress();
+    await socket.waitForFrames(4);
+    expect(socket.frames).toEqual([changed, changed, changed, changed]);
     publish({ state: "ready", observations: [observed] });
     const withdrawn = await fetch(link).then(result => result.json()) as LiveWorkSnapshot;
     expect(withdrawn.runs[0]?.criteria).toBeUndefined();
