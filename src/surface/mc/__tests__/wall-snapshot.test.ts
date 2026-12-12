@@ -3,9 +3,49 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { wallRig } from "../testing/wall-rig";
+import { wallRoutes } from "../api/wall-routes";
+import { connectWebSocket } from "./fixtures/websocket-client";
 import { exerciseWallSnapshot } from "../testing/wall-snapshot-scenario";
 
 test("Wall snapshots and change frames follow live display authority", exerciseWallSnapshot, 10000);
+
+test("live updates only rebuild the matching principal's Personal projection", async () => {
+  let reads = 0;
+  let title = "Before";
+  using rig = wallRig({
+    enabled: true, displayName: "", topN: 5, rangerUrl: "", areas: [], sources: [],
+    get somaBin() { reads++; return undefined; },
+  }, () => ({
+    version: 1, observedAt: Date.now(), spotlightRunId: null, sources: [{ source: "soma", state: "ready" }],
+    runs: [{ id: "session", source: "soma", sessionId: "session", title, state: "waiting", waitingOn: "principal" }],
+  }));
+  const { host, port } = new URL(rig.origin);
+  const listen = async (audience: "public" | "personal" | "office") => {
+    const response = await fetch(rig.day + wallRoutes.displays, {
+      method: "POST", headers: { ...rig.otp(), "content-type": "application/json" },
+      body: JSON.stringify({ op: "register", displayId: audience, name: audience, ceiling: audience, audience }),
+    });
+    const { challenge } = await response.json() as { challenge: string };
+    const cookie = await rig.pair(challenge);
+    const client = connectWebSocket("ws://127.0.0.1:" + port + wallRoutes.changes, { host, cookie, origin: rig.origin });
+    expect(await client.opened()).toBe(true);
+    return client;
+  };
+  const personal = await listen("personal");
+  const office = await listen("office");
+  const shared = await listen("public");
+  const baseline = reads;
+  title = "After";
+  rig.notifyLive("other@example.test");
+  expect(reads).toBe(baseline);
+  rig.notifyLive(" OWNER@example.test ");
+  expect(reads).toBe(baseline + 1);
+  await personal.waitForFrames(1);
+  expect(personal.frames).toEqual(["changed"]);
+  expect(office.frames).toEqual([]);
+  expect(shared.frames).toEqual([]);
+  await Promise.all([personal.close(), office.close(), shared.close()]);
+});
 
 test("only fixed Wall assets are available from the isolated origin, without Day fallback", async () => {
   const dir = mkdtempSync(join(tmpdir(), "static-wall-"));

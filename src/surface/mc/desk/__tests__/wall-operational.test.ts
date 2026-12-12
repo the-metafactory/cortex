@@ -1,11 +1,13 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
+import { WallRead } from "../wall-snapshot";
+import { WallRegistry } from "../wall-registry";
 import { initDatabase } from "../../db/init";
 import { DEFAULT_SETTINGS } from "../../../../balance";
 import { saveBalanceState } from "../balance-store";
 import { HandledLedger } from "../actions";
 import { SourceCache } from "../sources/command";
 import { wallDeskSources } from "../sources/wall-desk";
-import { readWallOperational, type WallOperationalSources } from "../wall-operational";
+import { indexWorkProjects, readWallOperational, type WallOperationalSources } from "../wall-operational";
 
 const now = Date.parse("2026-05-05T12:00:00Z");
 const signal = new AbortController().signal;
@@ -15,8 +17,12 @@ const event = { kind: "meeting" as const, key: "secret", at: now, end: now + 100
 const item = { key, kind: "decision" as const, title: "Review", score: 3, excerpt: "secret" };
 const task = { task: { id: "secret", title: "Test", dueDate: "2026-05-05", note: "secret" }, path: [], areaTitle: "Office" };
 const sources: WallOperationalSources = {
-  workProjects: [{ kind: "run", id: "Ptest", project: "Pbound" }],
-  desk: async () => ({ items: [item, { ...item, kind: "mail", title: "secret" }], sources: [], today: [event], ahead: [event] }),
+  workProjects: indexWorkProjects([{ kind: "run", id: "Ptest", project: "Pbound" }]),
+  desk: async () => ({ items: [item, { ...item, kind: "mail", title: "secret" }], sources: [] }),
+  calendar: async () => ({
+    today: [event], ahead: [event],
+    calendarAvailability: { events: [], sources: [{ id: "cal", kind: "calendar", from: now, to: now + 3600000, readAt: now, calendars: ["work"], provenance: "test" }] },
+  }),
   myDay: async () => ({ items: [task], selection: { kind: "manual", id: "secret" }, suggested: null }),
   studio: async () => ({ partial: false, waits: [{ slug: "one", question: "Keep?" }] }),
   live: async () => ({
@@ -154,11 +160,63 @@ test("explicit and unkeyed waits stay independent of forged key collisions and t
   expect(work.find(row => row.id === "x")?.wait).toBeUndefined();
 });
 
-test("a hung Studio read leaves the other panels usable after the provider deadline", async () => {
+test("stalled attention and Studio reads preserve the fresh Desk calendar after the provider deadline", async () => {
   const { operational } = await readWallOperational("personal", now, signal, {
-    ...sources, studio: () => new Promise(() => {}),
+    ...sources, desk: () => new Promise(() => {}), studio: () => new Promise(() => {}),
   });
+  expect(operational.coverage.desk).toBe("unavailable");
+  expect(operational.comingUp[0]?.title).toBe("Planning");
+  expect(operational.coverage.calendar).toBe("ready");
   expect(operational.coverage.studio).toBe("unavailable");
   expect(operational.now?.title).toBe("Test");
   expect(operational.liveWork?.runs).toHaveLength(3);
 }, 10000);
+
+test("budget and target expiry during catalog composition strips amounts before the snapshot leaves Cortex", async () => {
+  using db = initDatabase(":memory:");
+  setSystemTime(now);
+  try {
+    const principal = "owner@example.invalid";
+    const registry = new WallRegistry(db, [], Date.now, principal);
+    const registration = registry.manage({ op: "register", displayId: "demo", name: "Demo", audience: "personal", ceiling: "personal" });
+    const credential = registry.pair(registration!.challenge!)!.credential;
+    const read = new WallRead(registry, credential);
+    const validUntil = now + 1000;
+    const result = await read.snapshot(db, {
+      principal,
+      get catalog() {
+        setSystemTime(validUntil);
+        return {};
+      },
+      operational: {
+        placement: async () => ({
+          version: 1, observedAt: now, coverage: "ready",
+          observations: [{
+            requestId: "test", mode: "auto", state: "refused", receipt: "unknown",
+            targets: [{ decision: "refused", reason: "busy", validUntil, ageMs: 10 }],
+            budget: { ageMs: 5, validUntil, resetsAt: now + 2000, freshness: "fresh", spentUsd: 3, limitUsd: 10 },
+          }],
+        }),
+      },
+    }, {});
+    read.stop();
+    const observation = result?.operational.placement?.observations[0];
+    expect(observation?.budget?.freshness).toBe("expired");
+    expect(observation?.targets).toEqual([{ decision: "refused", reason: "busy" }]);
+    expect(JSON.stringify(result)).not.toMatch(/spentUsd|limitUsd/);
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("project mappings distinguish identical native IDs by work kind and retain multiple links", async () => {
+  const workProjects = indexWorkProjects([
+    { kind: "meeting", id: event.key, project: "Pcalendar" },
+    { kind: "task", id: task.task.id, project: "Ptask" },
+    { kind: "task", id: task.task.id, project: "Pother" },
+  ]);
+  const { work } = await readWallOperational("personal", now, signal, { ...sources, workProjects });
+  expect(work.find(row => row.kind === "meeting")?.projects?.map(row => row.id)).toEqual(["Pcalendar"]);
+  expect(work.find(row => row.kind === "task")?.projects?.map(row => row.id)).toEqual(["Ptask", "Pother"]);
+  expect(work.find(row => row.kind === "run")?.projects).toBeUndefined();
+});

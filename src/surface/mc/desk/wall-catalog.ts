@@ -160,6 +160,10 @@ export function projectWallCatalog(authority: unknown, input: Catalog, now: numb
 
 export async function wallCatalog(db: Database, principal: string, options: WallSomaOptions, edit?: z.infer<typeof catalogEdit>) {
   const source = await readWallSoma(options);
+  return catalogFromSource(db, principal, options, source, edit);
+}
+
+export function catalogFromSource(db: Database, principal: string, options: WallSomaOptions, source: Source, edit?: z.infer<typeof catalogEdit>) {
   const fingerprints = new Map(source.records.map(row => [row.id, digest(row)]));
   const home = options.catalogHome;
   const principalHash = digest(principal.trim().toLowerCase());

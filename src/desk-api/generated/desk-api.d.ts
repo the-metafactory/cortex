@@ -2753,14 +2753,14 @@ export interface WallLayoutResponse {
 	document: WallLayoutDocument;
 	presets: Record<WallPreset, WallRectangle[]>;
 }
-export type Coverage = "ready" | "partial" | "unavailable" | "withheld";
-export interface Attention {
+export type WallOperationalCoverage = "ready" | "partial" | "unavailable" | "withheld";
+export interface WallAttention {
 	id: string;
 	kind: "decision" | "grilling" | "escalation" | "agent-failed" | "agent-blocked" | "mail-handoff" | "task-handoff" | "thread" | "run";
 	title: string;
 	review?: string;
 }
-export interface Todo {
+export interface WallTodo {
 	id: string;
 	title: string;
 	dueDate?: string;
@@ -2768,9 +2768,9 @@ export interface Todo {
 	review?: string;
 }
 export interface WallOperational {
-	coverage: Record<"desk" | "calendar" | "myDay" | "studio" | "live" | "placement", Coverage>;
-	needsYou: Attention[];
-	now: (Todo & {
+	coverage: Record<"desk" | "calendar" | "myDay" | "studio" | "live" | "placement", WallOperationalCoverage>;
+	needsYou: WallAttention[];
+	now: (WallTodo & {
 		selection: "manual" | "suggested" | "unverified";
 	}) | null;
 	comingUp: ({
@@ -2780,14 +2780,14 @@ export interface WallOperational {
 		start: number;
 		end: number;
 		review?: string;
-	} | (Todo & {
+	} | (WallTodo & {
 		kind: "todo";
 	}))[];
 	liveWork: LiveWorkSnapshot | null;
 	placement: PlacementSnapshot | null;
 }
 export type WallAudience = "public" | "office" | "personal";
-export interface Display {
+export interface WallDisplay {
 	displayId: string;
 	name: string;
 	audience: WallAudience;
@@ -2795,7 +2795,7 @@ export interface Display {
 }
 export interface WallDisplays {
 	origin: string;
-	displays: (Display & {
+	displays: (WallDisplay & {
 		current: WallAudience;
 		configured: number;
 		expires: number | null;
@@ -2804,7 +2804,7 @@ export interface WallDisplays {
 }
 export type WallCommand = ({
 	op: "register";
-} & Display) | {
+} & WallDisplay) | {
 	op: "rotate" | "revoke";
 	displayId: string;
 } | {
@@ -2824,27 +2824,27 @@ export interface WallSelection {
 	comparison?: "baseline" | "previous-week" | "previous-month";
 	severity?: "critical" | "warning" | "attention" | "informational";
 }
-export type Share = Exclude<WallAudience, "personal">[];
-export type Cadence = "weekly" | "monthly" | "quarterly";
-export type Warning = "at-risk" | "off-track";
-export type Assessment = "on-track" | Warning;
-export type Direction = "higher" | "lower";
-export interface Sample {
+export type WallShare = Exclude<WallAudience, "personal">[];
+export type WallCadence = "weekly" | "monthly" | "quarterly";
+export type WallWarning = "at-risk" | "off-track";
+export type WallAssessment = "on-track" | WallWarning;
+export type WallDirection = "higher" | "lower";
+export interface WallSample {
 	value: number;
 	unit: string;
 	at: string;
 }
-export interface Rule {
+export interface WallRule {
 	id: string;
 	unit: string;
 	threshold: number;
 	tolerance: number;
 	graceHours: number;
-	signal: Warning;
+	signal: WallWarning;
 }
 export type WallObservation = {
 	type: "schedule";
-	cadence?: Cadence;
+	cadence?: WallCadence;
 	once?: string;
 } | {
 	type: "review";
@@ -2852,11 +2852,11 @@ export type WallObservation = {
 } | {
 	type: "assessment";
 	at: string;
-	status: Assessment | null;
+	status: WallAssessment | null;
 } | {
 	type: "metric";
 	measurement: string;
-	direction: Direction;
+	direction: WallDirection;
 	baselineAt?: string;
 	sensor?: {
 		name: string;
@@ -2871,63 +2871,63 @@ export type WallObservation = {
 } | ({
 	type: "sample";
 	measurement: string;
-} & Sample) | {
+} & WallSample) | {
 	type: "rule";
 	measurement: string;
 	confirmed: true;
-	rule: Rule | null;
+	rule: WallRule | null;
 };
-export interface Project {
+export interface WallProject {
 	id: string;
 	title: string;
 	lifecycle: "draft" | "active" | "paused" | "completed" | "archived";
 }
-export interface Objective {
+export interface WallObjective {
 	id: string;
 	title: string;
 	source: "soma";
 	kind: "mission" | "goal";
 	lifecycle: "unknown" | "draft" | "active" | "paused" | "achieved" | "dropped";
 }
-export type Entry = Objective | (Project & {
+export type WallEntry = WallObjective | (WallProject & {
 	source: "threva";
 	kind: "project";
 });
-export interface Edge {
+export interface WallEdge {
 	from: string;
 	to: string;
 }
-export type Link = Edge & {
+export type WallLink = WallEdge & {
 	primary: boolean;
 	weight?: number;
 };
-export type Assignment = Link & {
-	share: Share;
+export type WallAssignment = WallLink & {
+	share: WallShare;
 };
-export interface Publication {
+export interface WallPublication {
 	id: string;
-	share: Share;
+	share: WallShare;
 }
-export type Ready = "ready" | "unavailable";
-interface Coverage$1 {
-	missions: Ready;
-	goals: Ready;
-	projects: Ready;
+export type WallReady = "ready" | "unavailable";
+export interface WallCoverage {
+	missions: WallReady;
+	goals: WallReady;
+	projects: WallReady;
 }
 export interface WallCatalog {
 	version: string;
 	revision: number;
-	records: (Entry & {
-		share: Share;
+	records: (WallEntry & {
+		share: WallShare;
 	})[];
-	links: (Assignment & {
+	links: (WallAssignment & {
 		origin: "native" | "confirmed";
 	})[];
-	assignments: Assignment[];
-	publications: (Publication & {
+	assignments: WallAssignment[];
+	publications: (WallPublication & {
 		active: boolean;
 	})[];
-	memberships: (Publication & {
+	memberships: (WallPublication & {
 		goal: string;
 		active: boolean;
 	})[];
@@ -2935,7 +2935,7 @@ export interface WallCatalog {
 		id: string;
 		input: WallObservation;
 	}[];
-	coverage: Coverage$1;
+	coverage: WallCoverage;
 }
 export interface WallCatalogEdit {
 	expectedVersion: string;
@@ -2946,84 +2946,84 @@ export interface WallCatalogEdit {
 	} | ({
 		op: "publish-metric";
 		goal: string;
-	} & Publication) | {
+	} & WallPublication) | {
 		op: "project";
-		project: Project & {
-			share: Share;
+		project: WallProject & {
+			share: WallShare;
 		};
 	} | {
 		op: "delete";
 		id: string;
 	} | ({
 		op: "publish";
-	} & Publication) | ({
+	} & WallPublication) | ({
 		op: "assign";
 		confirmed: true;
-	} & Assignment) | ({
+	} & WallAssignment) | ({
 		op: "remove";
-	} & Edge);
+	} & WallEdge);
 }
-export type Measurement = {
+export type WallMeasurement = {
 	id: string;
 	goal: string;
 } & ({
 	masked: true;
 } | ({
-	direction: Direction;
+	direction: WallDirection;
 	source: string;
 	available?: boolean;
 } & ({
 	state: "never-measured";
 } | {
 	state: "stale" | "unavailable";
-	last: Sample;
-} | (Sample & {
+	last: WallSample;
+} | (WallSample & {
 	state: "fresh";
 	ruleId?: string;
-	signal?: Warning;
+	signal?: WallWarning;
 	discrepancy?: boolean;
 } & ({
 	trend: "insufficient-history";
 } | {
 	trend: "improving" | "stable" | "worsening";
 	delta: number;
-	baseline: Sample & {
+	baseline: WallSample & {
 		period: Required<WallSelection>["comparison"];
 	};
 })))));
-export interface WorkRef {
+export interface WallWorkRef {
 	id: string;
 	kind: "task" | "meeting" | "run";
 }
-export type Decision = WorkRef & {
+export type WallDecision = WallWorkRef & {
 	title: string;
 	attentionKey: string;
 };
 export interface WallStrategy extends Required<Omit<WallSelection, "severity">>, Pick<WallSelection, "severity"> {
 	timeZone: string;
-	coverage: Coverage$1 & {
-		measurements: Ready | "partial";
+	coverage: WallCoverage & {
+		measurements: WallReady | "partial";
 	};
 	records: ({
-		[K in keyof Entry]: Entry[K];
+		[K in keyof WallEntry]: WallEntry[K];
 	} & {
-		assessment: Assessment | "unknown";
+		assessment: WallAssessment | "unknown";
 		assessedAt?: string;
-		cadence: Cadence;
+		cadence: WallCadence;
 		lastReview?: string;
 		nextReview?: string;
 		overdue: boolean;
 	})[];
-	links: (Link & {
+	links: (WallLink & {
 		origin: "native" | "confirmed";
 	})[];
-	measurements: Measurement[];
-	rules: (Rule & {
+	measurements: WallMeasurement[];
+	rules: (WallRule & {
 		approved: true;
 		condition: string;
 		measurement: string;
 	})[];
-	work: (WorkRef & {
+	work: (WallWorkRef & {
 		title: string;
 		projects: string[];
 		start?: string;
@@ -3034,14 +3034,14 @@ export interface WallStrategy extends Required<Omit<WallSelection, "severity">>,
 		blocked?: boolean;
 		neglected?: boolean;
 	})[];
-	needsYou: Decision[];
+	needsYou: WallDecision[];
 	exceptions: {
 		severity: Required<WallSelection>["severity"];
-		reason: Warning | "missed-deadline" | "blocked" | "overdue-review" | "worsening-trend" | "neglected" | "stale" | "unavailable" | "never-measured" | "assessment-disagreement" | "unlinked-project";
+		reason: WallWarning | "missed-deadline" | "blocked" | "overdue-review" | "worsening-trend" | "neglected" | "stale" | "unavailable" | "never-measured" | "assessment-disagreement" | "unlinked-project";
 		record?: string;
 		measurement?: string;
 		ruleId?: string;
-		work?: WorkRef;
+		work?: WallWorkRef;
 		source?: keyof WallStrategy["coverage"];
 	}[];
 	totals: {

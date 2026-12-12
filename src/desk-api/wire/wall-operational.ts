@@ -1,16 +1,16 @@
 import type { LiveWorkSnapshot } from "./live-work";
 import type { PlacementSnapshot } from "./placement";
 
-type Coverage = "ready" | "partial" | "unavailable" | "withheld";
+type WallOperationalCoverage = "ready" | "partial" | "unavailable" | "withheld";
 
-interface Attention {
+interface WallAttention {
   id: string;
   kind: "decision" | "grilling" | "escalation" | "agent-failed" | "agent-blocked" | "mail-handoff" | "task-handoff" | "thread" | "run";
   title: string;
   review?: string;
 }
 
-interface Todo {
+interface WallTodo {
   id: string;
   title: string;
   dueDate?: string;
@@ -19,12 +19,12 @@ interface Todo {
 }
 
 export interface WallOperational {
-  coverage: Record<"desk" | "calendar" | "myDay" | "studio" | "live" | "placement", Coverage>;
-  needsYou: Attention[];
-  now: (Todo & { selection: "manual" | "suggested" | "unverified" }) | null;
+  coverage: Record<"desk" | "calendar" | "myDay" | "studio" | "live" | "placement", WallOperationalCoverage>;
+  needsYou: WallAttention[];
+  now: (WallTodo & { selection: "manual" | "suggested" | "unverified" }) | null;
   comingUp: (
     | { id: string; kind: "meeting"; title: string; start: number; end: number; review?: string }
-    | (Todo & { kind: "todo" })
+    | (WallTodo & { kind: "todo" })
   )[];
   liveWork: LiveWorkSnapshot | null;
   placement: PlacementSnapshot | null;

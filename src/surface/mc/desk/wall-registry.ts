@@ -49,10 +49,10 @@ export class WallRegistry {
   }
 
   private readonly layouts: WallLayoutStore;
-  private readonly owner: string;
+  private readonly principalHash: string;
 
   constructor(private db: Database, configured: Profile[], private now = Date.now, principal = "") {
-    this.owner = digest(principal.trim().toLowerCase());
+    this.principalHash = digest(principal.trim().toLowerCase());
     db.run(`CREATE TABLE IF NOT EXISTS wall_displays (
       displayId TEXT PRIMARY KEY, name TEXT NOT NULL, audience TEXT NOT NULL, ceiling TEXT NOT NULL,
       configured INTEGER NOT NULL, current TEXT NOT NULL, challenge TEXT UNIQUE, deadline INTEGER,
@@ -60,7 +60,7 @@ export class WallRegistry {
     )`);
     this.layouts = new WallLayoutStore(db);
     db.transaction(() => {
-      this.activateOwner();
+      this.activatePrincipal();
       const existing = db.query<Profile, []>("SELECT displayId, name, audience, ceiling FROM wall_displays WHERE configured=1").all();
       const pending = new Map(configured.map(row => [row.displayId, row]));
       for (const row of existing) {
@@ -81,29 +81,29 @@ export class WallRegistry {
     }).immediate();
   }
 
-  private activeOwner() {
-    return this.db.query<{ fingerprint: string }, []>("SELECT fingerprint FROM wall_owner WHERE singleton=1").get()?.fingerprint;
+  private activePrincipalHash() {
+    return this.db.query<{ principal_hash: string }, []>("SELECT principal_hash FROM wall_principal WHERE singleton=1").get()?.principal_hash;
   }
 
-  private activateOwner() {
+  private activatePrincipal() {
     const db = this.db;
-    db.run("CREATE TABLE IF NOT EXISTS wall_owner (singleton INTEGER PRIMARY KEY CHECK(singleton=1), fingerprint TEXT NOT NULL)");
-    const prior = this.activeOwner();
-    if (prior === this.owner) return;
+    db.run("CREATE TABLE IF NOT EXISTS wall_principal (singleton INTEGER PRIMARY KEY CHECK(singleton=1), principal_hash TEXT NOT NULL)");
+    const prior = this.activePrincipalHash();
+    if (prior === this.principalHash) return;
     db.run(`CREATE TABLE IF NOT EXISTS wall_archives (
-      owner TEXT NOT NULL, displayId TEXT NOT NULL, name TEXT NOT NULL, audience TEXT NOT NULL, ceiling TEXT NOT NULL,
-      configured INTEGER NOT NULL, payload TEXT, PRIMARY KEY(owner, displayId)
+      principal_hash TEXT NOT NULL, displayId TEXT NOT NULL, name TEXT NOT NULL, audience TEXT NOT NULL, ceiling TEXT NOT NULL,
+      configured INTEGER NOT NULL, payload TEXT, PRIMARY KEY(principal_hash, displayId)
     )`);
-    db.run(`INSERT INTO wall_archives(owner,displayId,name,audience,ceiling,configured,payload)
+    db.run(`INSERT INTO wall_archives(principal_hash,displayId,name,audience,ceiling,configured,payload)
       SELECT ?,d.displayId,d.name,d.audience,d.ceiling,d.configured,l.payload
       FROM wall_displays d LEFT JOIN wall_layouts l ON d.displayId=l.displayId`, [prior ?? "unbound"]);
     db.run("DELETE FROM wall_displays");
     db.run(`INSERT INTO wall_displays(displayId,name,audience,ceiling,configured,current)
-      SELECT displayId,name,audience,ceiling,configured,audience FROM wall_archives WHERE owner=?`, [this.owner]);
+      SELECT displayId,name,audience,ceiling,configured,audience FROM wall_archives WHERE principal_hash=?`, [this.principalHash]);
     db.run(`INSERT INTO wall_layouts(displayId,revision,payload)
-      SELECT displayId,lower(hex(randomblob(16))),payload FROM wall_archives WHERE owner=? AND payload IS NOT NULL`, [this.owner]);
-    db.run("DELETE FROM wall_archives WHERE owner=?", [this.owner]);
-    db.run("INSERT OR REPLACE INTO wall_owner VALUES(1,?)", [this.owner]);
+      SELECT displayId,lower(hex(randomblob(16))),payload FROM wall_archives WHERE principal_hash=? AND payload IS NOT NULL`, [this.principalHash]);
+    db.run("DELETE FROM wall_archives WHERE principal_hash=?", [this.principalHash]);
+    db.run("INSERT OR REPLACE INTO wall_principal VALUES(1,?)", [this.principalHash]);
   }
 
   private insert(row: Profile, configured: boolean) {
@@ -116,12 +116,12 @@ export class WallRegistry {
   list() {
     return this.db.query(`SELECT displayId,name,audience,ceiling,current,configured,expires,
       CASE WHEN expires > ? THEN 'active' WHEN deadline > ? THEN 'pending' ELSE 'inactive' END AS status
-      FROM wall_displays WHERE EXISTS (SELECT 1 FROM wall_owner WHERE fingerprint=?) ORDER BY displayId`).all(this.now(), this.now(), this.owner);
+      FROM wall_displays WHERE EXISTS (SELECT 1 FROM wall_principal WHERE principal_hash=?) ORDER BY displayId`).all(this.now(), this.now(), this.principalHash);
   }
 
   manage(command: z.infer<typeof wallCommand>) {
     const result = this.db.transaction(() => {
-      if (this.activeOwner() !== this.owner) return null;
+      if (this.activePrincipalHash() !== this.principalHash) return null;
       const { displayId, op } = command;
       const now = this.now();
       if (op === "register" && !this.insert(command, false)) return null;
@@ -147,14 +147,14 @@ export class WallRegistry {
     const credential = issueCredential();
     const now = this.now();
     const result = this.db.run(`UPDATE wall_displays SET challenge=NULL, deadline=NULL, credential=?, issued=?, expires=?
-      WHERE challenge=? AND deadline>? AND deadline<=? AND EXISTS (SELECT 1 FROM wall_owner WHERE fingerprint=?)`,
-    [digest(credential), now, now + lifetime, digest(challenge), now, now + challengeLifetime, this.owner]);
+      WHERE challenge=? AND deadline>? AND deadline<=? AND EXISTS (SELECT 1 FROM wall_principal WHERE principal_hash=?)`,
+    [digest(credential), now, now + lifetime, digest(challenge), now, now + challengeLifetime, this.principalHash]);
     return result.changes ? { credential, maxAge: lifetime / 1000 } : null;
   }
 
   manageLayouts(input: unknown) {
     return this.layouts.manage(input, displayId => {
-      if (this.activeOwner() !== this.owner) return false;
+      if (this.activePrincipalHash() !== this.principalHash) return false;
       const row = this.db.query<Binding, [string]>("SELECT * FROM wall_displays WHERE displayId=? AND credential IS NOT NULL").get(displayId);
       return this.active(row) !== null;
     });
@@ -175,7 +175,7 @@ export class WallRegistry {
 
   resolve(credential: string) {
     return this.active(this.db.query<Binding, [string, string]>(`SELECT * FROM wall_displays WHERE credential=?
-      AND EXISTS (SELECT 1 FROM wall_owner WHERE fingerprint=?)`).get(digest(credential), this.owner));
+      AND EXISTS (SELECT 1 FROM wall_principal WHERE principal_hash=?)`).get(digest(credential), this.principalHash));
   }
 
   private active(row: Binding | null) {

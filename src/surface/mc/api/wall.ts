@@ -183,5 +183,9 @@ export function startWall(db: Database, config: z.input<typeof wallConfig>, opti
     stop();
     throw error;
   }
-  return { origin: "http://" + presentationHost(listener.port ?? port), registry, stop, refresh: () => { changes.refresh(); } };
+  return {
+    origin: "http://" + presentationHost(listener.port ?? port), registry, stop,
+    refresh: () => { changes.refresh(); },
+    refreshLive: (principal: string) => { changes.refreshLive(principal); },
+  };
 }

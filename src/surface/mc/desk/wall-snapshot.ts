@@ -4,10 +4,11 @@ import { WALL_PANEL_IDS } from "../../../desk-api/wire/wall-layout";
 import type { WallRegistry } from "./wall-registry";
 import { maxLeaseMs } from "./wall-audience";
 import { layoutPresets } from "./wall-layout";
-import { wallCatalog } from "./wall-catalog";
-import type { WallSomaOptions } from "./wall-soma";
+import { catalogFromSource } from "./wall-catalog";
+import { readWallSoma, type WallSomaOptions } from "./wall-soma";
 import { projectWallStrategy, wallSelection } from "./wall-strategy";
 import { readWallOperational, type WallOperationalSources } from "./wall-operational";
+import { expireWallPlacement } from "./wall-operational-placement";
 import { deskTimeZone } from "./time";
 
 export interface WallSources {
@@ -29,10 +30,10 @@ export function selectionOf(url: URL) {
   return wallSelection.safeParse(query).data ?? null;
 }
 
-async function catalogFor(db: Database, sources: WallSources) {
-  if (!sources.principal || !sources.catalog) return null;
+function catalogFor(db: Database, sources: WallSources, source: Awaited<ReturnType<typeof readWallSoma>> | null) {
+  if (!source || !sources.principal || !sources.catalog) return null;
   try {
-    const result = await wallCatalog(db, sources.principal, sources.catalog);
+    const result = catalogFromSource(db, sources.principal, sources.catalog, source);
     return result.error ? null : result satisfies WallCatalog;
   } catch (error) {
     process.stderr.write(error instanceof Error ? "Wall strategy storage unavailable\n" : "Wall strategy rejected\n");
@@ -87,16 +88,19 @@ export class WallRead {
   private async compose(db: Database, sources: WallSources, selection: WallSelection): Promise<WallSnapshot | null> {
     if (!this.valid()) return null;
     const { observedAt, expiresAt, audience, signal } = this;
-    const { operational, work } = await readWallOperational(audience, observedAt, signal, sources.operational);
+    const [{ operational, work }, source] = await Promise.all([
+      readWallOperational(audience, observedAt, signal, sources.operational),
+      sources.principal && sources.catalog ? readWallSoma(sources.catalog) : null,
+    ]);
     if (!this.valid()) return null;
-    const catalog = await catalogFor(db, sources);
-    if (!this.valid()) return null;
+    const catalog = catalogFor(db, sources, source);
     const strategy = catalog && projectWallStrategy({
       authority: this.authority ?? { kind: "unregistered" }, catalog, work,
       now: observedAt, timeZone: deskTimeZone(), selection,
     });
     const panels = this.credential ? this.registry.layoutPanels(this.credential, allowed) : layoutPresets().strategic;
     if (!panels) return null;
+    expireWallPlacement(operational.placement, Date.now());
     return { version: 1, observedAt, expiresAt, audience, operational, strategy, panels };
   }
 }

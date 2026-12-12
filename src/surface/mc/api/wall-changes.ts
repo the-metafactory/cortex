@@ -66,9 +66,11 @@ export function wallChanges(db: Database, registry: () => WallRegistry, sources:
     const timer = setInterval(notify, 15_000);
     const unsubscribe = data.read.displayId ? registry().onLayoutChange(data.read.displayId, notify) : undefined;
     events.addEventListener("refresh", notify);
+    if (data.read.audience === "personal") events.addEventListener("live", notify);
     subscriptions.set(ws, () => {
       clearInterval(timer);
       events.removeEventListener("refresh", notify);
+      events.removeEventListener("live", notify);
       unsubscribe?.();
       data.read.signal.removeEventListener("abort", reject);
       data.read.stop();
@@ -85,6 +87,9 @@ export function wallChanges(db: Database, registry: () => WallRegistry, sources:
   return {
     websocket: { open, close, message(ws: Socket) { close(ws); ws.close(1008); }, maxPayloadLength: 128 },
     refresh() { events.dispatchEvent(new Event("refresh")); },
+    refreshLive(principal: string) {
+      if (principal === sources.principal) events.dispatchEvent(new Event("live"));
+    },
     stop() { for (const ws of subscriptions.keys()) close(ws); },
   };
 }

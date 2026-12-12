@@ -22,24 +22,24 @@ import { taskHandoffItems } from "../task-handoff";
 import { openTaskHandoffs } from "../task-handoff-store";
 import { DAY_MS, startOfDay } from "../time";
 import { nextTask } from "../time-first";
-import type { WallOperationalSources } from "../wall-operational";
+import { indexWorkProjects, type WallOperationalSources } from "../wall-operational";
 import { readRangerState } from "./ranger";
 
-function calendar(db: Database, runtime: DeskRuntime, desk: DeskOptions, now: number) {
+function cachedReadings(runtime: DeskRuntime, desk: DeskOptions, now: number) {
   const cached = new Map(runtime.sourceCache?.cached().map(row => [row.id, row]));
-  const readings = desk.sources.flatMap(source => {
+  return desk.sources.flatMap(source => {
     const row = cached.get(source.id);
     return row?.error === null && now >= row.readAt && now - row.readAt < source.everySeconds * 1000 ? [row] : [];
   });
+}
+
+function calendar(db: Database, runtime: DeskRuntime, desk: DeskOptions, now: number) {
+  const readings = cachedReadings(runtime, desk, now);
   const availability = calendarAvailability({ sources: desk.sources, readings, calendars: listCalendars(db), now });
   return { readings, availability };
 }
 
 async function readAttention(db: Database, runtime: DeskRuntime, desk: DeskOptions, vigil: DeskVigilSource | undefined, now: number) {
-  const { readings, availability } = calendar(db, runtime, desk, now);
-  const visible = new Set(availability.events.map(row => row.key));
-  const events = readings.flatMap(row => row.events.map(event => ({ ...event, sourceId: row.id, area: row.area })));
-  const today = calendarEvents(events, now, startOfDay(now) + AHEAD_DAYS * DAY_MS).filter(row => visible.has(row.key));
   const [ranger, vigilRows] = await Promise.allSettled([
     desk.rangerUrl ? readRangerState(desk.rangerUrl) : null,
     vigil?.enabled ? listVigilSubjects(db, undefined, vigil.cadence) : [],
@@ -50,7 +50,7 @@ async function readAttention(db: Database, runtime: DeskRuntime, desk: DeskOptio
   const subjects = vigilRows.status === "fulfilled" ? vigilRows.value : [];
   const ranked = rankItems({ now, subjects, areas: desk.areas, ranger: filtered?.state ?? null, hidden: filtered?.hidden });
   if (desk.mailHandoff) {
-    const listed = new Set(readings.flatMap(row => row.mail.map(mail => mail.id)));
+    const listed = new Set(cachedReadings(runtime, desk, now).flatMap(row => row.mail.map(mail => mail.id)));
     ranked.push(...handoffItems(openHandoffs(db), listed, now, assistantNameOf(desk)));
   }
   if (desk.dispatch) ranked.push(...taskHandoffItems(openTaskHandoffs(db), desk.dispatch, now));
@@ -64,14 +64,14 @@ async function readAttention(db: Database, runtime: DeskRuntime, desk: DeskOptio
     { id: "vigil", ok: vigilRows.status === "fulfilled" },
     { id: "corrections", ok: corrections.ok },
   ];
-  return { items, sources, today, ahead: [], calendarAvailability: availability };
+  return { items, sources };
 }
 
 export function wallDeskSources(db: Database, runtime: DeskRuntime | undefined, vigil: DeskVigilSource | undefined,
   principal: string, access?: LiveWorkAccess, placement?: PlacementAccess,
-  workProjects?: WallOperationalSources["workProjects"]): WallOperationalSources {
-  const sources: WallOperationalSources = { workProjects };
+  workProjects?: Parameters<typeof indexWorkProjects>[0]): WallOperationalSources {
   if (!principal) return {};
+  const sources: WallOperationalSources = { workProjects: indexWorkProjects(workProjects) };
   if (access) {
     sources.live = async signal => await access(principal, signal) ?? null;
     sources.principalEvidence = true;
@@ -79,6 +79,13 @@ export function wallDeskSources(db: Database, runtime: DeskRuntime | undefined, 
   if (placement) sources.placement = signal => placement(principal, signal);
   const desk = runtime?.options;
   if (!runtime || !desk?.enabled) return sources;
+  sources.calendar = now => {
+    const { readings, availability } = calendar(db, runtime, desk, now);
+    const visible = new Set(availability.events.map(row => row.key));
+    const events = readings.flatMap(row => row.events.map(event => ({ ...event, sourceId: row.id, area: row.area })));
+    const today = calendarEvents(events, now, startOfDay(now) + AHEAD_DAYS * DAY_MS).filter(row => visible.has(row.key));
+    return Promise.resolve({ today, ahead: [], calendarAvailability: availability });
+  };
   sources.desk = now => readAttention(db, runtime, desk, vigil, now);
   const studio = desk.studio;
   if (studio) sources.studio = async () => {

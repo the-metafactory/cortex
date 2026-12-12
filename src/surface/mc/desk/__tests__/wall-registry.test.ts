@@ -8,7 +8,7 @@ const display = { displayId: "hall", name: "Hall", audience: "public", ceiling: 
 const target = { displayId: display.displayId };
 test("a returning principal gets their profiles and layout back without reusing a lease", () => {
   using db = new Database(":memory:");
-  const open = (owner: string) => new WallRegistry(db, [], Date.now, owner);
+  const open = (principal: string) => new WallRegistry(db, [], Date.now, principal);
   const first = open("one");
   const registered = first.manage({ op: "register", ...display, name: "Private room" });
   const credential = first.pair(registered!.challenge!)!.credential;

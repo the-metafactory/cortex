@@ -675,7 +675,11 @@ export function startServer(
   return {
     wallOrigin: wall?.origin,
     server, port: server.port ?? config.port, wsRegistry, stop,
-    notifyLiveWorkChange: principal => { liveWorkSubscribers.notify(principal.trim().toLowerCase()); wall?.refresh(); },
+    notifyLiveWorkChange: principal => {
+      const normalized = principal.trim().toLowerCase();
+      liveWorkSubscribers.notify(normalized);
+      wall?.refreshLive(normalized);
+    },
   };
 }
 

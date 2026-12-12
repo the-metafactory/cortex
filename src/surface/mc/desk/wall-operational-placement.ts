@@ -29,7 +29,12 @@ const snapshot = z.object({
 export function projectPlacement(input: unknown, now: number): PlacementSnapshot | undefined {
   const result = snapshot.safeParse(input).data;
   if (result?.coverage !== "ready") return;
-  for (const row of result.observations) {
+  expireWallPlacement(result, now);
+  return result;
+}
+
+export function expireWallPlacement(placement: PlacementSnapshot | null, now: number) {
+  for (const row of placement?.observations ?? []) {
     for (const target of row.targets) {
       if (target.validUntil === undefined || now >= target.validUntil) {
         delete target.ageMs;
@@ -41,5 +46,4 @@ export function projectPlacement(input: unknown, now: number): PlacementSnapshot
       row.budget = { freshness: "expired", ageMs, validUntil, resetsAt };
     }
   }
-  return result;
 }
