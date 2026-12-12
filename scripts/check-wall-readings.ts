@@ -50,7 +50,7 @@ try {
   assert.deepEqual(await observe({ type: "review", at: at(0) }), {
     id: "G1", cadence: "monthly", lastReview: at(0), nextReview: "2024-04-03", overdue: true,
   });
-  console.log("Day verified month-end recurrence, independent manual readings and one-off consumption");
+  console.log("Cortex Day catalog API probe verified month-end recurrence, independent manual readings and one-off consumption");
   console.log("Wall verified missing baseline, worsening trend, disagreement, overdue review, expiry, unit change and restart");
 } finally {
   await rig.close();
