@@ -1,5 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { DeskOptions } from "../desk/compose";
+import { somaCatalogCommand } from "../desk/wall-soma";
+import { portfolioFrom } from "../desk/portfolio-reader";
 import { reviewSchedules } from "../desk/wall-observations";
 import { catalogEdit, wallCatalog } from "../desk/wall-catalog";
 import { fail, notAllowed, reply } from "./conversations";
@@ -25,10 +27,16 @@ export async function handleWallCatalog(req: Request, guard: MutationGuardContex
     edit = parsed.data;
   }
   try {
-    const result = await wallCatalog(db, principal, desk, edit);
+    const includeProjects = req.method === "GET" && req.headers.get("X-Desk-Portfolio") === "1";
+    const [result, projects] = await Promise.all([
+      wallCatalog(db, principal, desk, edit),
+      includeProjects ? somaCatalogCommand(desk, "projects") : undefined,
+    ]);
     if (result.error) return fail(409, result.error);
-    if (req.headers.get("X-Desk-Wall-Reviews") !== "1") return reply(200, result);
-    return reply(200, { ...result, reviewSchedules: reviewSchedules(result, Date.now()) });
+    const view = req.headers.get("X-Desk-Wall-Reviews") === "1"
+      ? { ...result, reviewSchedules: reviewSchedules(result, Date.now()) } : result;
+    if (!includeProjects) return reply(200, view);
+    return reply(200, { ...view, portfolio: portfolioFrom(projects, result) });
   } catch (error) {
     process.stderr.write(error instanceof Error ? "Wall catalog storage failed\n" : "Wall catalog rejected\n");
     return fail(503, "Catalog unavailable.");

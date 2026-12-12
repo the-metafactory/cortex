@@ -5,7 +5,7 @@ import { runCommand } from "../common/spawn";
 import type { DeskOptions } from "./compose";
 
 const coverage = z.enum(["ready", "unavailable"]);
-const goalId = z.string().regex(/^G\d{1,127}$/);
+export const goalId = z.string().regex(/^G\d{1,127}$/);
 const missionId = z.string().regex(/^M\d{1,127}$/);
 const fields = {
   title: z.string().trim().min(1).regex(/^[^\r\n]+$/),
@@ -47,17 +47,22 @@ const unavailable = (): Source => ({
 
 export type WallSomaOptions = Pick<DeskOptions, "catalogHome" | "somaBin">;
 
-export async function readWallSoma({ catalogHome, somaBin }: WallSomaOptions = {}): Promise<Source> {
-  if (!catalogHome || !isAbsolute(catalogHome) || !somaBin) return unavailable();
+export async function somaCatalogCommand({ catalogHome, somaBin }: WallSomaOptions, command: "catalog" | "projects"): Promise<unknown> {
+  if (!catalogHome || !isAbsolute(catalogHome) || !somaBin) return null;
   try {
     const home = resolve(catalogHome);
-    if (await realpath(catalogHome) !== home) return unavailable();
-    const result = await runCommand([somaBin, "goal", "catalog", "--wording", "--soma-home", home],
+    if (await realpath(catalogHome) !== home) return null;
+    const result = await runCommand([somaBin, "goal", command, "--wording", "--soma-home", home],
       3000, undefined, undefined, true, { maxOutputBytes: 1024 * 1024 });
-    if (result.code !== 0 || result.signal !== null) return unavailable();
-    return catalog.parse(JSON.parse(result.stdout));
+    if (result.code !== 0 || result.signal !== null) return null;
+    return JSON.parse(result.stdout);
   } catch (error) {
-    if (error instanceof Error) return unavailable();
+    if (error instanceof Error) return null;
     throw error;
   }
+}
+
+export async function readWallSoma(options: WallSomaOptions = {}): Promise<Source> {
+  const result = catalog.safeParse(await somaCatalogCommand(options, "catalog"));
+  return result.success ? result.data : unavailable();
 }

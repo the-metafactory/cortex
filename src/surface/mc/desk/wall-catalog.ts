@@ -8,11 +8,11 @@ import { comparisonPeriod, strategicReadings } from "./wall-readings";
 import { projectWall, wallProjectId as projectId } from "./wall-audience";
 import { readWallSoma, type WallSomaOptions } from "./wall-soma";
 
-const project = z.strictObject({
+export const projectFields = z.strictObject({
   id: projectId, title: z.string().trim().min(1).max(512),
   lifecycle: z.enum(["draft", "active", "paused", "completed", "archived"]),
-  share: sharing,
 });
+const project = projectFields.extend({ share: sharing });
 const endpoints = { from: z.union([projectId, somaId]), to: somaId };
 const assignment = {
   ...endpoints, primary: z.boolean(), weight: z.number().nonnegative().optional(), share: sharing,

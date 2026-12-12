@@ -51,3 +51,7 @@ type CatalogWrite = DeskApiRouteTypes["POST /api/desk/wall/v1/catalog"]["respons
 export function reviewFor(catalog: CatalogRead | CatalogWrite, id: string): WallReviewSchedule | undefined {
   return catalog.reviewSchedules?.find(schedule => schedule.id === id);
 }
+
+export function portfolioParent(catalog: CatalogRead, id: string): string | null | undefined {
+  return catalog.portfolio?.projects.find(project => project.id === id)?.parent;
+}

@@ -17,7 +17,9 @@ export async function catalogFixture() {
   const output = join(home, "response");
   await mkdir(home);
   await writeFile(somaBin, `#!/bin/sh
-[ "$#" = 5 ] && [ "$1" = goal ] && [ "$2" = catalog ] && [ "$3" = --wording ] && [ "$4" = --soma-home ] || exit 2
+[ "$#" = 5 ] && [ "$1" = goal ] && [ "$3" = --wording ] && [ "$4" = --soma-home ] || exit 2
+[ "$2" = projects ] && exec cat "$5/projects"
+[ "$2" = catalog ] || exit 2
 exec cat "$5/response"
 `, { mode: 0o700 });
   const response = {
