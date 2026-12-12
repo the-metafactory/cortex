@@ -164,8 +164,8 @@ test("explicit measurement membership needs a released goal and reveals only a f
 
 test("thresholds compare the exact decimal boundary and the adjacent breach in each direction", async () => {
   for (const [direction, threshold, boundary, breach, age] of [
-    ["lower", 0.7, 0.8, 0.8000000000000002, 3],
-    ["higher", 0.4, 0.3, 0.29999999999999993, 1],
+    ["lower", 0.7, 0.8, 0.8 + Number.EPSILON / 2, 3],
+    ["higher", 0.4, 0.3, 0.3 - Number.EPSILON / 4, 1],
   ] as const) {
     await rig.observe({ ...metric, direction, sensor: { name: "service", freshHours: 5 } });
     await rig.observe({ ...rule, rule: { ...rule.rule, id: direction, threshold, tolerance: 0.1, graceHours: 0 } });
@@ -220,4 +220,14 @@ test("observations append separately from the rollback-compatible registry and s
   expect((await rig.request({ expectedVersion: other.version, change: { op: "delete", id: "P1" } })).status).toBe(409);
   rig.restart();
   expect(await rig.view()).toEqual(rig.current());
+});
+
+test("stale catalog edits return a conflict before reading observation history", async () => {
+  const stale = rig.current().version;
+  await rig.observe(metric);
+  using db = new Database(join(rig.root, "mc.db"));
+  db.run("UPDATE wall_observations SET input = 'invalid'");
+  const submit = (expectedVersion: string) => rig.request({ expectedVersion, change: projectChange("P1") });
+  expect((await submit(stale)).status).toBe(409);
+  expect((await submit(rig.current().version)).status).toBe(503);
 });

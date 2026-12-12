@@ -170,12 +170,12 @@ export async function wallCatalog(db: Database, principal: string, options: Wall
   return db.transaction(() => {
     const result = db.query<{ body: string }, [string]>("SELECT body FROM wall_catalog WHERE principal_hash = ?").get(principalHash);
     const stored = registry.parse(result ? JSON.parse(result.body) : { revision: 0, projects: [], sources: {} });
+    const version = () => digest([principalHash, scope, stored.revision, source]);
+    if (edit && edit.expectedVersion !== version()) return { error: "stale" as const };
     const state: State = {
       projects: stored.projects, ...observations.load(), ...(stored.sources[scope] ?? { assignments: [], publications: [] }),
     };
-    const version = () => digest([principalHash, scope, stored.revision, source]);
     if (edit) {
-      if (edit.expectedVersion !== version()) return { error: "stale" as const };
       const change = edit.change;
       if (change.op === "delete" && Object.values(stored.sources).some(rows => rows.assignments.some(edge => edge.from === change.id))) {
         return { error: "linked-project" as const };
