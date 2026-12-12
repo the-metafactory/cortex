@@ -675,7 +675,6 @@
   "src/surface/mc/desk/worker-conversation-writer.ts": 2,
   "src/surface/mc/desk/worker-handoff-contract.ts": 5,
   "src/surface/mc/desk/worker-handoff-status.ts": 5,
-  "src/surface/mc/embed.ts": 1,
   "src/surface/mc/governance/hub-locality-guard.ts": 5,
   "src/surface/mc/hooks/ingestor.ts": 1,
   "src/surface/mc/hooks/parent-correlation.ts": 1,

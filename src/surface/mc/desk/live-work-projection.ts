@@ -21,9 +21,12 @@ import {
   type LiveWorkAccess,
 } from "./live-work";
 
+import { omitRunProgress, readProgressReferences, releaseRunProgress, type LiveWorkProgress, type LiveWorkProgressRelease } from "./live-work-progress";
+
 interface Observation {
   revision: number;
   run: LiveWorkRun;
+  progress?: LiveWorkProgress;
 }
 
 type SourceUpdate = {
@@ -75,6 +78,7 @@ interface ProjectionOptions {
   clock?: Clock;
   archiveCapacity?: number;
   onChange?: (principal: string) => void;
+  releaseProgress?: LiveWorkProgressRelease;
 }
 
 function openAttemptHistory(capacity: number) {
@@ -206,19 +210,23 @@ function readObservations(
   previous: ReadonlyMap<string, StoredObservation>,
   now: number,
   order: number,
+  reporter: LiveWorkSource,
   strictReleaseRevisions: boolean,
 ): ReadonlyMap<string, StoredObservation> | null {
   const observations: readonly (Observation | null | undefined)[] = input;
   if (!Array.isArray(input) || observations.length > MAX_SNAPSHOT_ITEMS) return null;
-  if (!withinRunBudget(observations.map(observation => observation?.run))) return null;
+  if (!withinRunBudget(observations.map(observation => observation?.run)) ||
+      !withinRunBudget(observations.map(observation => observation?.progress ?? {}))) return null;
   const accepted = new Map<string, StoredObservation>();
   for (const observation of observations) {
     if (!observation) return null;
-    const { revision, run } = observation;
-    const parsed = Run.safeParse(run);
-    if (!validRevision(revision) || !parsed.success || !validRunFacts(parsed.data, now) || accepted.has(parsed.data.id)) return null;
+    const { revision, run, progress } = observation;
+    if (!validRevision(revision)) return null;
+    const parsed = Run.safeParse(progress === undefined ? run : omitRunProgress(run));
+    if (!parsed.success || !validRunFacts(parsed.data, now) || accepted.has(parsed.data.id)) return null;
     const prior = previous.get(parsed.data.id);
-    const next = { revision, run: parsed.data, order };
+    const references = progress !== undefined && reporter === parsed.data.source ? readProgressReferences(progress) : undefined;
+    const next = { revision, run: parsed.data, order, progress: references };
     const fact = strictReleaseRevisions ? next : preserveFact(prior, next);
     accepted.set(fact.run.id, fact);
   }
@@ -236,7 +244,11 @@ function compareFacts(left: ReportedObservation, right: ReportedObservation): nu
   return right.revision - left.revision || originOrder || left.order - right.order;
 }
 
-function foldAttempt(observations: ReportedObservation[], now: number, history: AttemptHistory | undefined): LiveWorkRun | undefined {
+type Release = (run: LiveWorkRun, progress: LiveWorkProgress) => LiveWorkRun;
+
+function foldAttempt(
+  observations: ReportedObservation[], now: number, history: AttemptHistory | undefined, release?: Release,
+): LiveWorkRun | undefined {
   if (!history) return undefined;
   observations.sort(compareFacts);
   const current = observations.filter(fact => matchesCanonicalFact(fact, history));
@@ -257,6 +269,7 @@ function foldAttempt(observations: ReportedObservation[], now: number, history: 
     released = latest.run;
   }
 
+  if (latest.progress && release) released = release(released, latest.progress);
   const { project: _project, projectId: _projectId, parentRunId: _parentRunId, ...details } = released;
   const parentRunId = exactLinks(current, "parentRunId");
   const projectId = exactLinks(current, "projectId");
@@ -290,6 +303,7 @@ function project(
   readings: ReadonlyMap<LiveWorkSource, SourceReading>,
   histories: ReadonlyMap<string, AttemptHistory>,
   now: number,
+  release?: Release,
 ) {
   const attempts = new Map<string, ReportedObservation[]>();
   for (const source of LIVE_WORK_SOURCES) {
@@ -302,7 +316,7 @@ function project(
   }
   const availableRuns = new Map<string, LiveWorkRun>();
   for (const [id, observations] of attempts) {
-    const run = foldAttempt(observations, now, histories.get(id));
+    const run = foldAttempt(observations, now, histories.get(id), release);
     if (!run) continue;
     const owner = readings.get(run.source);
     if (owner?.state === "ready" || (run.state === "completed" && owner?.observations.has(id))) {
@@ -371,7 +385,7 @@ function authorizedCompletions(
   const completions = new Map<string, StoredObservation>();
   for (const [id, fact] of previous?.observations ?? []) {
     if (fact.run.source === source && fact.run.state === "completed" && authorized.has(id)) {
-      completions.set(id, { ...fact, run: minimalCompletion(fact.run) });
+      completions.set(id, { ...fact, run: minimalCompletion(fact.run), progress: undefined });
     }
   }
   for (const run of merged) {
@@ -453,7 +467,7 @@ function acceptObservation(fact: StoredObservation, context: AcceptanceContext):
         if (!confirmsTerminal(run, history.terminal)) return undefined;
         if (revision <= history.revision) {
           if (!hasIndependentConfirmation(run, history.terminal, reporter, readings)) return undefined;
-          return { fact: { ...fact, run: minimalCompletion(run), confirmationOnly: true }, history };
+          return { fact: { ...fact, run: minimalCompletion(run), progress: undefined, confirmationOnly: true }, history };
         }
       }
     } else if (revision < history.revision ||
@@ -484,7 +498,8 @@ function strictReleaseConflict(
   if (history.terminal && !confirmsTerminal(fact.run, history.terminal)) return true;
   if (fact.revision > history.revision) return false;
   return history.ownerOutageOrder !== ownerOutageOrder ||
-    prior?.revision !== fact.revision || !isDeepStrictEqual(prior.run, fact.run);
+    prior?.revision !== fact.revision || !isDeepStrictEqual(prior.run, fact.run) ||
+    !isDeepStrictEqual(prior.progress, fact.progress);
 }
 
 function resolveObservation(
@@ -497,11 +512,15 @@ function resolveObservation(
   return acceptObservation(prior, context);
 }
 
+function observationItemCount({ run, progress }: StoredObservation): number {
+  return runItemCount(run) + (progress?.criteria?.length ?? 0);
+}
+
 function withinReadingBudget(readings: ReadonlyMap<LiveWorkSource, SourceReading>): boolean {
   const largestByAttempt = new Map<string, number>();
   for (const { observations } of readings.values()) {
-    for (const [id, { run }] of observations) {
-      const count = runItemCount(run);
+    for (const [id, fact] of observations) {
+      const count = observationItemCount(fact);
       largestByAttempt.set(id, Math.max(count, largestByAttempt.get(id) ?? 0));
     }
   }
@@ -530,7 +549,7 @@ function pruneHistories(
 }
 
 export function createLiveWorkProjection({
-  principal, clock = systemClock, onChange, archiveCapacity = MAX_ARCHIVED_ATTEMPTS,
+  principal, clock = systemClock, onChange, releaseProgress, archiveCapacity = MAX_ARCHIVED_ATTEMPTS,
 }: ProjectionOptions) {
   if (!validRevision(archiveCapacity) || archiveCapacity > MAX_ARCHIVED_ATTEMPTS) {
     throw new RangeError("Invalid Live work archive capacity");
@@ -545,9 +564,26 @@ export function createLiveWorkProjection({
   let archiveUnavailable = false;
   let updateOrder = 0;
 
+  function authorizedProjection(now: number) {
+    if (!releaseProgress) return project(readings, histories, now);
+    const policyStatus = { failed: false };
+    const snapshot = project(readings, histories, now, (run, progress) => {
+      if (policyStatus.failed) return run;
+      try {
+        return releaseRunProgress(run, progress, principal, releaseProgress);
+      } catch (error) {
+        policyStatus.failed = true;
+        const reason = error instanceof Error ? "release policy failed" : "release policy threw without an Error";
+        process.stderr.write(`[desk-live-work-progress] ${reason}\n`);
+        return run;
+      }
+    });
+    return policyStatus.failed ? project(readings, histories, now) : snapshot;
+  }
+
   function refresh(now: number): void {
     discardExpiredCompletions(readings, id => histories.get(id), now);
-    const next = project(readings, histories, now);
+    const next = authorizedProjection(now);
     const changed = !isDeepStrictEqual(next, current);
     current = next;
     const at = nextTransition(current.runs);
@@ -583,7 +619,7 @@ export function createLiveWorkProjection({
     const now = clock.now();
     if (input.state === "ready" && input.observations === undefined && previous) {
       readings.set(source, { ...previous, revision, state: "ready" });
-      if (previous.state !== "ready" || (timer && now >= timer.at)) refresh(now);
+      if (releaseProgress || previous.state !== "ready" || (timer && now >= timer.at)) refresh(now);
       return;
     }
     const order = ++updateOrder;
@@ -596,7 +632,7 @@ export function createLiveWorkProjection({
     }
     const prior = previous?.observations ?? new Map<string, StoredObservation>();
     const strict = input.strictReleaseRevisions === true;
-    const observations = input.observations === undefined ? prior : readObservations(input.observations, prior, now, order, strict);
+    const observations = input.observations === undefined ? prior : readObservations(input.observations, prior, now, order, source, strict);
     const archived = observations && archive.readMissing(observations.keys(), histories);
     if (archived === undefined) {
       failArchive(now);
@@ -662,13 +698,16 @@ export function createLiveWorkProjection({
   const access: LiveWorkAccess = (authorizedPrincipal, signal): LiveWorkSnapshot | null => {
     if (disposed || authorizedPrincipal !== principal || signal.aborted) return null;
     const observedAt = clock.now();
-    if (timer && observedAt >= timer.at) refresh(observedAt);
+    if (releaseProgress || (timer && observedAt >= timer.at)) refresh(observedAt);
     return { version: LIVE_WORK_VERSION, observedAt, ...structuredClone(current) };
   };
 
   return {
     access,
     update,
+    invalidateProgress() {
+      if (!disposed && releaseProgress) refresh(clock.now());
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

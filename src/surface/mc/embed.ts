@@ -9,6 +9,7 @@ import { createLiveWorkIdentity } from "./desk/live-work-identity";
 import { createRangerLiveWork } from "./desk/sources/ranger-live-work";
 import { createLiveWorkProjection } from "./desk/live-work-projection";
 import { startLiveWorkSessionProviders, type LiveWorkSessionProvider } from "./desk/live-work-sessions";
+import type { LiveWorkProgressRelease } from "./desk/live-work-progress";
 import { initDatabase } from "./db/init";
 import { startServer, type MissionControlViews } from "./server";
 import { ProcessManager } from "./session/process-manager";
@@ -34,6 +35,7 @@ export interface StartMissionControlOptions extends MissionControlViews {
   degraded?: DegradedInfo;
   onLiveWorkChange?: (principal: string) => void;
   liveWorkSessionProviders?: readonly LiveWorkSessionProvider[];
+  releaseLiveWorkProgress?: LiveWorkProgressRelease;
 }
 
 /**
@@ -87,7 +89,9 @@ export async function startMissionControl(
   const liveWorkProjections = new Map<string, ReturnType<typeof createLiveWorkProjection>>();
   if (!opts.liveWork) {
     for (const identity of principals) {
-      liveWorkProjections.set(identity, createLiveWorkProjection({ principal: identity, onChange: opts.onLiveWorkChange }));
+      liveWorkProjections.set(identity, createLiveWorkProjection({
+        principal: identity, onChange: opts.onLiveWorkChange, releaseProgress: opts.releaseLiveWorkProgress,
+      }));
     }
   }
   const liveWorkForPrincipal = (principal: string) => liveWorkProjections.get(principal.trim().toLowerCase());

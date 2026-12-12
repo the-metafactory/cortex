@@ -20,13 +20,13 @@ export type LiveWorkAccess = (authorizedPrincipal: string, signal: AbortSignal) 
 export const MAX_SNAPSHOT_ITEMS = 2_048;
 export const WORKING_MS = 5 * 60 * 1_000;
 const COMPLETED_MS = 10 * 60 * 1_000;
-const Id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
+export const Id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const Timestamp = z.number().int().nonnegative();
-const ReleasedText = z.string().trim().min(1).max(512).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u);
+export const ReleasedText = z.string().trim().min(1).max(512).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u);
 const Basename = ReleasedText.refine(value => value !== "." && value !== ".." && !/[\\/]/.test(value));
 const BranchName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/);
-const SessionHref = z.string().regex(/^\/mc\/\?desk=conversation&conversation=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
-const EvidenceHref = z.union([
+export const SessionHref = z.string().regex(/^\/mc\/\?desk=conversation&conversation=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+export const EvidenceHref = z.union([
   SessionHref,
   z.string().max(2_048).regex(/^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\/(?:pull|issues)\/[1-9]\d*$/),
 ]);
