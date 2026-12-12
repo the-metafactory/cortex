@@ -39,7 +39,20 @@ On Wall, send a same-origin JSON POST to `/api/desk/wall/v1/pair` containing onl
 
 The Mission Control database retains profiles, audience choices, deadlines and SHA-256 digests across restarts. Wall binds its port exclusively before applying profile changes. An occupied port leaves existing pairings intact. A failed registry setup releases the port. Changing or removing a configured profile invalidates its pairing on the next successful Wall startup. An unchanged configuration never reactivates a revoked credential. Disabling Wall alone preserves the database. Revoke before disabling to retire a binding permanently.
 
+## Shared layouts in Desk 2.5
+
+Send a same-origin JSON POST to `/api/desk/wall/v1/layouts` on Day with a current step-up code. Both operations require the configured stack principal and a currently paired target. The Wall origin has no management route. Set Content-Length to the size of the JSON payload, up to 64 KiB. Import `WallLayoutRequest` and `WallLayoutResponse` from `@the-metafactory/cortex/desk-api`.
+
+- Read with `{"op":"read","displayId":"lobby"}`. The reply contains `document` and `presets`. New settings start with Operational. Use the returned preset rectangles for reset previews.
+- Save with `op` set to `save`, the same `displayId`, a fresh UUID `requestId` and the complete edited `document` including its opaque revision. Give new layouts temporary IDs such as `new:morning` and reference one from `active` to activate it. Cortex assigns permanent IDs and returns the new document. Reset by replacing the selected layout's preset and panels together, retaining ID and name. Keep drafts in memory.
+- Each document holds 1–32 layouts. Use neutral, unique management labels of 1–40 trimmed characters. Only panel IDs and integer rectangles fit in the 12×6 grid. Each visible panel appears once in row then column order, occupies at least 3×2 and cannot overlap. Omission hides a panel. Keep at least one panel.
+- Retry the same save with the same request ID. An exact retry of the last accepted change returns its durable result. After a competing change or audience transition, 409 requires a fresh read and explicit review. Discard drafts on 403. Invalid input yields 400. Unsupported or damaged stored settings yield 422 and remain intact for recovery. Version 1 is the first persisted format. Changing a configured profile retains layouts through re-pairing. Removing it retires them.
+
+`WallRegistry.layoutPanels` takes a display credential and a Cortex policy that supplies allowed panels for the current audience. It returns only effective rectangles, repacked on restricted displays, or null when unavailable. `onLayoutChange` is a trusted in-process subscription scoped to one display ID. It invokes the callback without arguments after a committed change. The snapshot transport in #3918 must revalidate the credential and lease before forwarding any signal, including after rotation, unsubscribe on disconnect and reconcile on reconnect and every 15 seconds. This management release exposes no snapshot or socket.
+
 ## Synthetic verification
+
+Use `bun run test wall-layout` and `bun scripts/probe-wall-layouts.ts` for the layout checks. The probe exercises both origins, a competing save, denied presentation writes, restart replay, reset and revocation using an isolated database.
 
 Use `bun run test wall-listener wall-registry wall-audience` for the focused tests. For the browser probe, install Chromium, set `PLAYWRIGHT_BROWSERS_PATH` to the absolute browser cache directory and invoke `bun scripts/probe-wall-displays.ts`.
 
