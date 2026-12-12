@@ -250,13 +250,41 @@ hooks:
       attentionKey: "ranger:example/demo#9", phase: "awaiting-merge", pullRequest: 42,
     });
 
-    body.generatedAt = iso(NOW + 1);
-    body.needsYou = [{ ...awaitingMerge, sessionId: "other-session" }];
-    expect(coverage(await snapshot())).toBe("unavailable");
+    const badTwins = [
+      [],
+      [{ ...awaitingMerge, attemptId: "another-attempt" }],
+      [{ ...awaitingMerge, sessionId: "another-session" }],
+      [{ ...awaitingMerge, repo: "example/another" }],
+      [{ ...awaitingMerge, nodeId: "13" }],
+      [{ ...awaitingMerge, waitingOn: "other" }],
+      [awaitingMerge, { ...awaitingMerge, attemptId: "duplicate-subject" }],
+    ];
+    for (const [index, needsYou] of badTwins.entries()) {
+      body.generatedAt = iso(NOW + index + 1);
+      body.needsYou = needsYou;
+      const rejected = await snapshot();
+      expect(coverage(rejected)).toBe("unavailable");
+      expect(rejected.runs).toEqual([]);
+    }
+  });
 
-    body.generatedAt = iso(NOW + 2);
-    body.needsYou = [{ ...awaitingMerge, waitingOn: "other" }];
-    expect(coverage(await snapshot())).toBe("unavailable");
+  it("advances the freshness watermark when a generation has invalid entry coverage", async () => {
+    await start();
+    expect(coverage(await snapshot())).toBe("ready");
+
+    const invalidCoverage = [
+      { needsYou: undefined },
+      { current: Array.from({ length: 2_049 }, () => ({})) },
+    ];
+    for (const [index, update] of invalidCoverage.entries()) {
+      body.generatedAt = iso(NOW + index * 2 + 1);
+      fixtureResponse = () => Response.json({ ...body, ...update });
+      expect(coverage(await snapshot())).toBe("unavailable");
+      fixtureResponse = undefined;
+      expect(coverage(await snapshot())).toBe("unavailable");
+      body.generatedAt = iso(NOW + index * 2 + 2);
+      expect(coverage(await snapshot())).toBe("ready");
+    }
   });
 
   it("keeps the exact attention key for a dotted, nested GitLab repository", async () => {

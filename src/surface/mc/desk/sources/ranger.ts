@@ -104,16 +104,16 @@ export async function readRangerState(
   type Body = Partial<RangerState> & { gates?: { laneHolders?: RangerState["laneHolders"] } };
   const body = (liveWorkMaxEntries === undefined ? await res.json() : await readLiveWorkBody(res)) as Body;
   if (liveWorkMaxEntries !== undefined) {
-    if (!Array.isArray(body.current) || !Array.isArray(body.needsYou) ||
-        body.current.length + body.needsYou.length > liveWorkMaxEntries) {
-      throw new Error("Ranger Live work reading has invalid entry coverage");
-    }
+    const current = Array.isArray(body.current) ? body.current : undefined;
+    const needsYou = Array.isArray(body.needsYou) ? body.needsYou : undefined;
+    const validCoverage = current !== undefined && needsYou !== undefined &&
+      current.length + needsYou.length <= liveWorkMaxEntries;
     return {
       generatedAt: body.generatedAt,
       refreshError: body.refreshError,
-      liveWorkVersion: body.liveWorkVersion,
-      current: body.current,
-      needsYou: body.needsYou,
+      liveWorkVersion: validCoverage ? body.liveWorkVersion : undefined,
+      current: validCoverage ? current : [],
+      needsYou: validCoverage ? needsYou : [],
       maps: [],
     };
   }

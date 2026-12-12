@@ -20,6 +20,7 @@ type Identity = ReturnType<typeof createLiveWorkIdentity>;
 type Projection = ReturnType<typeof createLiveWorkProjection>;
 type RangerEntry = RangerCurrent | RangerNeedsYou;
 const MAX_ENTRIES = MAX_SNAPSHOT_ITEMS - LIVE_WORK_SOURCES.length;
+const RANGER_LIVE_WORK_TIMEOUT_MS = 500;
 
 function timestamp(value: unknown): number | undefined {
   if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value)) return undefined;
@@ -74,23 +75,31 @@ function readRuns(state: RangerState, identify: Identity, generatedAt: number): 
   if (state.liveWorkVersion !== LIVE_WORK_VERSION || state.refreshError !== null) return undefined;
 
   const runs = new Map<string, { run: LiveWorkRun; entry: RangerEntry }>();
+  const unpairedPrincipalWaits = new Set<string>();
   for (const entry of state.current) {
     const run = toRun(entry, identify, false, generatedAt);
     if (!run || runs.has(run.id)) return undefined;
+    if (run.state === "waiting" && run.waitingOn === "principal") unpairedPrincipalWaits.add(run.id);
     runs.set(run.id, { run, entry });
   }
   const attentionIds = new Set<string>();
+  const attentionSubjects = new Set<string>();
   for (const entry of state.needsYou) {
     const run = toRun(entry, identify, true, generatedAt);
-    if (!run || attentionIds.has(run.id)) return undefined;
+    if (!run || typeof entry.repo !== "string" || typeof entry.nodeId !== "string") return undefined;
+    const subject = JSON.stringify([entry.repo, entry.nodeId]);
+    if (attentionIds.has(run.id) || attentionSubjects.has(subject)) return undefined;
     attentionIds.add(run.id);
+    attentionSubjects.add(subject);
     const current = runs.get(run.id);
     if (current && (current.run.sessionId !== run.sessionId || current.run.state !== "waiting" ||
         run.state !== "waiting" || current.run.waitingOn !== "principal" || run.waitingOn !== "principal" ||
         current.entry.status !== "awaiting-merge" || entry.status !== "awaiting-merge" ||
         current.entry.repo !== entry.repo || current.entry.nodeId !== entry.nodeId)) return undefined;
+    unpairedPrincipalWaits.delete(run.id);
     runs.set(run.id, { run: { ...current?.run, ...run }, entry });
   }
+  if (unpairedPrincipalWaits.size > 0) return undefined;
   return Array.from(runs.values(), ({ run }) => run).sort((left, right) => left.id.localeCompare(right.id));
 }
 
@@ -115,7 +124,7 @@ export function createRangerLiveWork(
         ...init,
         redirect: "error",
         signal: init.signal ? AbortSignal.any([init.signal, lifetime.signal]) : lifetime.signal,
-      }), { liveWorkMaxEntries: MAX_ENTRIES });
+      }), { liveWorkMaxEntries: MAX_ENTRIES, timeoutMs: RANGER_LIVE_WORK_TIMEOUT_MS });
       const reportedAt = timestamp(state.generatedAt);
       const now = Date.now();
       if (reportedAt !== undefined && reportedAt <= now && now - reportedAt < WORKING_MS) {
