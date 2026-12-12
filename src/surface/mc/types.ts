@@ -565,6 +565,7 @@ export interface HooksConfig {
 }
 
 export interface Config {
+  wall?: import("zod").input<typeof import("./desk/wall-registry").wallConfig>;
   port: number;
   ui?: import("../../common/config/ui-directory").UiConfig;
   /** Bind address. Defaults to "127.0.0.1" — loopback only.

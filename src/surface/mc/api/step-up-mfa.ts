@@ -40,6 +40,7 @@
  *     the event pipeline.
  */
 
+import { wallRoutes } from "./wall-routes";
 import { verifyTotp, TOTP_DEFAULTS } from "../../../common/step-up/totp";
 import type { StepUpEnrollment } from "../../../common/step-up/enrollment";
 
@@ -76,6 +77,7 @@ export function readStepUpCode(req: Request): string {
  * the FND-6 identity + typed-confirm tier.
  */
 export const STEP_UP_CONTROL_ROUTES: ReadonlySet<string> = new Set([
+  wallRoutes.displays,
   "/api/networks/authorize", // FLG-2 — authorize-from-glass (stamp hub_authorized_at)
   "/api/networks/seal", // FLG-6 — admit-and-seal from glass
   "/api/networks/rotate-key", // FLG-8 — rotate-K from glass

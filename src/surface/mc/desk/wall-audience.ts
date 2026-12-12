@@ -1,11 +1,11 @@
 import { z } from "zod";
 
-const audience = z.enum(["public", "office", "personal"]);
+export const audience = z.enum(["public", "office", "personal"]);
 type Audience = z.infer<typeof audience>;
-const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
+export const wallId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const timestamp = z.int().nonnegative();
-const maxLeaseMs = 30_000;
-const binding = { displayId: id, audience, revoked: z.literal(false) };
+export const maxLeaseMs = 30_000;
+const binding = { displayId: wallId, audience, revoked: z.literal(false) };
 
 function ownFields(input: unknown): unknown {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
@@ -52,10 +52,10 @@ const rows = z.preprocess(ownEntries, z.array(z.unknown()));
 const facts = z.object({ records: rows, links: rows, measurements: rows });
 const publishedTo = z.preprocess(ownEntries, z.array(audience));
 const record = z.object({
-  publishedTo, id, kind: z.enum(["mission", "goal", "project"]), title: z.string().trim().min(1),
+  publishedTo, id: wallId, kind: z.enum(["mission", "goal", "project"]), title: z.string().trim().min(1),
 });
-const link = z.object({ publishedTo, from: id, to: id });
-const measurement = z.object({ publishedTo, id, goal: id, reading: z.unknown().optional() });
+const link = z.object({ publishedTo, from: wallId, to: wallId });
+const measurement = z.object({ publishedTo, id: wallId, goal: wallId, reading: z.unknown().optional() });
 const reading = z.object({
   publishedTo, value: z.number(), unit: z.string().trim().min(1), at: z.iso.datetime(),
 });

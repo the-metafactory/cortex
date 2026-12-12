@@ -1,3 +1,4 @@
+import { wallConfig } from "./desk/wall-registry";
 /**
  * Grove Mission Control v2 — YAML config loader with defaults.
  */
@@ -262,6 +263,7 @@ export function loadConfig(
   }
 
   const config: Config = {
+    ...(parsed.wall !== undefined ? { wall: wallConfig.parse(parsed.wall) } : {}),
     ...(parsed.ui !== undefined ? { ui: UiSchema.parse(parsed.ui) } : {}),
     port:
       typeof parsed.port === "number" ? parsed.port : DEFAULT_CONFIG.port,
