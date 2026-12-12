@@ -86,19 +86,27 @@ export async function startMissionControl(
     .map(principal => principal.trim().toLowerCase()));
   const localFeedPrincipal = localPrincipal ?? (principals.size === 1 ? principals.values().next().value : undefined);
   const liveWorkFeedPrincipal = localFeedPrincipal && principals.has(localFeedPrincipal) ? localFeedPrincipal : undefined;
+  let serverCtx: ReturnType<typeof startServer> | null = null;
+  const onLiveWorkChange = (principal: string) => {
+    serverCtx?.notifyLiveWorkChange(principal);
+    opts.onLiveWorkChange?.(principal);
+  };
   const liveWorkProjections = new Map<string, ReturnType<typeof createLiveWorkProjection>>();
   if (!opts.liveWork) {
     for (const identity of principals) {
       liveWorkProjections.set(identity, createLiveWorkProjection({
-        principal: identity, onChange: opts.onLiveWorkChange, releaseProgress: opts.releaseLiveWorkProgress,
+        principal: identity, onChange: onLiveWorkChange, releaseProgress: opts.releaseLiveWorkProgress,
       }));
     }
   }
   const liveWorkForPrincipal = (principal: string) => liveWorkProjections.get(principal.trim().toLowerCase());
   let rangerLiveWork: ReturnType<typeof createRangerLiveWork> | undefined;
+  const refreshRanger = (principal: string, signal: AbortSignal) => {
+    if (principal === liveWorkFeedPrincipal && !signal.aborted) return rangerLiveWork?.refresh();
+  };
   const readLiveWork: MissionControlViews["liveWork"] = async (principal, signal) => {
     const identity = principal.trim().toLowerCase();
-    if (identity === liveWorkFeedPrincipal && !signal.aborted) await rangerLiveWork?.refresh();
+    await refreshRanger(identity, signal);
     return liveWorkProjections.get(identity)?.access(identity, signal);
   };
   const disposeLiveWork = () => {
@@ -108,7 +116,6 @@ export async function startMissionControl(
   };
 
   let stopLiveWorkSessions: (() => void) | undefined;
-  let serverCtx: ReturnType<typeof startServer> | null = null;
   let hookPoller: HookStreamPoller | null = null;
   try {
     if (opts.desk?.enabled && isLoopbackSideband(opts.desk.rangerUrl) && liveWorkFeedPrincipal) {
@@ -152,6 +159,7 @@ export async function startMissionControl(
       ...(opts.balanceSurfaces ? { balanceSurfaces: opts.balanceSurfaces } : {}),
       ...(opts.flowSurfaces ? { flowSurfaces: opts.flowSurfaces } : {}),
       liveWork: opts.liveWork ?? readLiveWork,
+      refreshLiveWork: opts.refreshLiveWork ?? (rangerLiveWork ? refreshRanger : undefined),
       ...(opts.lifecycles ? { lifecycles: opts.lifecycles } : {}),
     });
     const { port, wsRegistry } = serverCtx;
@@ -165,8 +173,8 @@ export async function startMissionControl(
       startedPoller.stop();
       stopLiveWorkSessions?.();
       disposeLiveWork();
-      await processManager.closeAll();
       boundCtx.stop(true);
+      await processManager.closeAll();
       db.close();
     };
 
