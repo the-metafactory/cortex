@@ -44,7 +44,8 @@ import { CHECK_FAILED, failingSourceChecks, type SourceChecks } from "./source-c
 import { snoozeTimesAt } from "./mail-snooze-schema";
 import { newlyUrgentIds, rememberOwnAddresses, backSnoozes, deferredMail as deferredMailList, hiddenMail, quietSnoozeReturns, snoozeFacts, wakeSnoozes, waitingMailIds, withSnoozeBack } from "./mail-snooze";
 import { AUTO_LINK_DONE, backLinks, followMeetingLinks, loseTaskLinks, meetingLinks, offDeskIds, type EventLink } from "./links";
-import { handoffItems, handoffsByMail, openHandoffs, withHandoff, workMailNoLocalLane, type HandoffLanes, type MailHandoffWorker } from "./mail-handoff";
+import { replyHistory } from "./mail-reply-history";
+import { handoffTarget, handoffItems, handoffsByMail, checkedHandoffs, withHandoff, workMailNoLocalLane, type HandoffLanes, type MailHandoffWorker } from "./mail-handoff";
 import { taskHandoffItems, workingHandoffs, type TaskDispatchBus } from "./task-handoff";
 import { expireTaskHandoffs, openTaskHandoffs, type DispatchOptions } from "./task-handoff-store";
 import type { BalanceDayAccess } from "./balance-day";
@@ -243,7 +244,8 @@ export async function composeDesk(
         (err: unknown) => ({ state: null, error: err instanceof Error ? err.message : String(err) }),
       )
     : Promise.resolve(null);
-  const commandRead = (deps.sourceCache ?? new SourceCache()).withCalendarHistory(db).read(desk.sources, now);
+  const cache = (deps.sourceCache ?? new SourceCache()).withCalendarHistory(db);
+  const commandRead = cache.read(desk.sources, now);
   const statusRead = deps.goalStatuses?.read(desk.goals?.somaBin ?? "", now) ?? Promise.resolve(new Map<string, string>());
   const [vigilSubjects, rangerResult, sourceReadings, goalStatuses, routines] = await Promise.all([vigilRead, rangerRead, commandRead, statusRead, routineRead]);
 
@@ -407,8 +409,9 @@ export async function composeDesk(
   if (deps.waitingClassifier) void deps.waitingClassifier.kick(db, readings, localSources, now, waitingConfig.maxPerPass);
   const waitingCards = waitingItems(db, now, { config: waitingConfig, draft: Boolean(desk.mailActions?.draft?.length), areaOf });
   const handing = desk.mailHandoff && deps.mailHandoff ? deps.mailHandoff : undefined;
-  if (handing) void handing.kick(db);
-  const handoffRows = handing ? openHandoffs(db) : [];
+  if (handing) void handing.kick(db, Date.now, { sources: desk.sources, cache });
+  const checkReply = replyHistory(handing ? readings : []);
+  const handoffRows = handing ? checkedHandoffs(db, checkReply) : [];
   const handoffOf = handoffsByMail(handoffRows);
   const invited = mail.filter((m) => m.invitation);
   const answers = invitationDecisions(db, invited.map((m) => m.id));
@@ -452,9 +455,14 @@ export async function composeDesk(
   const urgentWoken = new Set(wakeSnoozes(db, { ...wakeFacts, urgentNow: new Set([...urgentIds].map((id) => `mail:${id}`)) }, now));
   const urgentBack = backSnoozes(db, now);
   const urgentCards = ratedDeferred.filter((item) => urgentWoken.has(mailIdOf(item.key))).map((item) => withSnoozeBack(item, urgentBack.get(mailIdOf(item.key))));
+  const listedMail = withoutAnsweredRead(mail, answers);
   const rated = markInterrupts([
     ...withAutonomyNotes(ranked, done, now),
-    ...mailItems({ ...mailItemOptions(withoutAnsweredRead(mail, answers)), invitations }).map((item) => withSnoozeBack(withHandoff(item, handoffOf.get(mailIdOf(item.key)), now, assistantName), snoozeBack.get(mailIdOf(item.key)))),
+    ...mailItems({ ...mailItemOptions(listedMail), invitations }).map((item, index) => {
+      const target = listedMail[index];
+      const card = target && handing ? withHandoff(item, handoffOf.get(handoffTarget(target)), now, assistantName, checkReply(target) === "superseded") : item;
+      return withSnoozeBack(card, snoozeBack.get(mailIdOf(item.key)));
+    }),
     ...reminderItems(reminders, now),
     ...meetingItems(deskCalendar, now, rules.meetingMinutes),
     ...afterMeetingItems(afterMeetingEvents(db, readings, now), meetingDismissals, now),
@@ -462,7 +470,7 @@ export async function composeDesk(
     ...dmarcCards,
     ...waitingCards,
     ...junkReviewItems(db, readings, now, canMove),
-    ...handoffItems(handoffRows, new Set(mail.map((m) => m.id)), now, assistantName),
+    ...handoffItems(handoffRows, new Set(mail.map(handoffTarget)), now, assistantName),
     ...(desk.dispatch ? taskHandoffItems(taskHandoffs, desk.dispatch, now) : []),
     ...adapterRows,
   ], rules, readDeliveries(db), now, interruptContext);

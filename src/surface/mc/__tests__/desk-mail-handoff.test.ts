@@ -34,7 +34,7 @@ let options: DeskOptions;
 let commands: { argv: string[]; stdin: Record<string, unknown> }[];
 let jobs: HandoffJob[];
 let owner: HandoffOwner;
-let items: Record<string, SourceMail[]>;
+let items: Record<string, unknown[]>;
 let closerFails: boolean;
 
 const run: WriterRunner = async (argv, stdin) => {
@@ -176,16 +176,119 @@ describe("Hand a mail to Ivy", () => {
   });
 });
 
+const reviewed = (body = "Reviewed reply") => act({ action: "draft", key: "assistant:hand-req-0001", body });
+const sent = { kind: "sent", id: "sent@example.org", from: { address: "me@example.org" }, to: [{ address: "ada@example.org" }], subject: "Re: Engines w1", sentAt: "2026-11-02T08:20:00Z", account: "work", inReplyTo: "<w1>" };
+const followUp = mail("next@example.org", { subject: "Changed subject", receivedAt: "2026-11-02T08:45:00Z", headers: { inReplyTo: "<sent@example.org>" } });
+
+describe("Reply target history", () => {
+  it("refuses the original before filing or drafting even when the source cache predates the reply", async () => {
+    items.work = [followUp, sent, mail("w1")];
+    expect((await hand("mail:w1")).status).toBe(409);
+    await settle();
+    expect(jobs).toEqual([]);
+    expect(commands).toEqual([]);
+  });
+
+  it("keeps a ready draft for inspection after a Sent reply and later inbound, even after the evidence rolls off", async () => {
+    await hand("mail:w1");
+    await settle();
+    items.work = [mail("w1"), followUp, sent];
+    expect((await reviewed()).status).toBe(409);
+    items.work = [mail("w1")];
+    expect((await reviewed()).status).toBe(409);
+    const card = (await compose()).find(i => i.kind === "mail-handoff");
+    expect(card).toMatchObject({ urgency: "waiting", attention: "update" });
+    expect(card?.why).toContain("later");
+    expect(card?.handoff?.draft).toContain("Dear Ada");
+    expect(card?.reply).toBeUndefined();
+    expect(offered(card)).not.toContain("assistant.edit");
+    expect(writes("draft-cmd")).toEqual([]);
+    expect(readHandoff(db, "hand-req-0001")?.state).toBe("ready");
+  });
+
+  it("keeps the provisional answer when the conversation advances during generation", async () => {
+    owner = async () => {
+      items.work = [mail("w1"), sent, followUp];
+      return { findings: ["Provisional"], reply: "Saved for inspection.", model: "local" };
+    };
+    await hand("mail:w1");
+    await settle();
+    items.work = [mail("w1")];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    const card = (await compose()).find(i => i.kind === "mail-handoff");
+    expect(card?.handoff?.draft).toBe("Saved for inspection.");
+    expect(card?.why).toContain("later");
+    expect((await reviewed()).status).toBe(409);
+    expect((await act({ action: "draft", key: "mail:w1", body: "Bypass" })).status).toBe(409);
+    expect(writes("draft-cmd")).toEqual([]);
+  });
+
+  it("rejects a refresh with unreadable Sent items", async () => {
+    await hand("mail:w1");
+    await settle();
+    items.work = [mail("w1"), { kind: "sent", id: "damaged" }];
+    expect((await reviewed()).status).toBe(409);
+    expect(writes("draft-cmd")).toEqual([]);
+  });
+
+  it("checks References on display before any save attempt", async () => {
+    await hand("mail:w1");
+    await settle();
+    items.work = [mail("w1"), { ...followUp, headers: { references: ["w1"] } }];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    const cards = await compose();
+    expect(cards.find(i => i.kind === "mail-handoff")?.why).toContain("later");
+    expect(offered(cards.find(i => i.key === "mail:w1"))).not.toContain("mail.draft");
+    expect((await reviewed()).status).toBe(409);
+  });
+
+  it("follows siblings through a shared parent without crossing source or account boundaries", async () => {
+    const root = mail("w1", { headers: { references: ["shared@example.org"] } });
+    const sibling = { ...followUp, headers: { inReplyTo: "<shared@example.org>" } };
+    items.work = [root];
+    items.home = [sibling];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect((await hand("mail:w1")).status).toBe(200);
+    await settle();
+    items.work = [root, sibling];
+    expect((await reviewed()).status).toBe(409);
+    expect(writes("draft-cmd")).toEqual([]);
+  });
+
+  it("keeps unrelated subjects and other accounts separate, and requires review of incomplete history", async () => {
+    items.work = [mail("w1"), { ...sent, account: "home" }, { ...sent, id: "other", inReplyTo: "unrelated" }];
+    await hand("mail:w1");
+    await settle();
+    const card = (await compose()).find(i => i.kind === "mail-handoff");
+    expect(card?.why).toContain("incomplete");
+    expect(card).toMatchObject({ attention: "update", urgency: "waiting" });
+    expect((await act({ action: "assistant.approve", key: "assistant:hand-req-0001" })).status).toBe(409);
+    expect(card?.handoff?.findings?.[0]).toBe(card?.why);
+    expect(writes("draft-cmd")).toEqual([]);
+    expect((await reviewed()).status).toBe(200);
+  });
+
+  it("refuses missing, ambiguous and changed original identities even after review", async () => {
+    await hand("mail:w1");
+    await settle();
+    for (const listing of [[], [mail("w1"), mail("w1")], [mail("w1", { account: "home" })], [mail("w1", { from: { address: "other@example.org" } })]]) {
+      items.work = listing;
+      expect((await reviewed()).status).toBe(409);
+    }
+    expect(writes("draft-cmd")).toEqual([]);
+  });
+});
+
 describe("Ivy's result card", () => {
-  it("arrives with the findings and the draft, and saves nothing until Approve", async () => {
+  it("arrives with the findings and the draft, and saves nothing until review", async () => {
     await hand("mail:w1", "hand-req-0001", "Say yes");
     await settle();
     expect(jobs[0]).toMatchObject({ route: "local", instruction: "Say yes", task: "owner/desk#9", summary: "Ada asks for a review of the engine notes by Friday." });
     const card = (await compose()).find((i) => i.kind === "mail-handoff");
     expect(card?.key).toBe("assistant:hand-req-0001");
-    expect(card?.handoff?.findings).toEqual(["Ada asked for a review by Friday.", "You have Friday afternoon free."]);
+    expect(card?.handoff?.findings).toEqual([card!.why, "Ada asked for a review by Friday.", "You have Friday afternoon free."]);
     expect(card?.excerpt).toContain("I will send my notes on Friday.");
-    expect(card?.actions.map((a) => a.id)).toEqual(["assistant.approve", "assistant.edit", "assistant.discard"]);
+    expect(card?.actions.map((a) => a.id)).toEqual(["assistant.edit", "assistant.discard"]);
     expect(card?.reply).toEqual({ to: "Ada Lovelace <ada@example.org>", subject: "Re: Engines w1" });
     expect((await compose()).find((i) => i.key === "mail:w1")?.handoff?.state).toBe("ready");
     expect(writes("draft-cmd")).toHaveLength(0);
@@ -201,10 +304,10 @@ describe("Ivy's result card", () => {
     expect(card?.reply).toBeUndefined();
   });
 
-  it("Approve saves Ivy's draft through the draft contract and closes the card", async () => {
+  it("Reviewed edit saves Ivy's draft through the draft contract and closes the card", async () => {
     await hand("mail:w1");
     await settle();
-    const { status, json } = await act({ action: "assistant.approve", key: "assistant:hand-req-0001" });
+    const { status, json } = await reviewed(readHandoff(db, "hand-req-0001")?.draft ?? "");
     expect(status).toBe(200);
     expect(json.message).toBe("Reply saved in your work Drafts.");
     expect(writes("draft-cmd")[0]?.stdin).toEqual({ action: "draft", account: "work", messageId: "w1", to: "ada@example.org", subject: "Re: Engines w1", body: "Dear Ada,\n\nI will send my notes on Friday.\n\nJens" });
@@ -217,7 +320,7 @@ describe("Ivy's result card", () => {
   it("Edit saves the principal's version of the draft", async () => {
     await hand("mail:w1");
     await settle();
-    expect((await act({ action: "draft", key: "assistant:hand-req-0001", body: "Dear Ada, yes. Jens" })).status).toBe(200);
+    expect((await reviewed("Dear Ada, yes. Jens")).status).toBe(200);
     expect(writes("draft-cmd")[0]?.stdin.body).toBe("Dear Ada, yes. Jens");
   });
 
@@ -277,10 +380,10 @@ const closes = (): Record<string, unknown>[] => writes("task-closer").map((c) =>
 const taskClose = (id: string): unknown => db.query<{ task_close: string | null }, [string]>("SELECT task_close FROM desk_mail_handoffs WHERE id = ?").get(id)?.task_close;
 
 describe("Closing the hand-off's task", () => {
-  it("Approve closes the task as approved, with only the Desk receipt", async () => {
+  it("Reviewed edit closes the task as approved, with only the Desk receipt", async () => {
     await hand("mail:w1");
     await settle();
-    expect((await act({ action: "assistant.approve", key: "assistant:hand-req-0001" })).json.message).toBe("Reply saved in your work Drafts.");
+    expect((await reviewed()).json.message).toBe("Reply saved in your work Drafts.");
     expect(closes()).toEqual([{ action: "close", task: "owner/desk#9", outcome: "approved", receipt: "assistant:hand-req-0001" }]);
     expect(taskClose("hand-req-0001")).toBe("closed");
     await settle();
@@ -294,11 +397,11 @@ describe("Closing the hand-off's task", () => {
     expect(closes()).toEqual([{ action: "close", task: "owner/desk#9", outcome: "discarded", receipt: "assistant:hand-req-0001" }]);
   });
 
-  it("a failed close still completes Approve with a plain note, and a later pass closes the task once", async () => {
+  it("a failed close still completes a reviewed save with a plain note, and a later pass closes the task once", async () => {
     await hand("mail:w1");
     await settle();
     closerFails = true;
-    const { status, json } = await act({ action: "assistant.approve", key: "assistant:hand-req-0001" });
+    const { status, json } = await reviewed(readHandoff(db, "hand-req-0001")?.draft ?? "");
     expect(status).toBe(200);
     expect(json.message).toBe("Reply saved in your work Drafts. The task owner/desk#9 is still open; the Desk closes it later.");
     expect(readHandoff(db, "hand-req-0001")?.state).toBe("approved");
@@ -337,11 +440,11 @@ describe("Closing the hand-off's task", () => {
     expect(logged).toEqual([`desk: mail hand-off hand-req-0001: gave up closing owner/desk#9 after ${MAX_CLOSE_TRIES} tries: gh could not close owner/desk#9: HTTP 502`]);
   });
 
-  it("without a closer nothing runs and Approve answers as before", async () => {
+  it("without a closer nothing runs and a reviewed save answers as before", async () => {
     runtime.mailHandoff = new MailHandoffWorker((job) => owner(job), () => undefined);
     await hand("mail:w1");
     await settle();
-    expect((await act({ action: "assistant.approve", key: "assistant:hand-req-0001" })).json.message).toBe("Reply saved in your work Drafts.");
+    expect((await reviewed()).json.message).toBe("Reply saved in your work Drafts.");
     expect(closes()).toHaveLength(0);
   });
 });
@@ -388,8 +491,8 @@ describe("Hand a mail that must stay on this machine", () => {
     expect(jobs[0]).toMatchObject({ route: "local", task: "local:hand-req-0001" });
     expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "ready", model: "spark/longctx", draft: "Dear Ada,\n\nI will send my notes on Friday.\n\nJens" });
     const result = await card();
-    expect(result?.title).toBe("Assistant drafted a reply to nan@example.org: “Engines h1”");
-    expect(result?.actions.map((a) => a.id)).toEqual(["assistant.approve", "assistant.edit", "assistant.discard"]);
+    expect(result?.title).toBe("Unverified draft for nan@example.org: “Engines h1”");
+    expect(result?.actions.map((a) => a.id)).toEqual(["assistant.edit", "assistant.discard"]);
     expect(result?.detail?.links?.some((l) => l.kind === "task")).toBe(false);
     expect(JSON.stringify(result?.detail?.history)).toContain("on this machine");
   });
@@ -397,7 +500,7 @@ describe("Hand a mail that must stay on this machine", () => {
   it("Save as draft saves through the draft contract and queues no task close", async () => {
     await handLocal();
     await settle();
-    const { status, json } = await act({ action: "assistant.approve", key: "assistant:hand-req-0001" });
+    const { status, json } = await reviewed(readHandoff(db, "hand-req-0001")?.draft ?? "");
     expect(status).toBe(200);
     expect(json.message).toBe("Reply saved in your home Drafts.");
     expect(writes("draft-cmd")).toHaveLength(1);
@@ -409,7 +512,7 @@ describe("Hand a mail that must stay on this machine", () => {
   it("Edit saves the principal's version and queues no task close", async () => {
     await handLocal();
     await settle();
-    expect((await act({ action: "draft", key: "assistant:hand-req-0001", body: "Yes. Jens" })).status).toBe(200);
+    expect((await reviewed("Yes. Jens")).status).toBe(200);
     expect(writes("draft-cmd")[0]?.stdin.body).toBe("Yes. Jens");
     expect(taskClose("hand-req-0001")).toBeNull();
   });

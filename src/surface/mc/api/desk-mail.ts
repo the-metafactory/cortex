@@ -23,9 +23,10 @@ import { addMailToStudio, mailForStudio, MAX_MAIL_REASON, proposeMailThread } fr
 import type { CaptureModel } from "../desk/studio/capture";
 import { STUDIO_SLUG } from "../desk/studio/format";
 import { STUDIO_REQUEST_ID } from "../desk/studio/writer";
-import { approveHandoff, discardHandoff, HAND_ACTION, handMailToAssistant, HANDOFF_KEY_PREFIX, HANDOFF_OPS, handoffIdOf, withCurrentActionId, isHandoffOp, MAX_INSTRUCTION, retryHandoff, type HandoffOp } from "../desk/mail-handoff";
+import { openHandoffFor, approveHandoff, discardHandoff, HAND_ACTION, handMailToAssistant, HANDOFF_KEY_PREFIX, HANDOFF_OPS, handoffIdOf, withCurrentActionId, isHandoffOp, MAX_INSTRUCTION, retryHandoff, type HandoffOp } from "../desk/mail-handoff";
 import { handoffSetupError } from "../desk/compose";
 import { assistantNameOf } from "../desk/assistant-name";
+import { refreshReplyHistory, HISTORY_NOTICE } from "../desk/mail-reply-history";
 import { closeHandoffTask } from "../desk/mail-handoff-close";
 import { cancelSnooze, hideMail, readingEvents, undoHide, snoozeMail } from "../desk/mail-snooze";
 import { actOnWaiting, nudgeMail, readWaiting, waitingFeatures, waitingIdOf, WAITING_OPS, type WaitingOp } from "../desk/mail-waiting";
@@ -156,10 +157,15 @@ export async function handleDeskMail(req: Request, db: Database, runtime: DeskRu
     if (problem !== null || !worker || !runtime.options.mailHandoff) return fail(409, problem ?? `Handing mail to ${name} is not set up on this stack.`);
     const readings = runtime.sourceCache?.cached() ?? [];
     const suspicious = mailSuspicion(db, mail, runtime.options.mailOwnDomains).length > 0;
+    const sources = { sources: runtime.options.sources, cache: runtime.sourceCache };
+    if (mail.account && !suspicious) {
+      const history = await refreshReplyHistory(mail, sources, now);
+      if (history !== "incomplete") return fail(409, HISTORY_NOTICE[history]);
+    }
     const handed = await handMailToAssistant(mailForStudio(db, readings, mail), { requestId: body.requestId, instruction: body.instruction ?? null, suspicious }, {
       localSources, db, writers: ask?.writers ?? {}, maps: ask?.taskMaps ?? [], lanes: runtime.options.mailHandoff.lanes, run: deps.run ?? spawnWithStdin, now, timeoutMs: (ask?.timeoutSeconds ?? 30) * 1000, assistantName: name,
     });
-    if (handed.ok) void worker.kick(db, deps.now ?? Date.now);
+    if (handed.ok) void worker.kick(db, deps.now ?? Date.now, sources);
     return answer(handed);
   }
   if (body.action === "invite.propose" || body.action === "invite.reply") return answerInvitation(db, runtime, mail, body, now, deps.run ?? spawnWithStdin);
@@ -174,6 +180,8 @@ export async function handleDeskMail(req: Request, db: Database, runtime: DeskRu
     return added.ok ? Response.json({ ok: true, message: added.message, messagePhrase: { code: "mail.studio-added", params: { thread } } }, { headers: noStore }) : fail(added.status, added.error);
   }
   if (body.action === "draft") {
+    const handoff = openHandoffFor(db, mail);
+    if (handoff?.state === "ready") return fail(409, "Review the existing hand-off and its conversation history before saving a reply.");
     const features = mailFeatures(db, mail);
     const saved = decision ? await saveDecisionDraft({ db, desk: runtime.options, mail, body: body.body, decision, now, save: () => draftReply(mail, body.body, moveDeps) }) : await draftReply(mail, body.body, moveDeps);
     if (!saved.ok) return answer(saved);
@@ -258,12 +266,13 @@ async function actOnHandoff(db: Database, runtime: DeskRuntime, body: HandoffBod
   const id = handoffIdOf(body.key);
   const name = assistantNameOf(runtime.options);
   if (!id) return { ok: false, status: 400, error: `A hand-off key starts with ${HANDOFF_KEY_PREFIX}.` };
+  const sources = { sources: runtime.options?.sources ?? [], cache: runtime.sourceCache };
   if (body.action === "assistant.retry") {
     const retried = retryHandoff(db, id, name);
-    if (retried.ok) void runtime.mailHandoff?.kick(db);
+    if (retried.ok) void runtime.mailHandoff?.kick(db, Date.now, sources);
     return retried;
   }
-  const decided = body.action === "assistant.discard" ? discardHandoff(db, id, moveDeps.now, name) : await approveHandoff(db, id, body.action === "draft" ? body.body : undefined, (mail, text) => draftReply(mail, text, moveDeps), moveDeps.now, name);
+  const decided = body.action === "assistant.discard" ? discardHandoff(db, id, moveDeps.now, name) : await approveHandoff(db, id, body.action === "draft" ? body.body : undefined, (mail, text) => draftReply(mail, text, moveDeps), moveDeps.now, name, sources);
   if (!decided.ok) return decided;
   const note = await closeHandoffTask(db, id, runtime.mailHandoff?.closer, moveDeps.now);
   return note ? { ok: true, message: `${decided.message} ${note}` } : { ok: true, message: decided.message };
