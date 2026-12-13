@@ -441,7 +441,7 @@ export class SourceCache {
       .then((r): SourceReading => {
         const reading = { id: source.id, area: source.area ?? null, readAt: now, ...r, junkReadAt: r.error === null ? now : cached?.junkReadAt ?? cached?.readAt };
         this.running.delete(source.id);
-        if (this.historyDb) rememberLaterReplies(this.historyDb, reading);
+        if (this.historyDb) rememberLaterReplies(this.historyDb, reading, cached);
         this.readings.set(source.id, reading);
         this.onReading?.(cached, reading);
         return reading;

@@ -23,10 +23,10 @@ import { addMailToStudio, mailForStudio, MAX_MAIL_REASON, proposeMailThread } fr
 import type { CaptureModel } from "../desk/studio/capture";
 import { STUDIO_SLUG } from "../desk/studio/format";
 import { STUDIO_REQUEST_ID } from "../desk/studio/writer";
-import { handoffTarget, supersededTargets, openHandoffFor, approveHandoff, discardHandoff, HAND_ACTION, handMailToAssistant, HANDOFF_KEY_PREFIX, HANDOFF_OPS, handoffIdOf, withCurrentActionId, isHandoffOp, MAX_INSTRUCTION, retryHandoff, type HandoffOp } from "../desk/mail-handoff";
+import { openHandoffFor, approveHandoff, discardHandoff, HAND_ACTION, handMailToAssistant, HANDOFF_KEY_PREFIX, HANDOFF_OPS, handoffIdOf, withCurrentActionId, isHandoffOp, MAX_INSTRUCTION, retryHandoff, type HandoffOp } from "../desk/mail-handoff";
 import { handoffSetupError } from "../desk/compose";
 import { assistantNameOf } from "../desk/assistant-name";
-import { refreshReplyHistory, replyHistory, HISTORY_NOTICE } from "../desk/mail-reply-history";
+import { wasSuperseded, refreshReplyHistory, replyHistory, HISTORY_NOTICE } from "../desk/mail-reply-history";
 import { closeHandoffTask } from "../desk/mail-handoff-close";
 import { cancelSnooze, hideMail, readingEvents, undoHide, snoozeMail } from "../desk/mail-snooze";
 import { actOnWaiting, nudgeMail, readWaiting, waitingFeatures, waitingIdOf, WAITING_OPS, type WaitingOp } from "../desk/mail-waiting";
@@ -186,7 +186,7 @@ export async function handleDeskMail(req: Request, db: Database, runtime: DeskRu
     const history = verify
       ? await refreshReplyHistory(mail, { sources: runtime.options.sources, cache: runtime.sourceCache }, now)
       : replyHistory(runtime.sourceCache?.cached() ?? [])(mail);
-    if (history === "superseded" || supersededTargets(db).has(handoffTarget(mail))) return fail(409, HISTORY_NOTICE.superseded);
+    if (history === "superseded" || wasSuperseded(db, mail)) return fail(409, HISTORY_NOTICE.superseded);
     if (verify && history === "unknown") return fail(409, HISTORY_NOTICE.unknown);
     const features = mailFeatures(db, mail);
     const saved = decision ? await saveDecisionDraft({ db, desk: runtime.options, mail, body: body.body, decision, now, save: () => draftReply(mail, body.body, moveDeps) }) : await draftReply(mail, body.body, moveDeps);
@@ -281,7 +281,11 @@ async function actOnHandoff(db: Database, runtime: DeskRuntime, body: HandoffBod
   const key = HANDOFF_KEY_PREFIX + id;
   if (!runtime.ledger.claim(key)) return { ok: false, status: 409, error: "A decision on this hand-off is already in progress." };
   try {
-    const decided = body.action === "assistant.discard" ? discardHandoff(db, id, moveDeps.now, name) : await approveHandoff(db, id, body.action === "draft" ? body.body : undefined, (mail, text) => draftReply(mail, text, moveDeps), moveDeps.now, name, sources);
+    const decided = body.action === "assistant.discard"
+      ? discardHandoff(db, id, moveDeps.now, name)
+      : await approveHandoff(id, body.action === "draft" ? body.body : undefined, {
+        db, name, sources, now: moveDeps.now, save: (mail, text) => draftReply(mail, text, moveDeps),
+      });
     if (!decided.ok) return decided;
     const note = await closeHandoffTask(db, id, runtime.mailHandoff?.closer, moveDeps.now);
     return note ? { ok: true, message: `${decided.message} ${note}` } : { ok: true, message: decided.message };

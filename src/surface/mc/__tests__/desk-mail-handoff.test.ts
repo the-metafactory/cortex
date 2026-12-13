@@ -197,6 +197,88 @@ describe("Reply target history", () => {
     expect(commands).toEqual([]);
   });
 
+  it("retains a Sent reply before any hand-off and after the source rolls over", async () => {
+    items.work = [mail("w1"), sent];
+    expect((await hand("mail:w1")).status).toBe(409);
+    expect(readHandoff(db, "hand-req-0001")).toBeNull();
+    items.work = [mail("w1")];
+    runtime.sourceCache = new SourceCache(async argv => JSON.stringify({ items: items[argv[0] ?? ""] ?? [] }));
+    const card = (await compose()).find(i => i.key === "mail:w1");
+    expect(offered(card)).not.toContain("mail.assistant");
+    expect((await manual()).status).toBe(409);
+    expect((await hand("mail:w1", "hand-req-0002")).status).toBe(409);
+    expect(commands).toEqual([]);
+    const evidence = db.query("SELECT * FROM desk_mail_superseded").all();
+    expect(evidence).toEqual([{ target_hash: expect.stringMatching(/^[a-f0-9]{64}$/), observed_at: NOW }]);
+  });
+
+  it("retains a recently listed target but no unrelated Sent parent, and keeps other sources independent", async () => {
+    items.work = [sent, { ...sent, id: "other@example.org", inReplyTo: "unlisted@example.org" }];
+    expect((await hand("mail:w1")).status).toBe(409);
+    expect(db.query("SELECT COUNT(*) AS n FROM desk_mail_superseded").get()).toEqual({ n: 1 });
+    items.work = [];
+    items.home = [mail("w1")];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect((await manual()).status).toBe(200);
+    items.work = [mail("w1")];
+    items.home = [];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect((await manual()).status).toBe(409);
+    expect(writes("draft-cmd")).toHaveLength(1);
+  });
+
+  it("follows a Sent reply through another participant without keeping message content", async () => {
+    await readyHandoff();
+    const middle = mail("between@example.org", { from: { address: "second@example.net" }, receivedAt: "2026-11-02T08:15:00Z", headers: { inReplyTo: "<w1>" } });
+    items.work = [mail("w1"), middle, { ...sent, inReplyTo: middle.id, to: [middle.from] }];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    items.work = [mail("w1")];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect((await reviewed()).status).toBe(409);
+    expect(writes("draft-cmd")).toEqual([]);
+  });
+
+  it.each(["wrong recipient", "future", "ambiguous", "references only"])("refuses to retain an indirect Sent link through an unsafe hop: %s", async reason => {
+    await readyHandoff();
+    const bridge = mail("bridge@example.org", {
+      from: { address: "second@example.net" },
+      receivedAt: reason === "future" ? "2026-11-02T08:30:00Z" : "2026-11-02T08:15:00Z",
+      headers: reason === "references only" ? { references: ["w1"] } : { inReplyTo: "<w1>" },
+    });
+    const to = reason === "wrong recipient" ? sent.to : [bridge.from];
+    items.work = [mail("w1"), bridge, ...(reason === "ambiguous" ? [bridge] : []), { ...sent, inReplyTo: bridge.id, to }];
+    expect((await reviewed()).status).toBe(409);
+    expect(readHandoff(db, "hand-req-0001")?.error).toBeNull();
+    items.work = [mail("w1")];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect((await reviewed()).status).toBe(200);
+  });
+
+  it.each(["absent", "fail"])("does not retain a matching From with %s authentication", async result => {
+    await readyHandoff();
+    const auth = result === "fail" ? { authResults: { dmarc: "fail" } } : {};
+    items.work = [mail("w1"), { ...followUp, headers: { ...auth, inReplyTo: "<w1>" } }];
+    expect((await reviewed()).status).toBe(409);
+    expect(readHandoff(db, "hand-req-0001")?.error).toBeNull();
+    items.work = [mail("w1")];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect((await reviewed()).status).toBe(200);
+  });
+
+  it("bounds stored proofs by age and count", async () => {
+    const seed = db.query("INSERT INTO desk_mail_superseded (target_hash, observed_at) VALUES (?, ?)");
+    db.transaction(() => {
+      for (let i = 0; i < 5001; i++) seed.run(String(i), NOW - i);
+      seed.run("expired", NOW - 181 * 86_400_000);
+    })();
+    items.work = [mail("w1"), sent];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect(db.query("SELECT COUNT(*) AS n FROM desk_mail_superseded").get()).toEqual({ n: 5000 });
+    expect(db.query("SELECT target_hash FROM desk_mail_superseded WHERE target_hash = 'expired'").get()).toBeNull();
+    await runtime.sourceCache?.read(options.sources, NOW + 181 * 86_400_000, true);
+    expect(db.query("SELECT COUNT(*) AS n FROM desk_mail_superseded").get()).toEqual({ n: 1 });
+  });
+
   it.each(["missing", "changed", "ambiguous"])("blocks a direct draft after a fresh listing makes the original %s", async reason => {
     const changed = mail("w1", { from: { address: "other@example.org" } });
     items.work = reason === "missing" ? [] : reason === "changed" ? [changed] : [mail("w1"), changed];
@@ -291,17 +373,17 @@ describe("Reply target history", () => {
     expect(writes("draft-cmd")).toEqual([]);
   });
 
-  it("checks References on display before any save attempt", async () => {
+  it("holds a reply while inbound References alone leave the target uncertain", async () => {
     await readyHandoff();
-    items.work = [mail("w1"), { ...followUp, headers: { references: ["w1"] } }];
+    items.work = [mail("w1"), { ...followUp, headers: { references: ["w1"], authResults: { dmarc: "pass" } } }];
     await runtime.sourceCache?.read(options.sources, NOW, true);
-    const cards = await compose();
-    expect(cards.find(i => i.kind === "mail-handoff")?.why).toContain("later");
-    expect(offered(cards.find(i => i.key === "mail:w1"))).not.toContain("mail.draft");
+    const card = (await compose()).find(i => i.kind === "mail-handoff");
+    expect(card?.why).toContain("cannot verify");
+    expect(offered(card)).not.toContain("assistant.edit");
+    expect((await reviewed()).status).toBe(409);
     items.work = [mail("w1")];
     await runtime.sourceCache?.read(options.sources, NOW, true);
-    expect((await compose()).find(i => i.kind === "mail-handoff")?.why).toContain("later");
-    expect((await reviewed()).status).toBe(409);
+    expect((await reviewed()).status).toBe(200);
   });
 
   it.each([false, true])("waits for an older poll and checks both snapshots, superseded during poll = %s", async during => {
