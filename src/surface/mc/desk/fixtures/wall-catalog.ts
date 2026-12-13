@@ -70,11 +70,12 @@ export const assignmentChange = (from: string, to: string, primary = true) => ({
 });
 export const publishChange = (id: string) => ({ op: "publish", id, share: ["office"] });
 
-export function seedDiscoveryTask(db: Parameters<typeof saveBalanceState>[0], done = false) {
+export function seedDiscoveryTask(db: Parameters<typeof saveBalanceState>[0], done = false, hidden?: boolean) {
   const row = { title: "Demo", weight: 50, ordering: "parallel" as const };
   const task = { ...row, id: "entry", done, title: "Review draft", children: [] };
+  const tasks = hidden === undefined ? [task] : [task, { ...task, id: "hidden", title: "Private task", done: hidden }];
   saveBalanceState(db, {
-    outline: { ...row, id: "base", children: [{ ...row, id: "area:demo", children: [task] }] },
+    outline: { ...row, id: "base", children: [{ ...row, id: "area:demo", children: tasks }] },
     log: [], dayState: null, settings: DEFAULT_SETTINGS, history: { deficits: {}, lastSurfaced: {} },
   });
   return task;

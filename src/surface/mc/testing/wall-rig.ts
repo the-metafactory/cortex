@@ -72,7 +72,7 @@ export function wallRig(desk?: DeskOptions, liveWork?: LiveWorkAccess, ui?: { di
     const ctx = startServer(config, db, { desk, liveWork });
     const origin = ctx.wallOrigin;
     if (!origin) throw new Error("Display listener missing");
-    return { origin, day: `http://127.0.0.1:${ctx.port}`, notify: (principal: string) => { ctx.notifyLiveWorkChange(principal); },
+    return { db, origin, day: `http://127.0.0.1:${ctx.port}`, notify: (principal: string) => { ctx.notifyLiveWorkChange(principal); },
       close() { ctx.stop(true); db.close(); } };
   }
   let active = open();
@@ -105,6 +105,7 @@ export function wallRig(desk?: DeskOptions, liveWork?: LiveWorkAccess, ui?: { di
       return cookie;
     },
     get day() { return active.day; },
+    database: () => active.db,
     notifyLive(principal: string) { active.notify(principal); },
     get origin() { return active.origin; },
     upgrade: (route: string, origin: string) => upgradeStatus(active.day, route, origin),

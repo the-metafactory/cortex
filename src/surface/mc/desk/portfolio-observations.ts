@@ -3,13 +3,17 @@ import { z } from "zod";
 import { discoveryPage, discoveryState, type DiscoveryPage, type DiscoveryState } from "./portfolio-discovery";
 
 const header = discoveryPage.omit({ rows: true }).extend({ count: z.int().nonnegative() });
-const metadata = discoveryState.omit({ health: true }).extend({ sources: z.array(header) });
+const metadata = discoveryState.omit({ health: true, releases: true }).extend({ sources: z.array(header) });
 
-export function encodeDiscovery(state: DiscoveryState) {
+export function encodeDiscovery(state: DiscoveryState, captureReleases: boolean) {
   const sources = state.sources.map(({ rows, ...page }) => ({ ...page, count: rows.length }));
-  const { health, ...base } = state;
+  const { health, releases, ...base } = state;
   const body = JSON.stringify(metadata.parse({ ...base, sources }));
-  return { body, health: health && JSON.stringify(discoveryState.shape.health.parse(health)) };
+  return {
+    body,
+    health: health && JSON.stringify(discoveryState.shape.health.parse(health)),
+    grants: captureReleases && releases ? JSON.stringify(discoveryState.shape.releases.parse(releases)) : undefined,
+  };
 }
 
 export function readDiscovery(db: Database, scope: string, access: Map<string, string | null>) {
@@ -18,6 +22,8 @@ export function readDiscovery(db: Database, scope: string, access: Map<string, s
   const state: DiscoveryState = { ...data, sources: [] };
   const history = db.query<{ body: string }, [string]>("SELECT body FROM desk_portfolio_health WHERE scope = ?").get(scope);
   if (history) state.health = discoveryState.shape.health.parse(JSON.parse(history.body));
+  const grants = db.query<{ body: string }, [string]>("SELECT body FROM desk_portfolio_releases WHERE scope = ?").get(scope);
+  if (grants) state.releases = discoveryState.shape.releases.parse(JSON.parse(grants.body));
   const revoked: string[] = [];
   const query = db.query<{ key: string; body: string }, [string, string]>(
     "SELECT key, body FROM desk_portfolio_observations WHERE scope = ? AND source = ?",

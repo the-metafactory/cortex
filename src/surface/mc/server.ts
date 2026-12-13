@@ -641,6 +641,7 @@ export function startServer(
       wall = startWall(db, config.wall, {
         principal, uiDirectory, maxClients,
         catalog: options.desk?.enabled ? options.desk : undefined,
+        portfolio: options.desk?.enabled && options.desk.projectEdits ? options.desk : undefined,
         operational: principal ? wallDeskSources(db, deskRuntime, deskVigil(options), principal, options.liveWork, options.placement, config.wall.workProjects) : undefined,
       });
     } catch (error) {
@@ -710,12 +711,16 @@ async function handleApi(
   if (pathname === "/api/conversations" || pathname.startsWith("/api/conversations/")) return handleConversations(req, url, guard, conversations, { db, runtime: desk });
 
   if (pathname === DESK_PLACEMENT_PATH) return handleDeskPlacement(req, guard, views.placement);
-  if (pathname === DESK_PORTFOLIO_PLAN_PATH) return handlePortfolioPlan(req, guard, db, desk?.options);
-  if (pathname === DESK_DISCOVERY_PATH) return handleDiscovery(req, guard, db, desk?.options);
-  if (pathname === DESK_PROJECTS_PATH) return handleProjectEdit(req, guard, db, desk?.options);
-  if (pathname === wallRoutes.catalog) {
-    const response = await handleWallCatalog(req, guard, db, desk?.options);
-    if (response.ok && req.method === "POST") wall?.refresh();
+  if (pathname === DESK_PORTFOLIO_PLAN_PATH || pathname === DESK_DISCOVERY_PATH ||
+      pathname === DESK_PROJECTS_PATH || pathname === wallRoutes.catalog) {
+    const handle = pathname === DESK_PORTFOLIO_PLAN_PATH ? handlePortfolioPlan
+      : pathname === DESK_DISCOVERY_PATH ? handleDiscovery
+      : pathname === DESK_PROJECTS_PATH ? handleProjectEdit : handleWallCatalog;
+    const response = await handle(req, guard, db, desk?.options);
+    if (response.ok && req.method === "POST") {
+      if (pathname === DESK_PROJECTS_PATH || pathname === wallRoutes.catalog) wall?.refresh();
+      else wall?.refreshPortfolio();
+    }
     return response;
   }
   if (pathname === DESK_LIVE_WORK_PATH) return handleDeskLiveWork(req, guard, views.liveWork);

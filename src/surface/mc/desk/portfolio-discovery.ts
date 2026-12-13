@@ -2,7 +2,7 @@ import { healthPreference, healthLog } from "./portfolio-health";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { PortfolioDiscovery, PortfolioWork } from "../../../desk-api/wire/portfolio-discovery";
-import { wallProjectId } from "./wall-audience";
+import { audience, wallProjectId } from "./wall-audience";
 
 const opaque = z.string().regex(/^[a-f0-9]{64}$/);
 export const discoveryRepository = z.string().regex(/^github:github\.com\/[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/)
@@ -21,9 +21,20 @@ const suggestion = z.strictObject({
   work: opaque.optional(), project: wallProjectId.optional(),
 });
 const timestamp = z.int().nonnegative();
+const release = z.strictObject({
+  project: wallProjectId, audience,
+  fields: z.array(z.enum(["title", "progress", "health", "trend", "attention"])).max(5),
+  work: z.array(opaque).max(1024),
+});
+const publication = release.extend({
+  requestId: z.uuid(), fingerprint: opaque, contributions: z.array(wallProjectId).max(1024),
+  stamps: z.record(opaque, opaque),
+  samples: z.array(z.strictObject({ day: timestamp, proof: opaque, progress: z.number().min(0).max(1) })).max(31),
+});
 export const discoveryRequest = z.strictObject({
   expectedVersion: opaque, approved: z.literal(true),
   action: z.discriminatedUnion("kind", [
+    release.extend({ kind: z.literal("release") }),
     z.strictObject({ kind: z.literal("health"), preference: healthPreference }),
     z.strictObject({ kind: z.literal("refresh"), repositories: z.array(discoveryRepository).max(4), desk: z.boolean(), more: z.boolean().optional() })
       .refine(value => (value.desk || value.repositories.length > 0) && !(value.desk && value.more)
@@ -43,6 +54,7 @@ export const discoveryPage = z.strictObject({
 });
 export const discoveryState = z.strictObject({
   health: healthLog.optional(),
+  releases: z.array(publication).max(3072).optional(),
   sources: z.array(discoveryPage), rules: z.array(rule), overrides: z.array(override),
   decisions: z.array(z.strictObject({ suggestion, ...choice, requestId: z.uuid(), at: timestamp })),
 });

@@ -47,6 +47,11 @@ const unavailable = (): Source => ({
 
 export type WallSomaOptions = Pick<DeskOptions, "catalogHome" | "somaBin" | "projectEdits">;
 
+export function readStrategicSource(desk: WallSomaOptions) {
+  const command = desk.projectEdits === true ? { input: JSON.stringify({ version: 1, op: "read" }) } : "projects";
+  return somaCatalogCommand(desk, command);
+}
+
 export async function somaCatalogCommand(options: WallSomaOptions, command: "catalog" | "projects" | { input: string }): Promise<unknown> {
   const { catalogHome, somaBin } = options;
   if (!catalogHome || !isAbsolute(catalogHome) || !somaBin) return null;

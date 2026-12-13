@@ -22,3 +22,4 @@ export type { WallAudience, WallDisplays, WallCommand, WallApproval, WallSelecti
 export type { PlanHorizon, PlanDimension, PlanMeasure, PlanAllocation, PlanPeriod, PortfolioPlan, PlanObservation, PortfolioPlanRequest, PlanActual, PlanHandoff, PlanExport, PortfolioPlanResponse } from "./portfolio-plan";
 export type { PortfolioDiscovery, PortfolioDiscoveryRequest, PortfolioDiscoveryResponse, PortfolioWork } from "./portfolio-discovery";
 export type { PortfolioHealth, HealthPreference } from "./portfolio-health";
+export type { PortfolioRelease, WallPortfolio } from "./portfolio-display";

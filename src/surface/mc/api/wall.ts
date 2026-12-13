@@ -135,6 +135,9 @@ async function present(req: Request, server: Server<WallSubscription>, host: str
   if (url.pathname === wallRoutes.capabilities) return Response.json({ version: 1 }, { headers });
   if (socket || snapshot) {
     if (socket && (!origin || req.headers.get("upgrade")?.toLowerCase() !== "websocket")) return denied();
+    const portfolio = socket ? url.searchParams.get("portfolio") === "1" && url.searchParams.getAll("portfolio").length === 1
+      : req.headers.get("X-Desk-Portfolio") === "1";
+    if (socket && portfolio) url.searchParams.delete("portfolio");
     const selection = selectionOf(url);
     if (!selection) return denied(400);
     const limit = options.maxClients && options.maxClients > 0 ? options.maxClients : 32;
@@ -143,11 +146,11 @@ async function present(req: Request, server: Server<WallSubscription>, host: str
     req.signal.addEventListener("abort", read.stop, { once: true });
     let upgraded = false;
     try {
-      const body = await read.snapshot(db, options, selection);
+      const body = await read.snapshot(db, options, selection, portfolio);
       if (!read.valid()) return denied(401);
       if (!body) return denied(503);
       if (!socket) return Response.json(body, { headers });
-      const data = { read, credential, selection, digest: visibleDigest(body) };
+      const data = { read, credential, selection, portfolio, digest: visibleDigest(body) };
       if (server.pendingWebSockets >= limit) return denied(429);
       upgraded = server.upgrade(req, { data, headers });
       return upgraded ? undefined : denied(400);
@@ -186,6 +189,7 @@ export function startWall(db: Database, config: z.input<typeof wallConfig>, opti
   return {
     origin: "http://" + presentationHost(listener.port ?? port), registry, stop,
     refresh: () => { changes.refresh(); },
+    refreshPortfolio: () => { changes.refreshPortfolio(); },
     refreshLive: (principal: string) => { changes.refreshLive(principal); },
   };
 }

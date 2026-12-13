@@ -1,3 +1,4 @@
+import { releaseProject, recordTrends, wallPortfolio } from "./portfolio-display";
 import { type healthContext, portfolioHealth } from "./portfolio-health-view";
 import type { Database } from "bun:sqlite";
 import { resolve } from "node:path";
@@ -12,7 +13,7 @@ import {
 import { encodeDiscovery, mergePages, persistPages, readDiscovery } from "./portfolio-observations";
 import { discoveryStamp, loadDiscoveryPage } from "./portfolio-discovery-sources";
 
-interface Context { principal: string; desk: DeskOptions; projects: DiscoveryProjects; health?: ReturnType<typeof healthContext> }
+interface Context { principal: string; desk: DeskOptions; projects: DiscoveryProjects; projection?: Parameters<typeof recordTrends>[1]; health?: ReturnType<typeof healthContext> }
 type View = Omit<PortfolioDiscoveryResponse, "receipt">;
 type Action = PortfolioDiscoveryRequest["action"];
 interface Rejection { error: "invalid" | "conflict" | "unavailable" | "forbidden" }
@@ -42,6 +43,12 @@ function derive(context: Context, state: DiscoveryState, version: string, at: nu
   const { rules, overrides, decisions } = state;
   const view: View = { work, discovery: { version, rules, overrides, decisions, ...derived } };
   if (context.health) view.health = portfolioHealth(context.health, state, at, { work, ...derived }, event);
+  if (context.health?.releases) {
+    const accessible = new Set(work?.map(item => item.id));
+    view.discovery.releases = state.releases?.map(({ project, audience, fields, work }) => ({
+      project, audience, fields, work: work.filter(id => accessible.has(id)),
+    })) ?? [];
+  }
   return view;
 }
 
@@ -54,7 +61,12 @@ export function discoveryView(db: Database, context: Context): View {
   return db.transaction(() => current(db, context).view()).deferred();
 }
 
-function applyChoice(state: DiscoveryState, prior: () => View, action: Exclude<Action, { kind: "refresh" }>,
+export function publishedPortfolio(db: Database, context: Context & Pick<NonNullable<Context["health"]>, "projects">,
+  authority: unknown, at: number, attention?: Parameters<typeof wallPortfolio>[4]) {
+  return db.transaction(() => wallPortfolio(authority, current(db, context, at).state, context.projects, at, attention)).deferred();
+}
+
+function applyChoice(state: DiscoveryState, prior: () => View, action: Exclude<Action, { kind: "refresh" | "release" }>,
   projects: DiscoveryProjects, requestId: string, at: number): boolean {
   const target = (id: string) => projects.some(project => project.id === id && project.lifecycle !== "archived");
   if (action.kind === "health") {
@@ -106,7 +118,7 @@ export async function submitDiscovery(db: Database, context: Context, input: Por
   const checked = discoveryRequest.safeParse(input);
   if (!checked.success || !z.uuid().safeParse(requestId).success) return { error: "invalid" };
   const { expectedVersion, action } = checked.data;
-  if (action.kind === "health" && !context.health) return { error: "forbidden" };
+  if ((action.kind === "health" && !context.health) || (action.kind === "release" && !context.health?.releases)) return { error: "forbidden" };
   const operation = context.health ? discoveryHash({ ...checked.data, health: true }) : JSON.stringify(checked.data);
   const before = db.transaction(() => {
     const head = authority(db, context);
@@ -134,17 +146,27 @@ export async function submitDiscovery(db: Database, context: Context, input: Por
   const more = action.kind === "refresh" && action.more === true;
   if (action.kind === "refresh") {
     mergePages(state, pages, more);
+  } else if (action.kind === "release") {
+    if (!context.health || !releaseProject(state, context.health.projects, before.view().work, action, requestId)) return { error: "invalid" };
   } else if (!applyChoice(state, before.view, action, context.projects, requestId, at)) {
     return { error: "invalid" };
   }
-  const view = derive(context, state, before.versionAt(revision + 1), at, { kind: action.kind, requestId });
-  const { body, health } = encodeDiscovery(state);
+  const event = action.kind === "release" ? undefined : { kind: action.kind, requestId };
+  const view = derive(context, state, before.versionAt(revision + 1), at, event);
+  const capture = action.kind === "refresh" || action.kind === "release";
+  const projection = context.projection ?? context.health?.projects;
+  if (capture && projection) recordTrends(state, projection, at, action, view.work);
+  const { body, health, grants } = encodeDiscovery(state, !!projection && capture);
   return db.transaction((): PortfolioDiscoveryResponse | Rejection => {
     const seen = replay(db, scope, requestId, operation, () => current(db, context, at).view());
     if (seen) return seen;
     if (expectedVersion !== authority(db, context).version) return { error: "conflict" };
     persistPages(db, scope, pages, more, revoked);
-    if (context.health && health) db.run(
+    if (grants) db.run(
+      "INSERT INTO desk_portfolio_releases(scope, body) VALUES (?, ?) ON CONFLICT(scope) DO UPDATE SET body=excluded.body",
+      [scope, grants],
+    );
+    if (context.health && event && health) db.run(
       "INSERT INTO desk_portfolio_health(scope, body) VALUES (?, ?) ON CONFLICT(scope) DO UPDATE SET body=excluded.body",
       [scope, health],
     );

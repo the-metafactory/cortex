@@ -2,7 +2,7 @@ import { healthContext } from "../desk/portfolio-health-view";
 import { discoveryView } from "../desk/portfolio-discovery-store";
 import type { Database } from "bun:sqlite";
 import type { DeskOptions } from "../desk/compose";
-import { somaCatalogCommand } from "../desk/wall-soma";
+import { readStrategicSource } from "../desk/wall-soma";
 import { portfolioFrom } from "../desk/portfolio-reader";
 import { reviewSchedules } from "../desk/wall-observations";
 import { catalogEdit, wallCatalog } from "../desk/wall-catalog";
@@ -17,11 +17,6 @@ export async function catalogPrincipal(req: Request, guard: MutationGuardContext
   if (guard.principals.size !== 1 || !guard.principals.has(principal.trim().toLowerCase())) return fail(403, "Configure one stack principal.");
   if (!desk?.enabled) return fail(503, "Desk is unavailable.");
   return principal;
-}
-
-export function readStrategicSource(desk: DeskOptions) {
-  const command = desk.projectEdits === true ? { input: JSON.stringify({ version: 1, op: "read" }) } : "projects";
-  return somaCatalogCommand(desk, command);
 }
 
 export async function handleWallCatalog(req: Request, guard: MutationGuardContext, db: Database, desk?: DeskOptions) {

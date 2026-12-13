@@ -1,3 +1,7 @@
+import { releasedPlanAttention } from "./portfolio-plan-store";
+import type { DeskOptions } from "./compose";
+import { portfolioFrom } from "./portfolio-reader";
+import { publishedPortfolio } from "./portfolio-discovery-store";
 import type { Database } from "bun:sqlite";
 import type { WallAudience, WallSelection, WallSnapshot, WallCatalog } from "../../../desk-api";
 import { WALL_PANEL_IDS } from "../../../desk-api/wire/wall-layout";
@@ -5,7 +9,7 @@ import type { WallRegistry } from "./wall-registry";
 import { maxLeaseMs } from "./wall-audience";
 import { layoutPresets } from "./wall-layout";
 import { catalogFromSource } from "./wall-catalog";
-import { readWallSoma, type WallSomaOptions } from "./wall-soma";
+import { readStrategicSource, readWallSoma, type WallSomaOptions } from "./wall-soma";
 import { projectWallStrategy, wallSelection } from "./wall-strategy";
 import { readWallOperational, type WallOperationalSources } from "./wall-operational";
 import { expireWallPlacement } from "./wall-operational-placement";
@@ -14,6 +18,7 @@ import { deskTimeZone } from "./time";
 export interface WallSources {
   principal?: string;
   catalog?: WallSomaOptions;
+  portfolio?: DeskOptions;
   operational?: WallOperationalSources;
 }
 
@@ -73,34 +78,50 @@ export class WallRead {
       current.ceiling === this.authority?.ceiling;
   }
 
-  async snapshot(db: Database, sources: WallSources, selection: WallSelection) {
+  async snapshot(db: Database, sources: WallSources, selection: WallSelection, portfolio = false) {
     if (this.signal.aborted) return null;
     const aborted = Promise.withResolvers<null>();
     const cancel = () => { aborted.resolve(null); };
     this.signal.addEventListener("abort", cancel, { once: true });
     try {
-      return await Promise.race([this.compose(db, sources, selection), aborted.promise]);
+      return await Promise.race([this.compose(db, sources, selection, portfolio), aborted.promise]);
     } finally {
       this.signal.removeEventListener("abort", cancel);
     }
   }
 
-  private async compose(db: Database, sources: WallSources, selection: WallSelection): Promise<WallSnapshot | null> {
+  private async compose(db: Database, sources: WallSources, selection: WallSelection, portfolio: boolean): Promise<WallSnapshot | null> {
     if (!this.valid()) return null;
     const { observedAt, expiresAt, audience, signal } = this;
-    const [{ operational, work }, source] = await Promise.all([
+    const desk = portfolio && sources.principal && sources.portfolio?.projectEdits ? sources.portfolio : undefined;
+    const [{ operational, work }, source, data] = await Promise.all([
       readWallOperational(audience, observedAt, signal, sources.operational),
       sources.principal && sources.catalog ? readWallSoma(sources.catalog) : null,
+      desk ? readStrategicSource(desk) : undefined,
     ]);
     if (!this.valid()) return null;
     const catalog = catalogFor(db, sources, source);
+    const authority = this.authority ?? { kind: "unregistered" };
     const strategy = catalog && projectWallStrategy({
-      authority: this.authority ?? { kind: "unregistered" }, catalog, work,
+      authority, catalog, work,
       now: observedAt, timeZone: deskTimeZone(), selection,
     });
     const panels = this.credential ? this.registry.layoutPanels(this.credential, allowed) : layoutPresets().strategic;
     if (!panels) return null;
     expireWallPlacement(operational.placement, Date.now());
-    return { version: 1, observedAt, expiresAt, audience, operational, strategy, panels };
+    const snapshot: WallSnapshot = { version: 1, observedAt, expiresAt, audience, operational, strategy, panels };
+    if (catalog && desk && sources.principal) {
+      const { editor, projects } = portfolioFrom(data, catalog, true);
+      if (editor) {
+        const context = { desk, principal: sources.principal, projects };
+        let attention: ReturnType<typeof releasedPlanAttention> | undefined;
+        const visible = publishedPortfolio(db, context, authority, observedAt, (id, ids) => {
+          attention ??= releasedPlanAttention(db, context, observedAt);
+          return attention(id, ids);
+        });
+        if (visible) snapshot.portfolio = visible;
+      }
+    }
+    return this.valid() ? snapshot : null;
   }
 }

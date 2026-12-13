@@ -7,7 +7,7 @@ import { portfolioFrom } from "../desk/portfolio-reader";
 import { wallCatalog } from "../desk/wall-catalog";
 import { fail, reply } from "./conversations";
 import type { MutationGuardContext } from "./mutation-guard";
-import { readStrategicSource } from "./wall-catalog";
+import { readStrategicSource } from "../desk/wall-soma";
 import { approvedPortfolioRequest } from "./portfolio-projects";
 
 export async function editablePortfolio(db: Database, principal: string, desk: DeskOptions) {
@@ -26,7 +26,7 @@ export async function handleDiscovery(req: Request, guard: MutationGuardContext,
     const source = await editablePortfolio(db, principal, desk);
     if (!source) return unavailable();
     const { portfolio, catalog } = source;
-    const result = await submitDiscovery(db, { principal, desk, projects: portfolio.projects, health: healthContext(req, portfolio.projects, catalog) }, edit, requestId, Date.now());
+    const result = await submitDiscovery(db, { principal, desk, projects: portfolio.projects, projection: portfolio.projects, health: healthContext(req, portfolio.projects, catalog) }, edit, requestId, Date.now());
     if (!("error" in result)) return reply(200, result);
     switch (result.error) {
       case "invalid": return fail(400, "Invalid discovery change.");

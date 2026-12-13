@@ -15,6 +15,7 @@ export interface WallSubscription {
   read: WallRead;
   credential?: string;
   selection: WallSelection;
+  portfolio: boolean;
   digest: string;
 }
 
@@ -41,7 +42,7 @@ export function wallChanges(db: Database, registry: () => WallRegistry, sources:
         do {
           pending = false;
           next = new WallRead(registry(), data.credential);
-          const snapshot = await next.snapshot(db, sources, data.selection);
+          const snapshot = await next.snapshot(db, sources, data.selection, data.portfolio);
           if (!subscriptions.has(ws)) return;
           if (!snapshot || !next.valid() || !data.read.valid()) { reject(); return; }
           const digest = visibleDigest(snapshot);
@@ -66,10 +67,12 @@ export function wallChanges(db: Database, registry: () => WallRegistry, sources:
     const timer = setInterval(notify, 15_000);
     const unsubscribe = data.read.displayId ? registry().onLayoutChange(data.read.displayId, notify) : undefined;
     events.addEventListener("refresh", notify);
+    if (data.portfolio) events.addEventListener("portfolio", notify);
     if (data.read.audience === "personal") events.addEventListener("live", notify);
     subscriptions.set(ws, () => {
       clearInterval(timer);
       events.removeEventListener("refresh", notify);
+      events.removeEventListener("portfolio", notify);
       events.removeEventListener("live", notify);
       unsubscribe?.();
       data.read.signal.removeEventListener("abort", reject);
@@ -87,6 +90,7 @@ export function wallChanges(db: Database, registry: () => WallRegistry, sources:
   return {
     websocket: { open, close, message(ws: Socket) { close(ws); ws.close(1008); }, maxPayloadLength: 128 },
     refresh() { events.dispatchEvent(new Event("refresh")); },
+    refreshPortfolio() { events.dispatchEvent(new Event("portfolio")); },
     refreshLive(principal: string) {
       if (principal === sources.principal) events.dispatchEvent(new Event("live"));
     },
