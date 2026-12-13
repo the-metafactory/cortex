@@ -4,6 +4,7 @@ import { handleGetDesk } from "../api/desk";
 import { initDatabase } from "../db/init";
 import { HandledLedger } from "../desk/actions";
 import type { DeskOptions, DeskRuntime } from "../desk/compose";
+import { RulingExplainLoop } from "../desk/ruling";
 import type { RangerState } from "../desk/sources/ranger";
 import type { WaitingTask } from "../desk/sources/waiting";
 import type { DeskView } from "../desk/types";
@@ -16,7 +17,8 @@ const DESK: DeskOptions = {
   conversationProjects: [{ forge: { kind: "github", host: "github.example.test", repo: "example/project" } }, { forge: { kind: "gitlab", host: "lab.example.test", repo: "group/widget" } }],
 };
 
-describe("GET /api/desk mentions", () => {
+describe("GET /api/desk Ranger cards", () => {
+  let requests: string[];
   let db: Database;
   let ranger: ReturnType<typeof Bun.serve>;
   let server: ReturnType<typeof Bun.serve>;
@@ -25,7 +27,11 @@ describe("GET /api/desk mentions", () => {
   beforeEach(() => {
     db = initDatabase(":memory:");
     state = { current: [], needsYou: [], maps: [{ key: "map", repo: "example/map" }] };
-    ranger = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json(state) });
+    requests = [];
+    ranger = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => {
+      requests.push(request.method + " " + new URL(request.url).pathname);
+      return Response.json(state);
+    } });
     runtime = { options: { ...DESK, rangerUrl: ranger.url.origin }, ledger: new HandledLedger() };
     server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => new URL(request.url).pathname === "/api/desk" ? handleGetDesk(db, runtime, undefined) : new Response(null, { status: 404 }) });
   });
@@ -36,6 +42,66 @@ describe("GET /api/desk mentions", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     return await response.json() as DeskView;
   };
+
+  it("distinguishes missing setup from a decision without running any action", async () => {
+    const detail = "resume once: restore the directory — Blocked: the assigned worktree is missing at /tmp/example.";
+    const url = "https://example.test/issues/1";
+    const base = { key: "example/app#9", repo: "example/app", status: "blocked", endedAt: new Date().toISOString(), actions: { resume: true } };
+    state.needsYou = [
+      { ...base, nodeId: "1", title: "Build", reason: { class: "blocked", detail } },
+      { ...base, nodeId: "2", title: "Choose format", reason: { class: "blocked", detail: "resume once: choose CSV or JSON — The worktree is ready." } },
+    ];
+    if (!runtime.options) throw new Error("Expected Desk options");
+    runtime.options.rangerCli = { bin: "unused", config: "" };
+    runtime.options.somaBin = "unused";
+    runtime.waitingTasks = { read: async () => new Map<string, WaitingTask>([["example/app#1", { kind: "open", labels: [], node: null, title: "Build report", question: "How should this run?", url }]]) };
+    const loop = new RulingExplainLoop(async () => ({ sentence: "The repair finished. Retry now.", choices: [] }), async () => "Export a report.");
+    for (const explain of [undefined, loop]) {
+      if (explain) {
+        await explain.warm(state.needsYou);
+        runtime.rulingExplain = explain;
+      }
+      const view = await read();
+      const setup = view.items.find(i => i.key === "ranger:example/app#1");
+      const choice = view.items.find(i => i.key === "ranger:example/app#2");
+      expect(setup?.title).toContain("Build report");
+      expect(setup?.why).toContain("working copy");
+      expect(setup?.whyContent?.reason).toContain("working copy");
+      expect(setup?.detail.summary).toContain(detail);
+      expect(setup?.detail.links).toEqual([{ kind: "issue", url }]);
+      expect(setup?.actions.map(a => a.id)).toEqual(["detail", "snooze"]);
+      expect(setup?.suggestion).toMatch(/details.*issue.*task.*restart.*later/i);
+      expect(setup?.question).toBeUndefined();
+      expect(setup?.explanation).toBeUndefined();
+      expect(view.today.find(e => e.key === "stop:ranger:example/app#1")?.title).toContain("working copy");
+      expect(choice?.question?.condition).toBe("choose CSV or JSON");
+      expect(choice?.actions[0]?.id).toBe("ranger.rule");
+      expect(choice?.suggestion).toMatch(/record.*request.*resume/i);
+      expect(JSON.stringify(view.items)).not.toContain("Retry now");
+    }
+    expect(requests).toEqual(["GET /api/state", "GET /api/state"]);
+  });
+
+  it("keeps choices and queued work distinct from a current setup failure", async () => {
+    const base = { key: "example/app#9", repo: "example/app", title: "Draft", status: "blocked" };
+    const url = "https://example.test/issues/1";
+    const reason = (detail: string) => ({ class: "blocked", detail });
+    state.needsYou = [
+      { ...base, nodeId: "1", url, reason: reason("No checkout needed. Choose a format.") },
+      { ...base, nodeId: "2", reason: reason("Missing worktree."), queued: { lane: "build", position: 2 } },
+      { ...base, nodeId: "3", reason: reason("No worktree found for this task.") },
+      { ...base, nodeId: "4", reason: reason("If the worktree is missing, should we create it?") },
+      { ...base, nodeId: "5", reason: reason("The worktree is missing a file. Choose a replacement.") },
+    ];
+    const { items } = await read();
+    const byId = (id: number) => items.find(item => item.key === `ranger:example/app#${id}`);
+    expect(byId(1)?.suggestion).toContain("Opening the issue");
+    expect(byId(2)?.whyPhrase?.code).toBe("ranger.resume-queued");
+    expect(byId(3)?.why).toContain("working copy");
+    expect(byId(3)?.suggestion).not.toContain("issue");
+    expect(byId(4)?.title).toContain("ruling");
+    expect(byId(5)?.title).toContain("ruling");
+  });
 
   it("serves one blocked Ranger item per reference form using all stack repository sources", async () => {
     const references = ["other/exporter#11", "area#12", "project#13", "map#14", "#15", "node 16", "node #17", "widget#18"];
