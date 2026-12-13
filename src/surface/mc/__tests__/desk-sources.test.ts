@@ -29,6 +29,10 @@ describe("the source contract", () => {
     expect(parsed.dropped).toBe(2);
   });
 
+  it("reports a failed source's exit code without exposing stderr", async () => {
+    await expect(spawnCommand(["sh", "-c", "echo private-message >&2; echo private-credential >&2; exit 23"], 3000)).rejects.toThrow(/^exited 23$/);
+  });
+
   it("kills a command that runs past its timeout", async () => {
     await expect(spawnCommand(["sleep", "5"], 200)).rejects.toThrow("timed out");
   });

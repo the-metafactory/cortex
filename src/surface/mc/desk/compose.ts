@@ -264,8 +264,10 @@ export async function composeDesk(
   if (rangerResult) sources.push(rangerResult.error === null ? { id: "ranger", ok: true } : { id: "ranger", ok: false, error: rangerResult.error });
 
   const failingChecks = failingSourceChecks(db);
+  const staleMailSources = new Set<string>();
   for (const r of readings) {
     const error = r.error ?? failingChecks.get(r.id) ?? null;
+    if (error !== null) staleMailSources.add(r.id);
     sources.push(error === null ? { id: r.id, ok: true } : { id: r.id, ok: false, error });
   }
   const unreadable = readings.filter((r) => r.problems.length > 0).map(unreadableLine);
@@ -466,7 +468,12 @@ export async function composeDesk(
   const bundled = bundledKeys(sweeps);
   const unbundled = corrected.filter((i) => !bundled.has(i.key));
   const mailLog = mailLogFor(db, unbundled.filter(i => i.kind === "mail").map(i => mailIdOf(i.key)));
-  const items = unbundled.map(item => item.kind === "mail" ? withMailOutcome(withMailLog({ ...item, mailDecision: readMailDecision(db, item.source, mailIdOf(item.key)) }, mailLog, now)) : item);
+  const items = unbundled.map((item): DeskItem => {
+    if (item.kind !== "mail") return item;
+    const freshness = staleMailSources.has(item.source) ? "stale" : "fresh";
+    const mailDecision = readMailDecision(db, item.source, mailIdOf(item.key));
+    return withMailOutcome(withMailLog({ ...item, freshness, mailDecision }, mailLog, now));
+  });
 
   const digests = mailGroups?.digests.groups ?? [];
   if (deps.digestFlagger && digests.length > 0) void deps.digestFlagger.kick(db, digests, digestTopics(studio, () => loadBalanceState(db), buildGoals(subjects).map((goal) => { const areas = desk.areas.filter((area) => area.goals.includes(goal.id)); return { ...goal, local: areas.length === 0 || areas.some((area) => area.policy !== "cloud") }; }), now, cloudAreas), localSources, now);
