@@ -326,6 +326,17 @@ const AnswerSchema = z.object({
   reply: z.string().trim().min(1).max(MAX_REPLY_CHARS),
 });
 
+const closingLine = /^(?:best(?: wishes| regards)?|(?:kind |warm )?regards|sincerely|cheers|thanks|thank you|(?:mit freundlichen |freundliche |viele |liebe |beste |herzliche )?grü(?:ss|ß)en?|lg|vg|mfg)$/iu;
+const nameLine = /^[\p{L}][\p{L}\p{M}’'.-]*(?:[ \t]+(?:de|du|der|van|von|\p{Lu}[\p{L}\p{M}’'.-]*)){0,4}$/u;
+
+function hasEmbeddedSignature(reply: string): boolean {
+  const lines = reply.split(/[\r\n]+/u).map((line) => line.trim()).filter(Boolean);
+  const last = lines.at(-1) ?? "";
+  const comma = last.indexOf(",");
+  if (comma >= 0) return closingLine.test(last.slice(0, comma)) && nameLine.test(last.slice(comma + 1).trim());
+  return closingLine.test(lines.at(-2)?.replace(/,$/u, "") ?? "") && nameLine.test(last);
+}
+
 /** The assistant's answer as findings and a reply, from a JSON object anywhere in the text; null when there is none. */
 export function readHandoffAnswer(text: string, senderName?: string): { findings: string[]; reply: string } | null {
   const start = text.indexOf("{");
@@ -340,6 +351,7 @@ export function readHandoffAnswer(text: string, senderName?: string): { findings
   const parsed = AnswerSchema.safeParse(raw);
   if (!parsed.success) return null;
   const { findings, reply, sign } = parsed.data;
+  if (hasEmbeddedSignature(reply)) return null;
   const body = sign && senderName ? `${reply}\n\n${senderName}` : reply;
   return body.length <= MAX_REPLY_CHARS ? { findings, reply: body } : null;
 }

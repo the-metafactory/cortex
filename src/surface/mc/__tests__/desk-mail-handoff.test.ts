@@ -492,6 +492,19 @@ describe("Ivy's answer", () => {
     expect(readHandoffAnswer(JSON.stringify({ ...body, sign: true, signature: "Anne" }))).toEqual(body);
   });
 
+  it("refuses a sign-off embedded in the body regardless of the signature decision or account", () => {
+    for (const sign of [true, false]) {
+      const answer = (reply: string) => JSON.stringify({ findings: ["x"], reply, sign });
+      for (const closing of ["Best,\nAnne", "Kind regards,\r\n\r\nAnne-Lise", "Viele Grüße\nAnne", "Mit freundlichen Grüssen\nAnne", "Liebe Grüsse, Anne"]) {
+        const signed = answer(`Yes.\n\n${closing}`);
+        expect(readHandoffAnswer(signed, "Anne-Lise")).toBeNull();
+        expect(readHandoffAnswer(signed)).toBeNull();
+      }
+      const prose = "Best, in this case, means soonest.\n\nThanks,\nI can attend on Friday.";
+      expect(readHandoffAnswer(answer(prose), "Anne-Lise")?.reply).toBe(sign ? `${prose}\n\nAnne-Lise` : prose);
+    }
+  });
+
   it("reads findings and a reply from a JSON object, also inside a code fence", () => {
     expect(readHandoffAnswer("```json\n{\"findings\": [\"a\", \"b\"], \"reply\": \"Hi\", \"sign\": false}\n```")).toEqual({ findings: ["a", "b"], reply: "Hi" });
     expect(readHandoffAnswer("I could not do it.")).toBeNull();
