@@ -11,12 +11,25 @@ import { studioNamespace, type StudioProjection } from "./studio-outline";
 import type { BalanceDayProjection } from "./balance-day";
 import type { SourceReading } from "./sources/command";
 
-export async function withStudioProjection<T>(desk: DeskOptions, take: (source: StudioProjection | undefined, studio: StudioView | null) => T, strict = false): Promise<T> {
+type LockMode = "once" | "poll";
+
+async function projectionLock(directory: string, mode: LockMode) {
+  const first = await acquireStudioLock(directory);
+  if (first || mode === "once") return first;
+  for (const delay of [5, 10, 20, 40, 80, 160]) {
+    await Bun.sleep(delay);
+    const release = await acquireStudioLock(directory);
+    if (release) return release;
+  }
+  return null;
+}
+
+export async function withStudioProjection<T>(desk: DeskOptions, take: (source: StudioProjection | undefined, studio: StudioView | null) => T, strict = false, mode: LockMode = "once"): Promise<T> {
   if (!desk.studio) return take({ namespace: "", threads: [] }, null);
   const options = desk.studio;
   const directory = await realpath(options.dir).catch(() => resolve(options.dir));
   const namespace = studioNamespace(directory);
-  const release = await acquireStudioLock(directory);
+  const release = await projectionLock(directory, mode);
   if (!release) {
     if (strict) throw new Error("Studio is busy or unavailable. Retry this response when its files are ready.");
     return take(undefined, null);
@@ -33,11 +46,11 @@ export async function withStudioProjection<T>(desk: DeskOptions, take: (source: 
     return take({ namespace, areas: desk.areas.map(a => a.id), threads }, studio);
   } finally { await release(); }
 }
-export function withSyncedBalance<T>(db: Database, desk: DeskOptions, now: number, take: (source: StudioProjection | undefined, studio: StudioView | null) => T, strict = false, readings?: readonly SourceReading[]): Promise<T> {
+export function withSyncedBalance<T>(db: Database, desk: DeskOptions, now: number, take: (source: StudioProjection | undefined, studio: StudioView | null) => T, strict = false, options?: { mode: LockMode; readings?: readonly SourceReading[] }): Promise<T> {
   return withStudioProjection(desk, (source, studio) => {
-    syncBalance(db, desk, now, source, readings);
+    syncBalance(db, desk, now, source, options?.readings);
     return take(source, studio);
-  }, strict);
+  }, strict, options?.mode);
 }
 export function readSyncedMyDay(db: Database, desk: DeskOptions, now: number, strict = false, projection?: BalanceDayProjection) {
   return withSyncedBalance(db, desk, now, source => readMyDay(db, desk, now, source, projection), strict);
@@ -46,7 +59,7 @@ export function readObservedMyDay(db: Database, desk: DeskOptions, now: number, 
   return withSyncedBalance(db, desk, now, async source => {
     const projection = observe ? await observe() : null;
     return readMyDay(db, desk, now, source, projection ?? undefined);
-  }, strict);
+  }, strict, { mode: strict ? "once" : "poll" });
 }
 export function syncStudioBalance(db: Database, desk: DeskOptions, now: number, strict = false): Promise<void> {
   return withSyncedBalance(db, desk, now, () => undefined, strict);
