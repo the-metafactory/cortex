@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.13.0";
+export declare const DESK_API_VERSION = "2.14.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -3286,6 +3286,42 @@ export interface WallSnapshot {
 	operational: WallOperational;
 	strategy: WallStrategy | null;
 }
+export interface StrategyOutcome {
+	id: string;
+	goal: string;
+	title: string;
+	criterion: string;
+	trial: string;
+	provisional: true;
+}
+export interface OutcomeReview {
+	outcome: string;
+	at: number;
+	result: "helped" | "mixed" | "missed";
+	note: string;
+	savedMinutes: number | null;
+	upkeepMinutes: number | null;
+}
+export interface OutcomeRequest {
+	approved: true;
+	expectedVersion: string;
+	action: {
+		kind: "add";
+		outcomes: StrategyOutcome[];
+	} | {
+		kind: "review";
+		review: Omit<OutcomeReview, "at">;
+	};
+}
+export interface OutcomeWorkspace {
+	version: string;
+	outcomes: StrategyOutcome[];
+	reviews: OutcomeReview[];
+	receipt?: {
+		requestId: string;
+		replayed: boolean;
+	};
+}
 export type PlanHorizon = "mission" | "annual" | "quarterly" | "weekly" | "daily" | "live";
 export type PlanDimension = "humanMinutes" | "agentMinutes" | "costMinor" | "attentionMinutes";
 export type PlanMeasure = PlanDimension | "outcomes";
@@ -3446,6 +3482,13 @@ export interface ConversationWrittenResponse {
 }
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
 export interface DeskApiRouteTypes {
+	"GET /api/desk/portfolio/outcomes": {
+		response: OutcomeWorkspace;
+	};
+	"POST /api/desk/portfolio/outcomes": {
+		request: OutcomeRequest;
+		response: OutcomeWorkspace;
+	};
 	"GET /api/desk/portfolio/plan": {
 		response: PortfolioPlanResponse;
 	};
