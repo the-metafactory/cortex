@@ -186,7 +186,7 @@ export const RULING_POLICY_REFUSED = "The ruling explainer's source policy does 
 export const RULING_PENDING = "The issue explanation is being prepared.";
 const RULING_MAX_TOKENS = 2400;
 
-type ExplainedRuling = { kind: "explained"; explanation: RulingExplanation };
+interface ExplainedRuling { kind: "explained"; explanation: RulingExplanation }
 export type RulingExplain = ExplainedRuling | { kind: "unexplained"; line: string };
 type RulingResult = ExplainedRuling | { kind: "unexplained"; line: string; reason: "pending" | "rejected" | "unavailable" };
 
