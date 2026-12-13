@@ -191,7 +191,8 @@ export function missingWorkspace(entry: RangerNeedsYou): boolean {
     .replace(/\.$/, "").replace(/ (?:at \/[\w./-]+|for this task)$/i, "");
   return /^(?:the )?(?:assigned |local |required )?(?:worktree|checkout|working copy) (?:is missing|is absent|not found|does not exist)$/i.test(fact)
     || /^missing (?:worktree|checkout|working copy)$/i.test(fact)
-    || /^(?:there is )?no (?:worktree|git checkout|working copy)(?: (?:found|(?:is )?available))?$/i.test(fact)
+    || /^(?:there is )?no (?:worktree|git checkout|working copy)$/i.test(fact)
+    || /^(?:there is )?no (?:worktree|(?:git )?checkout|working copy) (?:found|(?:is )?available)$/i.test(fact)
     || /^this task has no (?:dedicated |assigned )?(?:worktree|checkout|working copy)(?: in the checkout)?$/i.test(fact);
 }
 

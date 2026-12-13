@@ -96,6 +96,12 @@ describe("GET /api/desk Ranger cards", () => {
 
   it.each([
     "No worktree.",
+    "No checkout found.",
+    "No checkout is available.",
+    "No checkout found at /tmp/example.",
+    "There is no checkout found.",
+    "There is no checkout available.",
+    "There is no checkout found at /tmp/example.",
     "There is no working copy available.",
     "There is no worktree.",
     "resume once: Provision and assign a clean implementation worktree for example/demo — This task has no dedicated worktree in the checkout.",
@@ -148,6 +154,8 @@ describe("GET /api/desk Ranger cards", () => {
 
   it.each([
     "No checkout for this task is required. Choose a format.",
+    "No checkout is available for this payment method. Choose another provider.",
+    "No checkout found. Which storefront should we use?",
     "The worktree was missing. It has been restored. Choose CSV or JSON.",
     "The worktree is missing. Should we create one or cancel?",
     "resume once: choose CSV or JSON — The worktree is missing.",
