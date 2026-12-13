@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { scopedEventId } from "./calendar-identity";
 import { HOST_NAME_RE } from "../../../../common/host-name";
 import { z } from "zod";
 import { runCommand } from "../../common/spawn";
@@ -288,26 +288,20 @@ export function entryProblems(root: string, error: z.ZodError): string[] {
 
 function oneEntryPerOccurrence(events: SourceEvent[]): ReadEvent[] {
   const occurrences = new Map<string, SourceEvent>();
-  const calendars = new Map<string, Set<string>>();
-  const ambiguous = new Set<string>();
+  const ids = new Set<string>();
+  const recurring = new Set<string>();
   for (const event of events) {
-    const calendar = JSON.stringify(event.calendarId ? ["id", event.calendarId] : ["name", event.calendar]);
-    const identity = JSON.stringify([calendar, event.id, Date.parse(event.start)]);
+    const id = scopedEventId(event);
+    const identity = JSON.stringify([id, Date.parse(event.start)]);
     if (occurrences.has(identity)) continue;
-    occurrences.set(identity, event);
-    const previous = calendars.get(event.id);
-    if (previous) {
-      ambiguous.add(event.id);
-      previous.add(calendar);
-    } else calendars.set(event.id, new Set([calendar]));
-  }
-  const ids = new Set(calendars.keys());
-  return Array.from(occurrences, ([identity, event]) => {
-    if (!ambiguous.has(event.id)) return event;
-    let id = `occurrence-${createHash("sha256").update(identity).digest("hex")}`;
-    while (ids.has(id)) id += "-";
+    occurrences.set(identity, { ...event, id });
+    if (ids.has(id)) recurring.add(id);
     ids.add(id);
-    return calendars.get(event.id)?.size === 1 ? { ...event, id, recurringId: event.id } : { ...event, id };
+  }
+  return Array.from(occurrences.values(), event => {
+    if (!recurring.has(event.id)) return event;
+    const id = `${event.id}|${Date.parse(event.start)}`;
+    return { ...event, id, recurringId: event.id };
   });
 }
 

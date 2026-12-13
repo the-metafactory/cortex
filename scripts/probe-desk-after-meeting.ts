@@ -6,12 +6,12 @@ async function probe(): Promise<void> {
   const now = roundAt(16, 16, 10);
   const rig = await openMailRoundRig(now, { mailDigest: undefined, mailInvitations: undefined });
   const start = roundAt(16, 15, 40);
-  const key = `meeting-after:cal:round-source:just-ended@${start}`;
   try {
     rig.setState({ mail: [], events: [roundEvent("just-ended", start, roundAt(16, 16, 5))] });
     await rig.get();
     const read = async () => (await (await fetch(`${rig.baseUrl()}/api/desk`)).json()) as Awaited<ReturnType<typeof rig.get>>;
     const before = await read();
+    const key = `meeting-after:${before.today[0]!.key}@${start}`;
     assert.deepEqual(before.items.filter((item) => item.kind === "meeting-after").map((item) => item.key), [key]);
     console.log(`GET /api/desk: one after-meeting card, ${key}`);
 

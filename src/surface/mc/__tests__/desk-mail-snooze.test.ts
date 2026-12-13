@@ -169,7 +169,8 @@ describe("snoozed mail on the Desk", () => {
     const meeting = { ...event("e1", at(4, 14), at(4, 15)), calendar: "Work", calendarId: "c1" };
     const source = (events: SourceEvent[]) => new SourceCache(async () => JSON.stringify({ capabilities: ["calendar"], calendarCoverage: coverage, items: [mail("m1")], events }));
     const rt: DeskRuntime = { options, ledger: new HandledLedger(), sourceCache: source([meeting]) };
-    expect(await ask(rt, { action: "snooze", key: "mail:m1", until: { kind: "meeting", event: "cal:work-mail:e1" } })).toMatchObject({ ok: true, until: "until “Board call” ends", untilIso: new Date(at(4, 15)).toISOString() });
+    const key = (await composeWith(db, options, rt, NOW)).today[0]!.key;
+    expect(await ask(rt, { action: "snooze", key: "mail:m1", until: { kind: "meeting", event: key } })).toMatchObject({ ok: true, until: "until “Board call” ends", untilIso: new Date(at(4, 15)).toISOString() });
     expect((await composeWith(db, options, { ...rt, sourceCache: source([meeting]) }, at(4, 11))).items.some((i) => i.key === "mail:m1")).toBe(false);
     const back = (await composeWith(db, options, { ...rt, sourceCache: source([]) }, at(4, 12))).items.find((i) => i.key === "mail:m1");
     expect(back?.why.startsWith("Back because “Board call” was cancelled.")).toBe(true);

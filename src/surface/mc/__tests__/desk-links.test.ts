@@ -1,3 +1,4 @@
+import { scopedEventId } from "../desk/sources/calendar-identity";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { handleDeskMail } from "../api/desk-mail";
@@ -6,7 +7,7 @@ import { DEFAULT_SETTINGS, type AppState } from "../../../balance";
 import { HandledLedger } from "../desk/actions";
 import { loadBalanceState, saveBalanceState } from "../desk/balance-store";
 import type { DeskOptions, DeskRuntime } from "../desk/compose";
-import { activeMailLink, linkedMailIds, linkStudioMail, meetingLinks, offDeskIds, readLink } from "../desk/links";
+import { activeMailLink, linkedMailIds, linkStudioMail, linkToMeeting, meetingLinks, offDeskIds, readLink } from "../desk/links";
 import { handleDeskLinks } from "../api/desk-links";
 import { addNote } from "../desk/notes";
 import type { SourceEvent } from "../desk/sources/command";
@@ -149,8 +150,8 @@ describe("a task that is removed", () => {
 describe("link to a meeting", () => {
   const coverage = { from: new Date(at(4, 0)).toISOString(), to: new Date(at(11, 0)).toISOString(), calendars: [{ id: "c1", name: "Work" }], status: "complete", provenance: "test" };
   const meeting = (start = at(4, 14), end = at(4, 15), title = "Board call"): SourceEvent => ({ id: "e1", start: new Date(start).toISOString(), end: new Date(end).toISOString(), title, calendar: "Work", calendarId: "c1" });
-  const withEvents = (items: SourceMail[], events: SourceEvent[]): DeskRuntime => ({ options, ledger: new HandledLedger(), sourceCache: new SourceCache(async () => JSON.stringify({ capabilities: ["calendar"], calendarCoverage: coverage, items, events })) });
-  const EVENT = "cal:work-mail:e1";
+  const withEvents = (items: SourceMail[], events: SourceEvent[], calendarCoverage = coverage): DeskRuntime => ({ options, ledger: new HandledLedger(), sourceCache: new SourceCache(async () => JSON.stringify({ capabilities: ["calendar"], calendarCoverage, items, events })) });
+  const EVENT = `cal:work-mail:${scopedEventId(meeting())}`;
   const link = async (rt: DeskRuntime, body: unknown, now = NOW) => {
     await rt.sourceCache?.read(options.sources, now);
     const res = await handleDeskLinks(new Request("http://localhost/api/desk/links", { method: "POST", body: JSON.stringify(body) }), db, rt, { now: () => now, newId: () => `link-${++ids}` });
@@ -192,6 +193,42 @@ describe("link to a meeting", () => {
     expect(await link(rt, { op: "link", from: { kind: "task", id: "kickoff" } })).toEqual({ status: 400, json: { ok: false, messagePhrase: expect.anything(), error: "A link needs a subject, a meeting and a request id." } });
     expect(await link(rt, { op: "unlink", link: "link-1" })).toEqual({ status: 200, json: { ok: true, messagePhrase: expect.anything(), message: "“Kickoff prep” is no longer linked to “Board call”." } });
     expect((await eventLinks(rt))?.map((l) => l.kind)).toEqual(["note"]);
+  });
+
+  it("keeps historical links with proven calendar ownership and leaves unscoped history untouched", async () => {
+    const event = meeting();
+    const id = `c1|item|${event.start}`;
+    const old = (key: string) => linkToMeeting(db, { kind: "note", key: "note:one", title: "Note", mail: null }, {
+      kind: "meeting", key, title: event.title, at: at(4, 14), end: at(4, 15),
+    }, { origin: "desk", now: NOW, id: key, requestId: key });
+    const scoped = `cal:work-mail:${id}`;
+    const legacy = "cal:work-mail:e1";
+    expect(old(scoped).ok).toBe(true);
+    expect(old(legacy).ok).toBe(true);
+    const events = (await composeWith(db, options, withEvents([], [{ ...event, id }, event]), NOW)).today;
+    expect(events[0]?.key).toBe(scoped);
+    expect(events[0]?.links?.map(link => link.id)).toEqual([scoped]);
+    expect(events[1]?.links).toBeUndefined();
+    expect(readLink(db, legacy)).toMatchObject({ state: "linked", toKey: legacy });
+  });
+
+  it("never assigns a link to another calendar reusing a singleton event id", async () => {
+    const first = withEvents([mail("m1")], [meeting()]);
+    const key = (await composeWith(db, options, first, NOW)).today[0]!.key;
+    expect((await act(first, { action: "attach", key: "mail:m1", requestId: REQUEST, to: { kind: "meeting", event: key } })).status).toBe(200);
+    const other = { ...meeting(), calendarId: "c2" };
+    const refresh = async (events: SourceEvent[]) => {
+      const calendars = events.map(event => ({ id: event.calendarId!, name: event.calendar! }));
+      const view = await composeWith(db, options, withEvents([mail("m1")], events, { ...coverage, calendars }), NOW);
+      expect(view.calendarAvailability?.sources[0]?.kind).toBe("calendar");
+      return view.today;
+    };
+    const replacement = (await refresh([other]))[0]!;
+    expect(replacement.links).toBeUndefined();
+    expect(replacement.key).not.toBe(key);
+    const both = await refresh([other, meeting()]);
+    expect(both.map(event => event.key)).toEqual([replacement.key, key]);
+    expect(both[1]?.links).toHaveLength(1);
   });
 
   it("follows a meeting that moves, keeps the mail after it ends, and returns it when the meeting is cancelled", async () => {
