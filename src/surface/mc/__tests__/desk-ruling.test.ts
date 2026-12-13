@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { handleDeskRuling } from "../api/desk-ruling";
 import { HandledLedger, type RangerRunResult } from "../desk/actions";
 import { composeDesk, type DeskOptions } from "../desk/compose";
-import { agentQuestion, explainRuling, githubRef, readNodeBody, RulingExplainLoop, RulingLedger, somaRepo } from "../desk/ruling";
+import { RULING_MODEL_FAILED, agentQuestion, explainRuling, githubRef, readNodeBody, RulingExplainLoop, RulingLedger, somaRepo } from "../desk/ruling";
 import { fetchGitlabIssue, type GitLabFetchErrorKind } from "../adapters/gitlab/fetch";
 import { GLAB_STATUS_ARGV } from "../adapters/gitlab/hosts";
 import { CommandTimeout, runCommand, type CommandResult } from "../common/spawn";
@@ -296,6 +296,32 @@ describe("a blocked item on the Desk", () => {
     db.close();
   });
 
+  it("distinguishes Ranger rejection from an outage even though both show the manual question", async () => {
+    const db = initDatabase(":memory:");
+    const ranger = rangerState();
+    const entry = ranger.needsYou[0]!;
+    let calls = 0;
+    const loop = new RulingExplainLoop(async () => {
+      if (++calls === 1) throw new Error("Offline");
+      return { explain: false };
+    }, async () => "Choose CSV or JSON.");
+    const read = () => composeDesk(db, DESK, undefined, { now: NOW, fetchImpl: fetchRanger(ranger), rulingExplain: loop });
+    try {
+      await loop.warm([entry]);
+      expect((await read()).sources.find(s => s.id === "ruling-explainer")?.error).toBe(RULING_MODEL_FAILED);
+      await loop.warm([entry]);
+      await loop.warm([entry]);
+      const view = await read();
+      expect(calls).toBe(2);
+      expect(view.sources.some(s => s.id === "ruling-explainer")).toBe(false);
+      const card = view.items.find(item => item.key === KEY);
+      expect(card?.question?.condition).toContain("CSV or JSON");
+      expect(card?.actions[0]?.id).toBe("ranger.rule");
+    } finally {
+      db.close();
+    }
+  });
+
   it("carries the plain explanation once the explainer has answered, and none while it has not", async () => {
     const db = initDatabase(":memory:");
     let release = (): void => {};
@@ -311,6 +337,7 @@ describe("a blocked item on the Desk", () => {
       () => NOW,
     );
     const cold = await composeDesk(db, DESK, undefined, { now: NOW, fetchImpl: fetchRanger(somaState()), rulingExplain: loop });
+    expect(cold.sources.some(source => source.id === "ruling-explainer")).toBe(false);
     expect(cold.items.find((i) => i.key === SOMA_KEY)?.explanation).toBeUndefined();
     release();
     await loop.warm([BLOCKED]);

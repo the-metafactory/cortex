@@ -164,22 +164,108 @@ describe("Vigil escalation explanations and answers", () => {
     expect(explainerSources(unreadable)).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_BODY_UNREADABLE }]);
   });
 
-  it("reports only the first explainer problem across multiple escalation cards", async () => {
+  function twoDecisions() {
     const secondRef = "example/app#13";
     writeVigilSubject(db, { subject_key: `state:escalation:default:${secondRef}`, subject_kind: "state", vocab: "escalation", ref: secondRef, value: "needs-principal", healthy: 0, goal_id: null, producer: "soma", stack: "default", run_kind: null, last_run_id: "run-2", last_ended_at: NOW, last_seen_at: NOW }, NOW);
     const tasks = new Map(TASKS);
     tasks.set(secondRef, { kind: "open", labels: [], node: null, title: "Choose a format", question: "Which format? Keep both exports available.", body: BODY, url: "https://github.com/example/app/issues/13" });
-    const loop = new RulingExplainLoop(async () => ({ ...EXPLANATION, sentence: "Edit /invented/path in example/app." }), async (_repo, id) => id === "12" ? BODY : null);
-    await loop.warm(escalationEntries(await listVigilSubjects(db), tasks));
-    const view = await composeDesk(db, DESK, { enabled: true }, { rulingExplain: loop, now: NOW, waitingTasks: { read: async () => tasks } });
+    return tasks;
+  }
+
+  const mixedView = async (tasks: Map<string, WaitingTask>, loop: RulingExplainLoop) => {
+    const escalationRulings = new EscalationRulings(DESK.somaBin!, async argv => node(true, "open", argv[3]));
+    await escalationRulings.warm([...tasks.keys()]);
+    return composeDesk(db, DESK, { enabled: true }, { escalationRulings, rulingExplain: loop, now: NOW, waitingTasks: { read: async () => tasks } });
+  };
+
+  const ungrounded = { ...EXPLANATION, sentence: "Edit /invented/path in example/app." };
+
+  it.each(["declined", "ungrounded"])("keeps the %s explanation local and the other decision usable", async reason => {
+    const tasks = twoDecisions();
+    const refusal = reason === "declined" ? { explain: false } : ungrounded;
+    const loop = new RulingExplainLoop(async prompt => JSON.parse(prompt).node === "13" ? EXPLANATION : refusal, async () => BODY);
+    const both = escalationEntries(await listVigilSubjects(db), tasks);
+    await loop.warm(both);
+    const view = await mixedView(tasks, loop);
+    expect(explainerSources(view)).toEqual([]);
+    expect(view.items.find(item => item.key !== KEY)?.explanation).toEqual(EXPLANATION);
+    const manual = view.items.find(item => item.key === KEY)!;
+    expect(manual.explanation).toBeUndefined();
+    expect(manual.detail.summary).toContain("CSV or JSON?");
+    expect(manual.detail.links[0]?.url).toBe("https://github.com/example/app/issues/12");
+    expect(manual.actions[0]).toMatchObject({ id: "ranger.rule", wired: true });
+    expect(JSON.stringify(view)).not.toContain("/invented/path");
+  });
+
+  it.each(["pending", "rejected"])("keeps unreadable bodies visible behind a %s explanation", async first => {
+    const tasks = twoDecisions();
+    const loop = new RulingExplainLoop(async () => ungrounded, async (_repo, id) => id === "12" ? BODY : null);
+    const both = escalationEntries(await listVigilSubjects(db), tasks);
+    await loop.warm(both.filter(entry => first !== "pending" || entry.nodeId === "13"));
+    const view = await mixedView(tasks, loop);
     expect(view.items).toHaveLength(2);
-    expect(explainerSources(view)).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_NOT_GROUNDED }]);
+    expect(explainerSources(view)).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_BODY_UNREADABLE }]);
     for (const card of view.items) {
       for (const problem of [RULING_NOT_GROUNDED, RULING_BODY_UNREADABLE]) {
         expect(card.why).not.toContain(problem);
         expect(card.detail.summary).not.toContain(problem);
       }
     }
+  });
+
+  it("rechecks the body without repeating rejected inference, including through an outage", async () => {
+    const current = await entries();
+    let now = NOW;
+    let body: string | null = BODY;
+    let reads = 0;
+    let calls = 0;
+    const loop = new RulingExplainLoop(async () => { calls++; return { explain: false }; }, async () => { reads++; return body; }, () => now);
+    const poll = async () => {
+      now += 121_000;
+      await loop.read(current);
+      await Bun.sleep(0);
+    };
+    await loop.warm(current);
+    for (let i = 0; i < 4; i++) await poll();
+    expect(calls).toBe(1);
+    expect(reads).toBe(5);
+    body = null;
+    await poll();
+    expect(explainerSources(await compose(async () => node(), loop))[0]?.error).toBe(RULING_BODY_UNREADABLE);
+    body = "  " + BODY + "\n";
+    await poll();
+    expect(explainerSources(await compose(async () => node(), loop))).toEqual([]);
+    expect(calls).toBe(1);
+    body = BODY + " The decision is now due.";
+    await poll();
+    expect(calls).toBe(2);
+    const changed = [{ ...current[0]!, title: "Decide which export to build first" }];
+    await loop.read(changed);
+    await Bun.sleep(0);
+    expect(calls).toBe(3);
+  });
+
+  it("retries only the unavailable model call in a mixed batch", async () => {
+    const tasks = twoDecisions();
+    const both = escalationEntries(await listVigilSubjects(db), tasks);
+    const calls: string[] = [];
+    let now = NOW;
+    const loop = new RulingExplainLoop(async prompt => {
+      const { node: id } = JSON.parse(prompt) as { node: string };
+      calls.push(id);
+      if (id === "12") return ungrounded;
+      if (now === NOW) throw new Error("Unavailable");
+      return EXPLANATION;
+    }, async () => BODY, () => now);
+    await loop.warm(both);
+    expect(explainerSources(await mixedView(tasks, loop))[0]?.error).toBe(RULING_MODEL_FAILED);
+    now += 121_000;
+    await loop.read(both);
+    await Bun.sleep(0);
+    const recovered = await mixedView(tasks, loop);
+    expect(explainerSources(recovered)).toEqual([]);
+    expect(recovered.items.find(item => item.key !== KEY)?.explanation).toEqual(EXPLANATION);
+    expect(calls.sort()).toEqual(["12", "13", "13"]);
   });
 
   it("only links the issue when the node is untyped, closed or unreadable", async () => {

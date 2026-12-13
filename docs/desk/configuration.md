@@ -48,6 +48,8 @@ The Mission Control views stay reachable at `/mc/` and `/mc/<asset>` while this 
 
 `ranger.bin`, `ranger.config`, and `soma.bin` accept a leading `~`. Rulings on Ranger items need both Ranger actions and `soma.bin`. Vigil escalation rulings use Soma directly for an open typed graph node.
 
+When the ruling explainer declines a question or its answer fails the grounding checks, the card keeps the original question for manual review. While that decision stays listed, the Desk rechecks the issue body on the first poll after two minutes. It asks the model again only if the body or decision context changes. This check uses an in-memory hash and resets on restart. A pending or rejected answer does not mark the explainer unavailable. Failures to read the issue or reach the model remain visible and eligible for retry.
+
 Each `areas` entry has required nonempty `id` and `label` strings. Its optional fields are `color` (default `""`), `repos` and `goals` (string arrays, default `[]`), and `policy` (`local` or `cloud`, default `cloud`). Repository and goal lists associate Cortex items with an area. A source's `area` associates all its entries with that area. Studio uses the policy to choose where a thread may be processed.
 
 `studio.dir` is a required nonempty directory path when Studio is configured. `studio.maxActive` defaults to 5 and accepts integers from 1 to 20. Optional `studio.yesFilter` contains 1 to 12 nonempty questions, each at most 200 characters after trimming. Without it, Studio asks "Is this mine to do?", "Does it fit my capacity?", and "What will I stop doing for it?" before a new commitment. See [Desk Studio: thread files](../desk-studio.md).
