@@ -231,7 +231,18 @@ export interface DeferredItem {
   until: string;
 }
 
+export type DayOffEntry =
+  | { kind: "task"; id: string; title: string; inPlan: boolean; reason: "pinned" | "urgent" | "deadline" | "personal" | "routine" | "unclassified" }
+  | { kind: "item"; key: string; reason: "urgent" | "stale" | "unclassified" };
+
+export interface DayOffOrder {
+  date: string;
+  primary: DayOffEntry[];
+  setAside: DayOffEntry[];
+}
+
 export interface DeskView {
+  dayOff?: DayOffOrder;
   timeZone: string;
   snoozeTimes: SnoozeTimes;
   calendarAvailability?: CalendarAvailability;

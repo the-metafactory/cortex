@@ -42,6 +42,7 @@ export interface RangerMapNode {
   kind?: string;
   url?: string;
   approvalVersion?: string;
+  staleForVersion?: string;
   approvable?: boolean;
 }
 

@@ -52,6 +52,39 @@ Each `areas` entry has required nonempty `id` and `label` strings. Its optional 
 
 `studio.dir` is a required nonempty directory path when Studio is configured. `studio.maxActive` defaults to 5 and accepts integers from 1 to 20. Optional `studio.yesFilter` contains 1 to 12 nonempty questions, each at most 200 characters after trimming. Without it, Studio asks "Is this mine to do?", "Does it fit my capacity?", and "What will I stop doing for it?" before a new commitment. See [Desk Studio: thread files](../desk-studio.md).
 
+### Day-off order
+
+Desk API 2.15 adds an optional `dayOff` field to `GET /api/desk`. Set `mc.desk.myDay.dayOff` to use it. This synthetic example uses Monday through Friday as working days, with an extra day off and one working Saturday.
+
+```yaml
+mc:
+  desk:
+    myDay:
+      dayOff:
+        workingDays: [1, 2, 3, 4, 5]
+        overrides:
+          "2030-01-01": "off"
+          "2030-01-05": "work"
+        areas:
+          office: routine
+          home: personal
+        tasks:
+          task-27: deadline
+          task-42: urgent
+          task-61: personal
+```
+
+Weekday numbers start at Sunday (0) and end at Saturday (6). A local date override wins. Workdays, closed days and stacks without this setting omit `dayOff`. The order lasts through the current Desk date only. Each read uses the stack's time zone.
+
+Use the exact `areas[].id` from the Desk response, such as `office` for Balance's `area:office`. For individual tasks use the exact leaf ID from `myDay.outline`. Task labels override area labels. Areas accept `personal` and `routine`. Tasks also accept `urgent` and `deadline`. An urgent task takes priority immediately. A deadline needs both the explicit label and a due date today or earlier. An ordinary due date, a title or an old timestamp cannot establish urgency.
+
+- `dayOff.primary` lists the manual selection first, then urgent items, deadlines, personal commitments and unclassified entries. Keep source warnings visible and preserve existing interruption delivery.
+- `dayOff.setAside` lists routine work and stale prompts. Clients can reveal these entries in one step. Show all keeps both lists and any entries outside this projection. Neither operation writes a deferral.
+- Match task entries by `id` and cards by `key` within their respective kinds. Each entry supplies a `reason`. A task with `inPlan: false` is for inspection. The read can show an urgent task, a current deadline, a personal commitment scheduled today or due routine work outside office hours or the plan cap. The saved plan and available actions stay unchanged.
+- A Ranger decision or grilling can move aside only when its source supplies an `approvalVersion` of 64 lowercase hexadecimal digits and a matching `staleForVersion`. Available prompts stay in the primary list when the evidence is missing or has changed, a reference repeats or Ranger reports a refresh error. If the HTTP request fails, the snapshot can omit Ranger prompts entirely. The `sources` entry for Ranger then reports `ok: false`. Show the source warning even when no prompts appear.
+
+Check a local build with `bun run test src/surface/mc/desk/__tests__/day-off.test.ts`. The fixture requests the Desk over loopback with an in-memory database and a synthetic source.
+
 ### Optional built-ins: Ranger and Soma
 
 Ranger and Soma are built-in integrations that a stack can leave out. The table uses YAML keys; names in parentheses are their programmatic `DeskOptions` fields. `rangerCli` holds `bin` and the optional `config` path. Do not put `rangerUrl`, `rangerCli` or the top-level `somaBin` in YAML.
