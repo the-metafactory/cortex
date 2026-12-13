@@ -10,16 +10,22 @@ import type { MutationGuardContext } from "./mutation-guard";
 import { readStrategicSource } from "./wall-catalog";
 import { approvedPortfolioRequest } from "./portfolio-projects";
 
+export async function editablePortfolio(db: Database, principal: string, desk: DeskOptions) {
+  const [catalog, projects] = await Promise.all([wallCatalog(db, principal, desk), readStrategicSource(desk)]);
+  if (catalog.error) return null;
+  const portfolio = portfolioFrom(projects, catalog, true);
+  return portfolio.editor ? { portfolio, catalog } : null;
+}
+
 export async function handleDiscovery(req: Request, guard: MutationGuardContext, db: Database, options?: DeskOptions) {
   const approved = await approvedPortfolioRequest(req, guard, discoveryRequest, options);
   if (approved instanceof Response) return approved;
   const { principal, desk, edit, requestId } = approved;
   const unavailable = () => fail(503, "Discovery unavailable. Reload before retrying.");
   try {
-    const [catalog, projects] = await Promise.all([wallCatalog(db, principal, desk), readStrategicSource(desk)]);
-    if (catalog.error) return unavailable();
-    const portfolio = portfolioFrom(projects, catalog, true);
-    if (!portfolio.editor) return unavailable();
+    const source = await editablePortfolio(db, principal, desk);
+    if (!source) return unavailable();
+    const { portfolio, catalog } = source;
     const result = await submitDiscovery(db, { principal, desk, projects: portfolio.projects, health: healthContext(req, portfolio.projects, catalog) }, edit, requestId, Date.now());
     if (!("error" in result)) return reply(200, result);
     switch (result.error) {

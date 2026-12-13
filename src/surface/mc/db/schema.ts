@@ -114,6 +114,9 @@ export const TABLE_NAMES = [
   "wall_observations",
   "wall_metric_grants",
   "wall_catalog",
+  "desk_portfolio_plans",
+  "desk_portfolio_plan_receipts",
+  "desk_portfolio_plan_observations",
   "desk_portfolio_discovery",
   "desk_portfolio_observations",
   "desk_portfolio_health",
@@ -224,6 +227,19 @@ export const SCHEMA_SQL: string[] = [
   ...SWEEP_SQL,
   ...TRUST_SQL,
   ...DISCOVERY_SQL,
+  "CREATE TABLE IF NOT EXISTS desk_portfolio_plans(scope TEXT PRIMARY KEY, body TEXT NOT NULL)",
+  `CREATE TABLE IF NOT EXISTS desk_portfolio_plan_receipts (
+    sequence INTEGER PRIMARY KEY, scope TEXT NOT NULL, request_id TEXT NOT NULL, operation TEXT NOT NULL,
+    kind TEXT NOT NULL, subject TEXT NOT NULL, at INTEGER NOT NULL, UNIQUE(scope, request_id)
+  )`,
+  "CREATE INDEX IF NOT EXISTS desk_plan_history ON desk_portfolio_plan_receipts(scope, sequence)",
+  `CREATE TABLE IF NOT EXISTS desk_portfolio_plan_observations (
+    scope TEXT NOT NULL, id TEXT NOT NULL, work_id TEXT NOT NULL, at INTEGER NOT NULL,
+    attention INTEGER, body TEXT NOT NULL, PRIMARY KEY(scope, id)
+  ) WITHOUT ROWID`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS desk_plan_attention ON desk_portfolio_plan_observations(scope, work_id, at)
+    WHERE attention IS NOT NULL`,
+  "CREATE INDEX IF NOT EXISTS desk_plan_events ON desk_portfolio_plan_observations(scope, at)",
   ...GRAPH_REPOSITORY_SQL,
   ...GRAPH_WRITER_SQL,
   ...MAIL_VECTORS_SQL,

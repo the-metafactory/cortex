@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.11.0";
+export declare const DESK_API_VERSION = "2.12.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -3252,6 +3252,133 @@ export interface WallSnapshot {
 	operational: WallOperational;
 	strategy: WallStrategy | null;
 }
+export type PlanHorizon = "mission" | "annual" | "quarterly" | "weekly" | "daily" | "live";
+export type PlanDimension = "humanMinutes" | "agentMinutes" | "costMinor" | "attentionMinutes";
+export type PlanMeasure = PlanDimension | "outcomes";
+export interface Limit {
+	soft: number;
+	hard: number;
+}
+export interface Interval {
+	startAt: number;
+	endAt: number;
+}
+export interface PlanAllocation {
+	projectId: string;
+	areaId: string | null;
+	measure: PlanMeasure;
+	targetBps: number;
+	driftBps: number;
+	limits: Record<PlanDimension, Limit>;
+}
+export interface PlanPeriod extends Interval {
+	id: string;
+	parent: string | null;
+	horizon: PlanHorizon;
+	reviewAt: number;
+	allocations: PlanAllocation[];
+	protected: Interval[];
+}
+export interface PortfolioPlan {
+	version: 1;
+	policyId: string;
+	currency: string;
+	periods: PlanPeriod[];
+}
+export interface PlanObservation {
+	id: string;
+	workId: string;
+	at: number;
+	currency: string;
+	humanMinutes?: number;
+	agentMinutes?: number;
+	costMinor?: number;
+	attentionMinutes?: number;
+	outcomes?: number;
+}
+export type PortfolioPlanRequest = {
+	expectedVersion: string;
+	action: {
+		kind: "compare";
+		plan: PortfolioPlan;
+	};
+} | {
+	expectedVersion: string;
+	approved: true;
+	action: {
+		kind: "approve";
+		plan: PortfolioPlan;
+	} | {
+		kind: "observe";
+		observation: PlanObservation;
+	};
+};
+export interface PlanActual {
+	periodId: string;
+	projectId: string;
+	actualBps: number | null;
+	targetBps: number;
+	driftBps: number | null;
+	driftAlert: boolean | null;
+	used: Record<PlanMeasure, number | null>;
+	pressures: Record<PlanDimension, "unknown" | "within" | "soft" | "hard">;
+}
+export interface PlanHandoff {
+	version: 1;
+	policyId: string;
+	periodId: string;
+	projectId: string;
+	measure: PlanMeasure;
+	targetBps: number;
+	actualBps: number | null;
+	protectedTime: boolean;
+	budgets: Record<PlanDimension, Limit & {
+		used: number | null;
+	}>;
+}
+export interface PlanExport {
+	version: 1;
+	observedAt: number;
+	expiresAt: number;
+	currency: string;
+	entries: (Interval & {
+		priority: boolean;
+		workIds: string[];
+		preview: PlanHandoff;
+		approvalId: string;
+	})[];
+}
+export interface PlanAssessment {
+	rows: PlanActual[];
+	periods: {
+		periodId: string;
+		active: boolean;
+		reviewDue: boolean;
+		protectedTime: boolean;
+		totals: Record<PlanMeasure, number | null>;
+	}[];
+}
+export interface PortfolioPlanResponse {
+	version: string;
+	approved: PortfolioPlan | null;
+	scenario: PortfolioPlan | null;
+	actuals: PlanAssessment | null;
+	comparison: PlanAssessment | null;
+	balance: AreaReview[] | null;
+	approvals: {
+		requestId: string;
+		at: number;
+		kind: "approve" | "observe";
+		subject: string;
+	}[];
+	receipt?: {
+		requestId: string;
+		at: number;
+		replayed: boolean;
+	};
+	handoff: PlanExport | null;
+	enforcement: false;
+}
 declare const BODY: unique symbol;
 /** A `Response` that carries the JSON body type it was built from, so a handler that declares it as its return type cannot send another shape. */
 export interface TypedResponse<Body> extends Response {
@@ -3285,6 +3412,13 @@ export interface ConversationWrittenResponse {
 }
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
 export interface DeskApiRouteTypes {
+	"GET /api/desk/portfolio/plan": {
+		response: PortfolioPlanResponse;
+	};
+	"POST /api/desk/portfolio/plan": {
+		request: PortfolioPlanRequest;
+		response: PortfolioPlanResponse;
+	};
 	"POST /api/desk/portfolio/discovery": {
 		request: PortfolioDiscoveryRequest;
 		response: PortfolioDiscoveryResponse;

@@ -1,5 +1,5 @@
 {
-  "version": "2.11.0",
+  "version": "2.12.0",
   "routes": [
     "DELETE /api/conversations/grants/{grantId}",
     "DELETE /api/desk/corrections",
@@ -43,6 +43,7 @@
     "GET /api/desk/my-day",
     "GET /api/desk/outline/history",
     "GET /api/desk/placement",
+    "GET /api/desk/portfolio/plan",
     "GET /api/desk/routine-display",
     "GET /api/desk/routine-editor",
     "GET /api/desk/routine-history",
@@ -115,6 +116,7 @@
     "POST /api/desk/outline/ask",
     "POST /api/desk/plan",
     "POST /api/desk/portfolio/discovery",
+    "POST /api/desk/portfolio/plan",
     "POST /api/desk/portfolio/projects",
     "POST /api/desk/routine-capability",
     "POST /api/desk/routine-display",
