@@ -4,7 +4,8 @@ import { runCommand } from "../../common/spawn";
 import { DAY_MS } from "../time";
 import { junkIdentity } from "./mail-identity";
 import { CalendarCoverageSchema, EventAvailabilitySchema, SourceCapabilitiesSchema, type CalendarCoverage, type SourceCapabilities } from "../calendar-contract";
-import { scopedEventId } from "./calendar-identity";
+import type { Database } from "bun:sqlite";
+import { occurrence, rememberSeries, scopedEventId } from "./calendar-identity";
 
 /**
  * The Desk source contract (cortex#2772): a source is a command, run without a shell, that prints one
@@ -298,11 +299,7 @@ function oneEntryPerOccurrence(events: SourceEvent[]): ReadEvent[] {
     if (ids.has(id)) recurring.add(id);
     ids.add(id);
   }
-  return Array.from(occurrences.values(), event => {
-    if (!recurring.has(event.id)) return event;
-    const id = `${event.id}|${Date.parse(event.start)}`;
-    return { ...event, id, recurringId: event.id };
-  });
+  return Array.from(occurrences.values(), event => recurring.has(event.id) ? occurrence(event) : event);
 }
 
 export const SourceOutputSchema = z.looseObject({ events: z.unknown().optional(), items: z.unknown().optional() });
@@ -397,6 +394,16 @@ export class SourceCache {
     private readonly onReading?: (prev: SourceReading | undefined, next: SourceReading) => unknown,
   ) {}
 
+  private calendarDb?: Database;
+
+  withCalendarHistory(db: Database): this {
+    if (this.calendarDb === db) return this;
+    if (this.calendarDb) throw new Error("Cannot share a Desk source cache across databases.");
+    for (const reading of this.readings.values()) reading.events = rememberSeries(db, reading.id, reading.events);
+    this.calendarDb = db;
+    return this;
+  }
+
   cached(): SourceReading[] {
     return [...this.readings.values()];
   }
@@ -416,6 +423,7 @@ export class SourceCache {
     const next = this.run(source.command, source.timeoutSeconds * 1000)
       .then((stdout): SourceResult => {
         const parsed = parseSourceOutput(stdout, now);
+        if (this.calendarDb) parsed.events = rememberSeries(this.calendarDb, source.id, parsed.events);
         return { ...parsed, error: parsed.todos?.length && !source.area ? TODO_AREA_MISSING : null };
       })
       .catch((err: unknown): SourceResult => ({ events: cached?.events ?? [], mail: cached?.mail ?? [], sent: cached?.sent ?? [], junk: recentJunk(cached?.junk ?? [], now), dropped: 0, problems: [], ...(cached?.capabilities ? { capabilities: cached.capabilities } : {}), error: err instanceof Error ? err.message : String(err) }))

@@ -237,7 +237,10 @@ export function linkToMeeting(db: Database, subject: LinkSubject, target: LinkTa
   const replayed = replayOf(db, input.requestId, subject.key, input.now);
   if (replayed) return replayed;
   const alreadyLinked = refuse(409, `This is already linked to ${quoted(target.title)}.`);
-  if (linksToMeeting(db, target.key, target.at).some(row => row.fromKind === subject.kind && row.fromKey === subject.key)) return alreadyLinked;
+  const alternate = target.at === undefined ? null : alternateOccurrenceKey(target.key, target.at) ?? null;
+  const existing = db.query(`SELECT 1 FROM desk_links WHERE state = 'linked' AND from_kind = ? AND from_key = ? AND to_kind = 'meeting'
+    AND (to_key = ? OR (to_key = ? AND to_at = ?)) LIMIT 1`).get(subject.kind, subject.key, target.key, alternate, target.at ?? null);
+  if (existing) return alreadyLinked;
   insertLink(db, subject, target, input);
   return receiptOf(db, input, () => alreadyLinked);
 }

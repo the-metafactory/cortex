@@ -54,6 +54,18 @@ describe("Desk calendar occurrences", () => {
     expect(desk.today.map(entry => entry.at)).toEqual([Date.parse(at(60)), Date.parse(at(120))]);
   });
 
+  it("remembers recurrence only for the source and calendar that reported siblings", async () => {
+    const first = event({});
+    const last = event({ start: at(120), end: at(150) });
+    const other = event({ calendarId: "other" });
+    const original = await shown([first, other], [first]);
+    const both = await shown([first, last]);
+    const final = await shown([last, { ...other, start: last.start, end: last.end }], [last]);
+    expect(final.today).toEqual([both.today[1]!, ...original.today.slice(1)]);
+    expect(final.intervals).toEqual(final.today);
+    expect(db.query("SELECT * FROM desk_calendar_series").all()).toEqual([{ digest: expect.stringMatching(/^[a-zA-Z0-9_-]{43}$/) }]);
+  });
+
   it("keeps one provider id in two calendars", async () => {
     const desk = await compose([event({ calendarId: "first" }), event({ calendarId: "second" })]);
     expect(desk.today.map(entry => entry.calendarId)).toEqual(["first", "second"]);

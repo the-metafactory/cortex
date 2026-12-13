@@ -241,7 +241,7 @@ export async function composeDesk(
         (err: unknown) => ({ state: null, error: err instanceof Error ? err.message : String(err) }),
       )
     : Promise.resolve(null);
-  const commandRead = (deps.sourceCache ?? new SourceCache()).read(desk.sources, now);
+  const commandRead = (deps.sourceCache ?? new SourceCache()).withCalendarHistory(db).read(desk.sources, now);
   const statusRead = deps.goalStatuses?.read(desk.goals?.somaBin ?? "", now) ?? Promise.resolve(new Map<string, string>());
   const [vigilSubjects, rangerResult, sourceReadings, goalStatuses, routines] = await Promise.all([vigilRead, rangerRead, commandRead, statusRead, routineRead]);
 

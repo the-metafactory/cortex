@@ -256,6 +256,17 @@ describe("link to a meeting", () => {
     expect(linksToMeeting(db, view.today[1]!.key, at(4, 16))).toHaveLength(0);
   });
 
+  it("rejects a duplicate pair at its original start while allowing a different sibling", async () => {
+    const add = (key: string, hour: number, id: string) => linkToMeeting(db, { kind: "note", key: "note:one", title: "Note", mail: null }, {
+      kind: "meeting", key, title: "Planning", at: at(4, hour), end: at(4, hour + 1),
+    }, { origin: "desk", now: NOW, id, requestId: id });
+    expect(add(EVENT, 14, "original").ok).toBe(true);
+    const view = await composeWith(db, options, withEvents([], [meeting(), meeting(at(4, 16), at(4, 17))]), NOW);
+    expect(add(view.today[0]!.key, 14, "duplicate")).toMatchObject({ ok: false, status: 409 });
+    expect(add(view.today[1]!.key, 16, "sibling").ok).toBe(true);
+    expect(add(view.today[1]!.key, 16, "same")).toMatchObject({ ok: false, status: 409 });
+  });
+
   it("never assigns a link to another calendar reusing a singleton event id", async () => {
     const first = withEvents([mail("m1")], [meeting()]);
     const key = (await composeWith(db, options, first, NOW)).today[0]!.key;
