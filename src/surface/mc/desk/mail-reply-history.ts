@@ -117,8 +117,8 @@ export function rememberLaterReplies(db: Database, reading: SourceReading, previ
   db.transaction(() => {
     db.query("DELETE FROM desk_mail_superseded WHERE observed_at < ?").run(reading.readAt - KEEP_MS);
     if (!index.directAt.size) return;
-    const rows = db.query<{ id: string; account: string; message_id: string; received_at: string; state: string }, [string, string]>(
-      "SELECT id, account, message_id, received_at, state FROM desk_mail_handoffs WHERE source_id = ? AND account IS NOT NULL AND state IN ('working', 'ready', 'failed') AND error IS NOT ?",
+    const rows = db.query<{ id: string; account: string; message_id: string; received_at: string }, [string, string]>(
+      "SELECT id, account, message_id, received_at FROM desk_mail_handoffs WHERE source_id = ? AND account IS NOT NULL AND state IN ('working', 'ready', 'failed') AND error IS NOT ?",
     ).all(reading.id, STALE_TARGET);
     for (const row of rows) {
       const identity = key(row.account, row.message_id);
@@ -138,7 +138,7 @@ export function rememberLaterReplies(db: Database, reading: SourceReading, previ
     for (const row of rows) {
       const identity = key(row.account, row.message_id);
       const direct = laterThan(index.directAt.get(identity), row.received_at);
-      if (!direct && (row.state === "failed" || !laterThan(index.indirect.get(identity), row.received_at))) continue;
+      if (!direct && !laterThan(index.indirect.get(identity), row.received_at)) continue;
       db.query("UPDATE desk_mail_handoffs SET error = ? WHERE id = ?").run(direct ? STALE_TARGET : INDIRECT_REPLY, row.id);
     }
   })();

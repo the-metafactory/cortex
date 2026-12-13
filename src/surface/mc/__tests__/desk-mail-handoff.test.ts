@@ -178,6 +178,8 @@ describe("Hand a mail to Ivy", () => {
 
 const reviewed = (body = "Reviewed reply") => act({ action: "draft", key: "assistant:hand-req-0001", body });
 const sent = { kind: "sent", id: "sent@example.org", from: { address: "me@example.org" }, to: [{ address: "ada@example.org" }], subject: "Re: Engines w1", sentAt: "2026-11-02T08:20:00Z", account: "work", inReplyTo: "<w1>" };
+const middle = mail("between@example.org", { from: { address: "second@example.net" }, receivedAt: "2026-11-02T08:15:00Z", headers: { inReplyTo: "<w1>" } });
+const indirectReply = [middle, { ...sent, inReplyTo: middle.id, to: [middle.from] }];
 const olderSent = { ...sent, id: "older@example.org", sentAt: "2026-11-02T08:59:59+01:00" };
 const followUp = mail("next@example.org", { subject: "Changed subject", receivedAt: "2026-11-02T08:45:00Z", headers: { inReplyTo: "<sent@example.org>" } });
 
@@ -288,8 +290,7 @@ describe("Reply target history", () => {
   });
 
   it.each(["listed", "absent", "absent during generation"])("holds only the existing draft across an indirect Sent reply with original %s", async listing => {
-    const middle = mail("between@example.org", { from: { address: "second@example.net" }, receivedAt: "2026-11-02T08:15:00Z", headers: { inReplyTo: "<w1>" } });
-    const evidence = [...(listing === "listed" ? [mail("w1")] : []), middle, { ...sent, inReplyTo: middle.id, to: [middle.from] }];
+    const evidence = listing === "listed" ? [mail("w1"), ...indirectReply] : indirectReply;
     if (listing === "absent during generation") {
       const answer = owner;
       owner = job => { owner = answer; items.work = evidence; return answer(job); };
@@ -493,21 +494,32 @@ describe("Reply target history", () => {
     expect(writes("draft-cmd")).toEqual([]);
   });
 
-  it("keeps a superseded failure discardable while its original is listed", async () => {
+  it.each(["direct", "indirect"])("keeps a failure discardable and blocks retry after the %s reply rolls off", async kind => {
+    const answer = owner;
     owner = () => Promise.reject(new Error("Offline"));
     await hand("mail:w1");
     await settle();
-    items.work = [mail("w1"), sent];
+    expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", error: "Offline" });
+    owner = answer;
+    items.work = kind === "direct" ? [mail("w1"), sent] : indirectReply;
     await runtime.sourceCache?.read(options.sources, NOW, true);
+    items.work = [mail("w1")];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect((await act({ action: "assistant.retry", key: "assistant:hand-req-0001" })).status).toBe(409);
+    expect((await hand("mail:w1", "hand-req-0002")).status).toBe(409);
+    expect(jobs).toEqual([]);
     const cards = await compose();
     const result = cards.find(card => card.kind === "mail-handoff");
     expect(result?.handoff?.state).toBe("failed");
     expect(result?.actions.map(action => action.id)).toEqual(["assistant.discard"]);
-    expect(result?.why).toContain("later");
+    expect(result?.why).toContain(kind === "direct" ? "later" : "may be related");
     expect(offered(cards.find(card => card.key === "mail:w1"))).not.toContain("assistant.retry");
     expect((await act({ action: "assistant.discard", key: result?.key })).status).toBe(200);
     expect(readHandoff(db, "hand-req-0001")?.state).toBe("discarded");
     expect(writes("draft-cmd")).toEqual([]);
+    expect((await hand("mail:w1", "hand-req-0003")).status).toBe(kind === "direct" ? 409 : 200);
+    await settle();
+    expect(jobs).toHaveLength(kind === "direct" ? 0 : 1);
   });
 
   it("does not restore reply actions when a deferred mail wakes urgently", async () => {
