@@ -505,9 +505,20 @@ describe("Ivy's answer", () => {
     }
   });
 
+  it("treats the only line after a greeting as the answer", () => {
+    for (const greeting of ["", "Hi Anne,\n", "Hello, Anne!\r\n \r\n", "Guten Tag Anne\n"]) {
+      for (const answer of ["Absolutely.", "Certainly.", "Wednesday", "Paris"]) {
+        const reply = greeting + answer;
+        const body = { findings: ["x"], reply };
+        expect(readHandoffAnswer(JSON.stringify({ ...body, sign: false }))).toEqual(body);
+        expect(readHandoffAnswer(JSON.stringify({ ...body, sign: true }), "Anne-Lise")?.reply).toBe(`${reply}\n\nAnne-Lise`);
+      }
+    }
+  });
+
   it("refuses a separate trailing name even without a closing", () => {
     for (const sign of [true, false]) {
-      for (const reply of ["Yes.\nAnne", "Yes.\n\nAnne", "Yes.\r\n \r\nAnne-Lise", "Yes.\n\nAnne de Lune", "Yes.\nAnne.", "Yes.\nA.", "Yes.\nA.L.", "Yes.\nA. L.", "Yes.\nA.-L. Lune"]) {
+      for (const reply of ["Yes.\nAnne", "Hi Anne,\nYes.\nAnne.", "Yes.\n\nAnne", "Yes.\r\n \r\nAnne-Lise", "Yes.\n\nAnne de Lune", "Yes.\nAnne.", "Yes.\nA.", "Yes.\nA.L.", "Yes.\nA. L.", "Yes.\nA.-L. Lune"]) {
         const raw = JSON.stringify({ findings: ["x"], reply, sign });
         expect(readHandoffAnswer(raw, "Anne-Lise")).toBeNull();
         expect(readHandoffAnswer(raw)).toBeNull();

@@ -326,16 +326,18 @@ const AnswerSchema = z.object({
   reply: z.string().trim().min(1).max(MAX_REPLY_CHARS),
 });
 
+const greetingLine = /^(?:hi|hey|hello|dear|good (?:morning|afternoon|evening)|hallo|liebe[rn]?|guten (?:tag|morgen|abend)|grüezi)(?:,?\s+[\p{L}\p{M}’'. -]+)?[!,:]?$/iu;
 const closingLine = /^(?:best(?: wishes| regards)?|(?:kind |warm )?regards|sincerely|cheers|thanks|thank you|(?:mit freundlichen |freundliche |viele |liebe |beste |herzliche )?grü(?:ss|ß)en?|lg|vg|mfg)$/iu;
 const acknowledgement = /^(?:yes|no|ok(?:ay)?|confirmed|understood|agreed|noted|received|done|great|perfect|sure|ja|nein|danke|einverstanden|bestätigt|verstanden|erledigt)$/iu;
 const namePart = /^\p{Lu}[\p{L}\p{M}’'.-]*$/u;
 const nameParticle = /^(?:de|du|der|van|von)$/u;
 
 function hasEmbeddedSignature(reply: string): boolean {
-  const lines = reply.split(/[\r\n\u2028\u2029]+/u);
-  const last = lines.at(-1)?.trim() ?? "";
+  const lines = reply.split(/[\r\n\u2028\u2029]+/u).map((line) => line.trim()).filter(Boolean);
+  const last = lines.at(-1) ?? "";
   const comma = last.indexOf(",");
-  if (comma < 0 && lines.length === 1) return false;
+  const answerStart = greetingLine.test(lines[0] ?? "") ? 1 : 0;
+  if (comma < 0 && lines.length <= answerStart + 1) return false;
   if (comma >= 0 && !closingLine.test(last.slice(0, comma).trim())) return false;
   const candidate = last.slice(comma + 1).trim().replace(/\.$/u, "");
   if (acknowledgement.test(candidate) || closingLine.test(candidate)) return false;
