@@ -66,8 +66,12 @@ function calendarReview(args: { now: number; week: MirrorWeek; events: MirrorCal
 }
 export function weeklyBalance(now: number, desk: DeskOptions, state: AppState | null) {
   const week = mirrorWeek(now);
-  const configured = new Set(desk.areas.map(a => `area:${a.id}`));
-  const scoped = state ? { ...state, outline: { ...state.outline, children: state.outline.children.filter(a => configured.has(a.id)) } } : null;
+  const labels = new Map(desk.areas.map(area => [`area:${area.id}`, area.label]));
+  const children = state?.outline.children.flatMap(area => {
+    const title = labels.get(area.id);
+    return title === undefined ? [] : [{ ...area, title }];
+  }) ?? [];
+  const scoped = state ? { ...state, outline: { ...state.outline, children } } : null;
   const events = scoped?.log.filter(e => e.date >= week.from && e.date <= localDay(now)) ?? [];
   const balance = scoped ? completionReview(scoped, events, localDay(now).slice(0, 7)) : null;
   return { week, scoped, events, balance };

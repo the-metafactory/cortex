@@ -6,6 +6,22 @@ import { DESK_DISCOVERY_PATH, DESK_PORTFOLIO_PLAN_PATH } from "../../../../desk-
 import type { PortfolioDiscoveryResponse, PortfolioPlan, PortfolioPlanResponse, WallCatalog } from "../../../../desk-api";
 import { catalogFixture, seedDiscoveryTask } from "./wall-catalog";
 
+export async function enablePlanning(fixture: Awaited<ReturnType<typeof catalogFixture>>) {
+  const project = "P1";
+  const projects = [{ id: project, title: "Demo", lifecycle: "active", parent: null, contributesTo: [],
+    addGoals: [], excludeGoals: [], effectiveGoals: [] }];
+  await writeFile(fixture.home + "/snapshot", JSON.stringify({ version: 1, projects, status: "ready", revision: "d".repeat(64) }));
+  await writeFile(fixture.somaBin, `#!/bin/sh
+case "$2" in
+catalog) cat "$5/response";;
+project-edit) cat "$5/snapshot";;
+*) exit 2;;
+esac
+`);
+  fixture.restart(undefined, fixture.home, true);
+  return project;
+}
+
 export async function exercisePortfolioPlan() {
   const fixture = await catalogFixture();
   try {
@@ -20,18 +36,7 @@ export async function exercisePortfolioPlan() {
       return await res.json() as PortfolioPlanResponse;
     };
     assert.equal((await call()).status, 403);
-    const project = "P1";
-    const projects = [{ id: project, title: "Demo", lifecycle: "active", parent: null, contributesTo: [],
-      addGoals: [], excludeGoals: [], effectiveGoals: [] }];
-    await writeFile(fixture.home + "/snapshot", JSON.stringify({ version: 1, projects, status: "ready", revision: "d".repeat(64) }));
-    await writeFile(fixture.somaBin, `#!/bin/sh
-case "$2" in
-catalog) cat "$5/response";;
-project-edit) cat "$5/snapshot";;
-*) exit 2;;
-esac
-`);
-    fixture.restart(undefined, fixture.home, true);
+    const project = await enablePlanning(fixture);
     seedDiscoveryTask(fixture.database());
     const catalog = await fixture.request(undefined, { "X-Desk-Portfolio": "1", "X-Desk-Discovery": "1" });
     const { portfolio } = await catalog.json() as WallCatalog;
