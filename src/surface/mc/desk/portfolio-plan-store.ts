@@ -9,7 +9,7 @@ import { discoveryHash } from "./portfolio-discovery";
 import { discoveryView, portfolioScope } from "./portfolio-discovery-store";
 import { orderedProjects } from "./portfolio-progress";
 import { revision } from "./portfolio-reader";
-import { evaluatePlan, planHandoff, planObservation, planRequest, portfolioPlan } from "./portfolio-plan";
+import { evaluatePlan, latestAttention, planHandoff, planObservation, planRequest, portfolioPlan } from "./portfolio-plan";
 
 type Projects = NonNullable<WallCatalog["portfolio"]>["projects"];
 interface Context { desk: DeskOptions; principal: string; projects: Projects }
@@ -19,9 +19,8 @@ const approval = z.strictObject({
   operation: revision, subject: z.string().min(1).max(128),
 });
 const stored = z.strictObject({
-  plan: portfolioPlan.nullable(), membership: revision.nullable(),
+  plan: portfolioPlan.nullable(), approvalId: identity.nullable(), membership: revision.nullable(),
   assignments: z.array(z.tuple([revision, z.array(z.string())])),
-  approvals: z.array(approval).max(1024), observations: z.array(planObservation).max(1024),
 });
 interface Input { edit: PortfolioPlanRequest; requestId: string }
 interface Rejection { error: "conflict" | "invalid" }
@@ -56,7 +55,30 @@ function membership(projects: Projects, work: PortfolioWork[] | null) {
 
 function loadState(db: Database, scope: string) {
   const raw = db.query<{ body: string }, [string]>("SELECT body FROM desk_portfolio_plans WHERE scope = ?").get(scope);
-  return stored.parse(raw ? JSON.parse(raw.body) : { plan: null, membership: null, approvals: [], observations: [], assignments: [] });
+  return stored.parse(raw ? JSON.parse(raw.body) : { plan: null, approvalId: null, membership: null, assignments: [] });
+}
+
+type Approval = z.infer<typeof approval>;
+const receipts = "SELECT request_id AS requestId, kind, operation, at, subject FROM desk_portfolio_plan_receipts WHERE scope = ?";
+
+function history(db: Database, scope: string, replay?: Approval) {
+  const recent = db.query<Approval, [string]>(receipts + " ORDER BY sequence DESC LIMIT 1024").all(scope)
+    .map(row => approval.parse(row)).reverse();
+  if (replay && !recent.some(row => row.requestId === replay.requestId)) {
+    recent[0] = replay;
+  }
+  return recent.map(({ kind, requestId, at, subject }) => ({ kind, requestId, at, subject }));
+}
+
+function observations(db: Database, scope: string, at: number, start?: number) {
+  const previous = db.query<{ body: string }, [string, number]>(
+    `SELECT body, MAX(at) FROM desk_portfolio_plan_observations
+     WHERE scope = ? AND attention IS NOT NULL AND at <= ? GROUP BY work_id`,
+  ).all(scope, start === undefined ? at : Math.min(at, start - 1));
+  const events = start === undefined ? [] : db.query<{ body: string }, [string, number, number]>(
+    "SELECT body FROM desk_portfolio_plan_observations WHERE scope = ? AND at BETWEEN ? AND ?",
+  ).all(scope, start, at);
+  return [...previous, ...events].map(row => planObservation.parse(JSON.parse(row.body)));
 }
 
 function current(db: Database, context: Context, at: number) {
@@ -70,41 +92,46 @@ function current(db: Database, context: Context, at: number) {
   const valid = (plan: PortfolioPlan) => plan.periods.every(item => item.allocations.every(row =>
     projects.has(row.projectId) && (row.areaId === null || areas.has(row.areaId))));
   const complete = work !== null && discovery.sources.every(source => source.status === "ready");
-  return { scope, state, members, balance, binding, valid, complete, source: discovery.version };
+  return { db, scope, state, members, balance, binding, valid, complete, source: discovery.version };
 }
 
 type Current = ReturnType<typeof current>;
 
-function version({ state, source, balance }: Current) {
-  return discoveryHash([stored.parse(state), source, balance]);
+function version({ db, scope, state, source, balance }: Current) {
+  const latest = db.query<Approval, [string]>(receipts + " ORDER BY sequence DESC LIMIT 1").get(scope);
+  return discoveryHash([stored.parse(state), latest, source, balance]);
 }
 
-function view(context: Current, at: number, scenario: PortfolioPlan | null = null): PortfolioPlanResponse {
-  const { state, members, balance, complete, binding, valid } = context;
+function view(context: Current, at: number, scenario: PortfolioPlan | null = null, replay?: Approval): PortfolioPlanResponse {
+  const { db, scope, state, members, balance, complete, binding, valid } = context;
   const approved = state.plan && valid(state.plan) ? state.plan : null;
-  const actuals = approved ? evaluatePlan(approved, members, state.observations, at) : null;
-  const comparison = scenario ? evaluatePlan(scenario, members, state.observations, at) : null;
-  const active = state.approvals.findLast(row => row.kind === "approve");
-  const handoff = complete && binding === state.membership && approved && active && actuals
-    ? planHandoff(approved, actuals, members, active.requestId, at) : null;
-  const approvals = state.approvals.map(({ kind, requestId, at, subject }) => ({ kind, requestId, at, subject }));
+  const periods = [...(approved?.periods ?? []), ...(scenario?.periods ?? [])].filter(row => row.startAt <= at);
+  const through = Math.min(at, Math.max(...periods.map(row => row.endAt)) - 1);
+  const events = periods.length ? observations(db, scope, through, Math.min(...periods.map(row => row.startAt))) : [];
+  const actuals = approved ? evaluatePlan(approved, members, events, at) : null;
+  const comparison = scenario ? evaluatePlan(scenario, members, events, at) : null;
+  const handoff = complete && binding === state.membership && approved && state.approvalId && actuals
+    ? planHandoff(approved, actuals, members, state.approvalId, at) : null;
+  const approvals = history(db, scope, replay);
   return { version: version(context), approved, scenario, actuals, comparison, balance, approvals, handoff, enforcement: false };
 }
 
 function record(context: Current, input: Input, at: number, operation: string): Rejection | undefined {
-  const { state, members, binding } = context;
+  const { db, scope, state, members, binding } = context;
   const { edit: { action }, requestId } = input;
-  if (action.kind === "compare" || state.approvals.length >= 1024) return { error: "invalid" };
+  if (action.kind === "compare") return { error: "invalid" };
   if (action.kind === "observe") {
     const event = action.observation;
     if (!members.has(event.workId) || event.at > at) return { error: "invalid" };
-    if (state.observations.some(row => row.id === event.id ||
-        (row.workId === event.workId && row.at === event.at && row.attentionMinutes !== undefined && event.attentionMinutes !== undefined))) {
-      return { error: "conflict" };
-    }
-    state.observations.push(event);
+    const inserted = db.run(
+      `INSERT INTO desk_portfolio_plan_observations(scope, id, work_id, at, attention, body)
+       VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      [scope, event.id, event.workId, event.at, event.attentionMinutes ?? null, JSON.stringify(event)],
+    );
+    if (!inserted.changes) return { error: "conflict" };
   } else {
     state.plan = action.plan;
+    state.approvalId = requestId;
     state.membership = binding;
     const targets = new Set(action.plan.periods.flatMap(period => period.allocations.map(row => row.projectId)));
     state.assignments = [];
@@ -112,9 +139,13 @@ function record(context: Current, input: Input, at: number, operation: string): 
       const selected = [...projects].filter(project => targets.has(project));
       if (selected.length) state.assignments.push([id, selected]);
     }
+    const body = JSON.stringify(stored.parse(state));
+    if (Buffer.byteLength(body) > 1_048_576) return { error: "invalid" };
+    db.run("INSERT INTO desk_portfolio_plans(scope, body) VALUES (?, ?) ON CONFLICT(scope) DO UPDATE SET body=excluded.body", [scope, body]);
   }
-  state.approvals.push({ kind: action.kind, operation, requestId, at,
-    subject: action.kind === "approve" ? action.plan.policyId : action.observation.id });
+  const subject = action.kind === "approve" ? action.plan.policyId : action.observation.id;
+  db.run("INSERT INTO desk_portfolio_plan_receipts(scope, kind, operation, request_id, at, subject) VALUES (?, ?, ?, ?, ?, ?)",
+    [scope, action.kind, operation, requestId, at, subject]);
 }
 
 export function portfolioPlanning(db: Database, context: Context, at: number, input?: Input) {
@@ -125,11 +156,11 @@ export function portfolioPlanning(db: Database, context: Context, at: number, in
     if (!input) return view(snapshot, at);
     const { edit, requestId } = input;
     const operation = discoveryHash(edit);
-    const { state, scope, valid } = snapshot;
-    const prior = state.approvals.find(entry => entry.requestId === requestId);
+    const { scope, valid } = snapshot;
+    const prior = db.query<Approval, [string, string]>(receipts + " AND request_id = ?").get(scope, requestId);
     if (prior) {
       if (prior.operation !== operation) return { error: "conflict" };
-      return { ...view(snapshot, at), receipt: { requestId, at: prior.at, replayed: true } };
+      return { ...view(snapshot, at, null, approval.parse(prior)), receipt: { requestId, at: prior.at, replayed: true } };
     }
     if (version(snapshot) !== edit.expectedVersion) return { error: "conflict" };
     const { action } = edit;
@@ -137,31 +168,24 @@ export function portfolioPlanning(db: Database, context: Context, at: number, in
     if (action.kind === "compare") return view(snapshot, at, action.plan);
     const error = record(snapshot, input, at, operation);
     if (error) return error;
-    const result = view(snapshot, at);
-    const body = JSON.stringify(stored.parse(state));
-    if (Buffer.byteLength(body) > 1_048_576) return { error: "invalid" };
-    db.run("INSERT INTO desk_portfolio_plans(scope, body) VALUES (?, ?) ON CONFLICT(scope) DO UPDATE SET body=excluded.body", [scope, body]);
-    return { ...result, receipt: { requestId, at, replayed: false } };
+    return { ...view(snapshot, at), receipt: { requestId, at, replayed: false } };
   });
   return input && input.edit.action.kind !== "compare" ? transaction.immediate() : transaction.deferred();
 }
 
 export function releasedPlanAttention(db: Database, context: Context, at: number) {
-  const state = context.desk.projectEdits ? loadState(db, portfolioScope(context)) : null;
+  const scope = context.desk.projectEdits ? portfolioScope(context) : null;
+  const state = scope ? loadState(db, scope) : null;
   const current = new Set(state?.plan?.periods.filter(period => period.startAt <= at && at < period.endAt)
     .flatMap(period => period.allocations.map(row => row.projectId)));
   const approved = new Map(state?.assignments);
-  const debt = new Map<string, { at: number; minutes: number }>();
-  for (const event of state?.observations ?? []) {
-    if (event.at > at || event.attentionMinutes === undefined || (debt.get(event.workId)?.at ?? -1) >= event.at) continue;
-    debt.set(event.workId, { at: event.at, minutes: event.attentionMinutes });
-  }
+  const debt = latestAttention(scope && current.size ? observations(db, scope, at) : [], at);
   return (projectId: string, ids: ReadonlySet<string>): number | null => {
     if (!current.has(projectId)) return null;
     let total: number | null = null;
     for (const id of ids) {
       const item = debt.get(id);
-      if (item && approved.get(id)?.includes(projectId)) total = (total ?? 0) + item.minutes;
+      if (item?.attentionMinutes !== undefined && approved.get(id)?.includes(projectId)) total = (total ?? 0) + item.attentionMinutes;
     }
     return Number.isSafeInteger(total) ? total : null;
   };

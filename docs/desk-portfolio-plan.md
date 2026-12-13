@@ -24,10 +24,15 @@ Unmeasured dimensions, mixed currency totals and shares with no denominator
 stay unknown. Drift is actual minus target. Alerts apply beyond the configured
 absolute deviation. Budget thresholds are inclusive.
 
-Only the approved plan can produce a private Ranger handoff. Incomplete
+Only the approved plan can produce a private Ranger handoff. Each entry
+names the measure used for its target and observed shares. Incomplete
 discovery or changed project membership suppresses export. The most specific
 active period sets priority for each project. All applicable limits and
 protected windows remain in effect in the preview. The snapshot expires
 within one minute or at the next window boundary. Approval never enables
-scheduling, spends funds, or writes policy. Run `bun scripts/probe-portfolio-plan.ts`
+scheduling, spends funds, or writes policy. Use `bun scripts/probe-portfolio-plan.ts`
 for a disposable local HTTP example.
+
+The workspace shows the latest 1,024 receipts. Replaying an older request
+uses one visible slot. Earlier receipts, approval identity and observation
+evidence remain available for replay and comparison.

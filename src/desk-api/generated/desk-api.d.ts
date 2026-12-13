@@ -3328,6 +3328,7 @@ export interface PlanHandoff {
 	policyId: string;
 	periodId: string;
 	projectId: string;
+	measure: PlanMeasure;
 	targetBps: number;
 	actualBps: number | null;
 	protectedTime: boolean;

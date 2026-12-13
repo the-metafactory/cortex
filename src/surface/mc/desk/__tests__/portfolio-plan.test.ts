@@ -67,3 +67,15 @@ test("handoff keeps ancestor limits, selects one priority per project and expire
 });
 
 test("Desk compares without writes and binds approval and observation to versioned private work", exercisePortfolioPlan);
+
+test("handoff identifies each target measure and preserves ordered shared work across periods", () => {
+  const mixed = { ...plan, periods: plan.periods.map(period => structuredClone(period)) };
+  mixed.periods[0]!.allocations[0]!.measure = "outcomes";
+  mixed.periods[1]!.allocations[0]!.measure = "costMinor";
+  const reversed = new Map([...work].reverse());
+  const result = planHandoff(mixed, evaluatePlan(mixed, reversed, [entry], 100), reversed, "approval", 100);
+  expect(result?.entries.filter(row => row.preview.projectId === "P1").map(row => row.preview.measure))
+    .toEqual(["outcomes", "costMinor"]);
+  expect(result?.entries.filter(row => row.preview.projectId === "P2").map(row => row.workIds))
+    .toEqual([["a", "b"], ["a", "b"]]);
+});

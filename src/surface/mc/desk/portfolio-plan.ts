@@ -87,19 +87,25 @@ function usage(events: PlanObservation[], currency: string) {
   return { ...dimensionMap(sum), outcomes: sum("outcomes") };
 }
 
-function readings(period: PlanPeriod, measurements: PlanObservation[], now: number) {
-  const events: PlanObservation[] = [];
+export function latestAttention(measurements: PlanObservation[], now: number, endAt = Infinity) {
   const debt = new Map<string, PlanObservation>();
   for (const event of measurements) {
-    if (event.at > now || event.at >= period.endAt) continue;
-    const { attentionMinutes, ...other } = event;
-    if (event.at >= period.startAt) events.push(other);
+    if (event.at > now || event.at >= endAt) continue;
+    const { attentionMinutes } = event;
     if (attentionMinutes === undefined) continue;
     const prior = debt.get(event.workId);
     if (prior?.at === event.at && prior.attentionMinutes !== attentionMinutes) throw new Error("Ambiguous attention reading");
     if (!prior || event.at > prior.at) debt.set(event.workId, { id: event.id, workId: event.workId, at: event.at, currency: event.currency, attentionMinutes });
   }
-  if (now >= period.startAt) events.push(...debt.values());
+  return debt;
+}
+
+function readings(period: PlanPeriod, measurements: PlanObservation[], now: number) {
+  const events: PlanObservation[] = [];
+  for (const { attentionMinutes: _debt, ...event } of measurements) {
+    if (event.at >= period.startAt && event.at <= now && event.at < period.endAt) events.push(event);
+  }
+  if (now >= period.startAt) events.push(...latestAttention(measurements, now, period.endAt).values());
   return events;
 }
 
@@ -152,6 +158,15 @@ export function planHandoff(plan: PortfolioPlan, facts: Assessment, work: Member
   const expiresAt = Math.min(now + 60_000, ...boundaries);
   const entries: PlanExport["entries"] = [];
   const priority = new Set<string>();
+  const byProject = new Map<string, string[]>();
+  for (const [id, memberships] of work) {
+    for (const project of memberships) {
+      const ids = byProject.get(project) ?? [];
+      ids.push(id);
+      byProject.set(project, ids);
+    }
+  }
+  for (const ids of byProject.values()) ids.sort();
   const levels = plan.periods.filter(item => active(item, now)).sort((a, b) => rank(b.horizon) - rank(a.horizon));
   for (const item of levels) {
     const current = facts.periods.find(row => row.periodId === item.id);
@@ -159,12 +174,12 @@ export function planHandoff(plan: PortfolioPlan, facts: Assessment, work: Member
     for (const allocation of item.allocations) {
       const { projectId, targetBps, limits } = allocation;
       const row = facts.rows.find(candidate => candidate.periodId === item.id && candidate.projectId === projectId);
-      const workIds = [...work].filter(([, projects]) => projects.has(projectId)).map(([id]) => id).sort();
-      if (!row || !workIds.length) continue;
+      const workIds = byProject.get(projectId);
+      if (!row || !workIds?.length) continue;
       const budgets = dimensionMap(key => ({ ...limits[key], used: row.used[key] }));
       entries.push({
         priority: !priority.has(projectId), startAt: now, endAt: expiresAt, workIds, approvalId,
-        preview: { version: 1, policyId: plan.policyId, periodId: item.id, projectId, targetBps, actualBps: row.actualBps,
+        preview: { version: 1, policyId: plan.policyId, periodId: item.id, projectId, measure: allocation.measure, targetBps, actualBps: row.actualBps,
           protectedTime: current.protectedTime, budgets },
       });
       priority.add(projectId);
