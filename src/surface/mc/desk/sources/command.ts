@@ -1,10 +1,10 @@
-import { scopedEventId } from "./calendar-identity";
 import { HOST_NAME_RE } from "../../../../common/host-name";
 import { z } from "zod";
 import { runCommand } from "../../common/spawn";
 import { DAY_MS } from "../time";
 import { junkIdentity } from "./mail-identity";
 import { CalendarCoverageSchema, EventAvailabilitySchema, SourceCapabilitiesSchema, type CalendarCoverage, type SourceCapabilities } from "../calendar-contract";
+import { scopedEventId } from "./calendar-identity";
 
 /**
  * The Desk source contract (cortex#2772): a source is a command, run without a shell, that prints one
