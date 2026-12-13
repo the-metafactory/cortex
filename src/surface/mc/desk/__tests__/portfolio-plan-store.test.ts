@@ -6,7 +6,7 @@ import { discoveryView, submitDiscovery } from "../portfolio-discovery-store";
 import { portfolioPlanning, releasedPlanAttention } from "../portfolio-plan-store";
 
 const context: Parameters<typeof portfolioPlanning>[1] = {
-  principal: "operator", desk: { enabled: true, projectEdits: true, catalogHome: "/test/plans", displayName: "",
+  principal: "sample", desk: { enabled: true, projectEdits: true, catalogHome: "/test/plans", displayName: "",
     topN: 5, rangerUrl: "", areas: [{ id: "demo", label: "Demo", color: "blue", repos: [], goals: [] }], sources: [] },
   projects: [{ id: "P1", title: "Draft", lifecycle: "active", parent: null, contributesTo: [],
     addGoals: [], excludeGoals: [], effectiveGoals: [] }],
