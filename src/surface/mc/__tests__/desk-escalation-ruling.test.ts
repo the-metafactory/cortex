@@ -245,6 +245,73 @@ describe("Vigil escalation explanations and answers", () => {
     expect(calls).toBe(3);
   });
 
+  it.each(["body", "model", "failure"])("forgets a removed decision despite a late %s result", async stage => {
+    const current = await entries();
+    const pending = Promise.withResolvers<void>();
+    let reads = 0;
+    let calls = 0;
+    const loop = new RulingExplainLoop(async () => {
+      calls++;
+      await pending.promise;
+      return { explain: false };
+    }, async () => {
+      if (++reads === 1 && stage !== "model") {
+        await pending.promise;
+        if (stage === "failure") throw new Error("Stale read");
+      }
+      return BODY;
+    }, () => NOW, () => undefined);
+    const old = loop.warm(current);
+    await Bun.sleep(0);
+    await loop.read([]);
+    pending.resolve();
+    await old;
+    expect(calls).toBe(stage === "model" ? 1 : 0);
+    const returning = await loop.read(current);
+    expect(returning.get(KEY)).toMatchObject({ kind: "unexplained", reason: "pending" });
+    await Bun.sleep(0);
+    expect(reads).toBe(2);
+    expect(calls).toBe(stage === "model" ? 2 : 1);
+  });
+
+  it.each(["changed", "re-added"])("keeps a newer %s refresh running when an old one finishes", async change => {
+    const current = await entries();
+    const next = change === "changed" ? [{ ...current[0]!, title: "New question" }] : current;
+    const oldAnswer = Promise.withResolvers<unknown>();
+    const newAnswer = Promise.withResolvers<unknown>();
+    let calls = 0;
+    const loop = new RulingExplainLoop(() => ++calls === 1 ? oldAnswer.promise : newAnswer.promise, async () => BODY);
+    const old = loop.warm(current);
+    await Bun.sleep(0);
+    if (change === "re-added") await loop.read([]);
+    const fresh = loop.warm(next);
+    await Bun.sleep(0);
+    expect(calls).toBe(2);
+    oldAnswer.resolve(ungrounded);
+    await old;
+    expect((await loop.read(next)).get(KEY)).toMatchObject({ reason: "pending" });
+    const joined = loop.warm(next);
+    newAnswer.resolve(EXPLANATION);
+    await Promise.all([fresh, joined]);
+    expect(calls).toBe(2);
+    expect((await loop.explain(next)).get(KEY)).toEqual(EXPLANATION);
+  });
+
+  it("does not replace a new explanation with an obsolete failure", async () => {
+    const current = await entries();
+    const pending = Promise.withResolvers<string>();
+    let reads = 0;
+    const loop = new RulingExplainLoop(async () => EXPLANATION, async () => ++reads === 1 ? pending.promise : BODY, () => NOW, () => undefined);
+    const old = loop.warm(current);
+    await loop.read([]);
+    await loop.read(current);
+    await Bun.sleep(0);
+    pending.reject(new Error("Offline"));
+    await old;
+    expect((await loop.explain(current)).get(KEY)).toEqual(EXPLANATION);
+    expect(reads).toBe(2);
+  });
+
   it("retries only the unavailable model call in a mixed batch", async () => {
     const tasks = twoDecisions();
     const both = escalationEntries(await listVigilSubjects(db), tasks);

@@ -282,7 +282,6 @@ async function evaluateRuling(entry: RulingEntry, body: string, explainer: Rulin
   return readExplanation(answer, entry, body) ?? rejected();
 }
 
-/** One blocked node's plain explanation, or the fallback line; never a fact the inputs do not carry. */
 export async function explainRuling(entry: RulingEntry, nodeBody: string | null, explainer: RulingExplainer | null): Promise<RulingExplain> {
   const result = await evaluateRuling(entry, nodeBody?.trim() ?? "", explainer);
   return result.kind === "explained" ? result : { kind: "unexplained", line: entry.itemKey ? result.line : RULING_FALLBACK };
@@ -328,11 +327,10 @@ const EXPLAIN_RETRY_MS = 2 * 60_000;
 const EXPLAIN_CONCURRENCY = 4;
 const explainable = (entry: RulingEntry): boolean => entry.itemKey !== undefined || isBlocked(entry);
 
-interface Explained {
-  at: number;
+interface DecisionExplanation {
   stamp: string;
-  rejectedBody?: string;
-  result: RulingResult;
+  known?: { at: number; result: RulingResult; rejectedBody?: string };
+  running?: Promise<void>;
 }
 
 /**
@@ -341,8 +339,7 @@ interface Explained {
  * served while it refreshes.
  */
 export class RulingExplainLoop {
-  private readonly cache = new Map<string, Explained>();
-  private readonly running = new Map<string, Promise<RulingResult>>();
+  private readonly cache = new Map<string, DecisionExplanation>();
   private active = 0;
   private readonly pending: (() => void)[] = [];
 
@@ -364,53 +361,56 @@ export class RulingExplainLoop {
     for (const key of this.cache.keys()) if (!live.has(key)) this.cache.delete(key);
     const out = new Map<string, RulingResult>();
     for (const entry of blocked) {
-      const known = this.lookup(entry, now);
-      out.set(nodeKey(entry), known.result);
-      if (known.refresh) void this.refresh(entry, now);
+      const decision = this.decisionFor(entry);
+      const known = decision.known;
+      out.set(nodeKey(entry), known?.result ?? { kind: "unexplained", line: RULING_PENDING, reason: "pending" });
+      if (!known || now - known.at >= (known.result.kind === "explained" ? EXPLAIN_REFRESH_MS : EXPLAIN_RETRY_MS)) {
+        void this.refresh(entry, decision, now);
+      }
     }
     return Promise.resolve(out);
   }
 
   async warm(entries: RulingEntry[]): Promise<void> {
     const now = this.clock();
-    await Promise.all(entries.filter(explainable).map((entry) => this.refresh(entry, now)));
+    await Promise.all(entries.filter(explainable).map(entry => this.refresh(entry, this.decisionFor(entry), now)));
   }
 
-  private lookup(entry: RulingEntry, now: number): { result: RulingResult; refresh: boolean } {
-    const hit = this.cache.get(nodeKey(entry));
-    if (hit?.stamp !== entryStamp(entry)) return { result: { kind: "unexplained", line: RULING_PENDING, reason: "pending" }, refresh: true };
-    const age = now - hit.at;
-    return { result: hit.result, refresh: age >= (hit.result.kind === "explained" ? EXPLAIN_REFRESH_MS : EXPLAIN_RETRY_MS) };
-  }
-
-  private refresh(entry: RulingEntry, at: number): Promise<RulingResult> {
+  private decisionFor(entry: RulingEntry): DecisionExplanation {
     const key = nodeKey(entry);
-    const running = this.running.get(key);
-    if (running) return running;
-    const job = this.compute(entry, key, entryStamp(entry), at);
-    this.running.set(key, job);
-    return job;
+    const stamp = entryStamp(entry);
+    const current = this.cache.get(key);
+    if (current?.stamp === stamp) return current;
+    const decision = { stamp };
+    this.cache.set(key, decision);
+    return decision;
   }
 
-  private async compute(entry: RulingEntry, key: string, stamp: string, at: number): Promise<RulingResult> {
+  private refresh(entry: RulingEntry, decision: DecisionExplanation, at: number): Promise<void> {
+    decision.running ??= this.compute(entry, decision, at).finally(() => { decision.running = undefined; });
+    return decision.running;
+  }
+
+  private async compute(entry: RulingEntry, decision: DecisionExplanation, at: number): Promise<void> {
+    const key = nodeKey(entry);
+    const current = () => this.cache.get(key) === decision;
     if (this.active >= EXPLAIN_CONCURRENCY) await new Promise<void>(resolve => this.pending.push(resolve));
     else this.active++;
-    const previous = this.cache.get(key);
-    const rejectedBody = previous?.stamp === stamp ? previous.rejectedBody : undefined;
+    const rejectedBody = decision.known?.rejectedBody;
     try {
+      if (!current()) return;
       const body = (await this.readBody(entry.repo, entry.nodeId))?.trim() ?? "";
+      if (!current()) return;
       const hash = createHash("sha256").update(body).digest("hex");
       const result = hash === rejectedBody ? rejected() : await evaluateRuling(entry, body, this.explainer);
+      if (!current()) return;
       const remember = result.kind === "explained" ? undefined : result.reason === "rejected" ? hash : rejectedBody;
-      this.cache.set(key, { at, stamp, result, rejectedBody: remember });
-      return result;
+      decision.known = { at, result, rejectedBody: remember };
     } catch (err) {
+      if (!current()) return;
       this.log(`desk: ruling explainer failed for ${key}: ${err instanceof Error ? err.message : String(err)}`);
-      const result = unavailable(RULING_BODY_UNREADABLE);
-      this.cache.set(key, { at, stamp, result, rejectedBody });
-      return result;
+      decision.known = { at, result: unavailable(RULING_BODY_UNREADABLE), rejectedBody };
     } finally {
-      this.running.delete(key);
       const next = this.pending.shift();
       if (next) next();
       else this.active--;
