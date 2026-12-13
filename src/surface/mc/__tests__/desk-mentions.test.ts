@@ -95,9 +95,12 @@ describe("GET /api/desk Ranger cards", () => {
   });
 
   it.each([
+    "No worktree.",
+    "There is no working copy available.",
+    "There is no worktree.",
     "resume once: Provision and assign a clean implementation worktree for example/demo — This task has no dedicated worktree in the checkout.",
     "resume once: Provision a dedicated implementation branch and worktree in example/demo — No working copy is available.",
-  ])("explains a missing workspace with a provisioning request: %s", async detail => {
+  ])("explains a missing workspace: %s", async detail => {
     reportProvisioning(detail);
     const [card] = (await read()).items;
     expect(card?.why).toContain("working copy");
@@ -111,6 +114,7 @@ describe("GET /api/desk Ranger cards", () => {
     "Provision a dedicated worktree",
     "Provision and assign the worker a dedicated project worktree with matching branch",
     "Provision a clean worktree in example/demo for task 7 or choose a different plan",
+    "Provision and assign the worker a clean worktree for example/demo on a dedicated branch, then decide which changes to keep",
   ])("keeps the issue question and ruling alongside workspace context: %s", async condition => {
     const detail = `resume once: ${condition} — Which branch should we use?`;
     reportProvisioning(detail);
@@ -125,6 +129,21 @@ describe("GET /api/desk Ranger cards", () => {
     expect(card?.detail.summary).toContain(detail);
     expect(card?.question?.condition).toBe(condition);
     expect(requests).toEqual(["GET /api/state"]);
+  });
+
+  it.each([
+    "Provision a payment gateway for checkout",
+    "Provision a backup of the working copy of the contract for the editor",
+    "Provision checkout for the store after choosing the payment provider",
+  ])("keeps unrelated provisioning decisions free of workspace advice: %s", async condition => {
+    const detail = `resume once: ${condition} — Which provider should we use?`;
+    reportProvisioning(detail);
+    const [card] = (await read()).items;
+    expect(card?.why).not.toContain("working copy");
+    expect(card?.suggestion).not.toContain("working copy");
+    expect(card?.actions[0]?.id).toBe("ranger.rule");
+    expect(card?.question).toEqual({ condition, reason: "Which provider should we use?" });
+    expect(card?.detail.summary).toContain(detail);
   });
 
   it.each([

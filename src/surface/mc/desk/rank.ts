@@ -165,7 +165,7 @@ function rulingAction(n: RangerNeedsYou, url: string | undefined, rulingActions:
 
 function workspaceContext(card: DeskItem, original: DeskItem, task?: WaitingTask, entry?: RangerNeedsYou): DeskItem {
   const condition = original.question?.condition;
-  if (!entry || entry.queued || !condition || !/^provision\s/i.test(condition) || !/\b(?:worktree|checkout|working copy)\b/i.test(condition)) return card;
+  if (!entry || entry.queued || !condition || !/^provision\s/i.test(condition) || !/\bworktree\b/i.test(condition)) return card;
   const issue = task?.kind === "open" ? task.question : null;
   const why = ["Check whether the worker has a working copy of the project.", issue].filter(Boolean).join(" ");
   return {
@@ -191,7 +191,7 @@ export function missingWorkspace(entry: RangerNeedsYou): boolean {
     .replace(/\.$/, "").replace(/ (?:at \/[\w./-]+|for this task)$/i, "");
   return /^(?:the )?(?:assigned |local |required )?(?:worktree|checkout|working copy) (?:is missing|is absent|not found|does not exist)$/i.test(fact)
     || /^missing (?:worktree|checkout|working copy)$/i.test(fact)
-    || /^no (?:worktree|checkout|working copy) (?:found|(?:is )?available)$/i.test(fact)
+    || /^(?:there is )?no (?:worktree|git checkout|working copy)(?: (?:found|(?:is )?available))?$/i.test(fact)
     || /^this task has no (?:dedicated |assigned )?(?:worktree|checkout|working copy)(?: in the checkout)?$/i.test(fact);
 }
 
