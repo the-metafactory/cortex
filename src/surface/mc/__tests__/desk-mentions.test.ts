@@ -43,6 +43,20 @@ describe("GET /api/desk Ranger cards", () => {
     return await response.json() as DeskView;
   };
 
+  function enableRulings() {
+    if (!runtime.options) throw new Error("Expected Desk options");
+    runtime.options.rangerCli = { bin: "unused", config: "" };
+    runtime.options.somaBin = "unused";
+  }
+
+  function reportProvisioning(detail: string) {
+    enableRulings();
+    state.needsYou = [{
+      key: "example/demo#9", repo: "example/demo", nodeId: "1", title: "Build",
+      status: "blocked", actions: { resume: true }, reason: { class: "blocked", detail },
+    }];
+  }
+
   it("distinguishes missing setup from a decision without running any action", async () => {
     const detail = "resume once: restore the directory — Blocked: the assigned worktree is missing at /tmp/example.";
     const url = "https://example.test/issues/1";
@@ -51,9 +65,7 @@ describe("GET /api/desk Ranger cards", () => {
       { ...base, nodeId: "1", title: "Build", reason: { class: "blocked", detail } },
       { ...base, nodeId: "2", title: "Choose format", reason: { class: "blocked", detail: "resume once: choose CSV or JSON — The worktree is ready." } },
     ];
-    if (!runtime.options) throw new Error("Expected Desk options");
-    runtime.options.rangerCli = { bin: "unused", config: "" };
-    runtime.options.somaBin = "unused";
+    enableRulings();
     runtime.waitingTasks = { read: async () => new Map<string, WaitingTask>([["example/app#1", { kind: "open", labels: [], node: null, title: "Build report", question: "How should this run?", url }]]) };
     const loop = new RulingExplainLoop(async () => ({ sentence: "The repair finished. Retry now.", choices: [] }), async () => "Export a report.");
     for (const explain of [undefined, loop]) {
@@ -83,14 +95,40 @@ describe("GET /api/desk Ranger cards", () => {
   });
 
   it.each([
+    "resume once: Provision and assign a clean implementation worktree for example/demo — This task has no dedicated worktree in the checkout.",
+    "resume once: Provision a dedicated implementation branch and worktree in example/demo — No working copy is available.",
+  ])("explains a missing workspace with a provisioning request: %s", async detail => {
+    reportProvisioning(detail);
+    const [card] = (await read()).items;
+    expect(card?.why).toContain("working copy");
+    expect(card?.why).toContain("set up");
+    expect(card?.detail.summary).toContain(detail);
+    expect(card?.actions.map(action => action.id)).toEqual(["detail", "snooze"]);
+    expect(requests).toEqual(["GET /api/state"]);
+  });
+
+  it("retains the question and ruling when a provisioning request has an uncertain cause", async () => {
+    const detail = "resume once: Provision a dedicated worktree — Which branch should we use?";
+    reportProvisioning(detail);
+    runtime.waitingTasks = { read: async () => new Map<string, WaitingTask>([["example/demo#1", { kind: "open", labels: [], node: null, title: "Build", question: "Which branch?", url: "https://example.test/issues/1" }]]) };
+    const [card] = (await read()).items;
+    expect(card?.suggestion).toContain("asks for a working copy");
+    expect(card?.suggestion).toContain("records your answer");
+    expect(card?.actions[0]?.id).toBe("ranger.rule");
+    expect(card?.detail.summary).toContain(detail);
+    expect(card?.question?.condition).toBe("Provision a dedicated worktree");
+    expect(requests).toEqual(["GET /api/state"]);
+  });
+
+  it.each([
     "No checkout for this task is required. Choose a format.",
     "The worktree was missing. It has been restored. Choose CSV or JSON.",
     "The worktree is missing. Should we create one or cancel?",
     "resume once: choose CSV or JSON — The worktree is missing.",
+    "resume once: Provision a worktree or choose a format — No working copy is available.",
+    "resume once: Provision a dedicated worktree — The worktree was missing. It is ready now. Choose a format.",
   ])("keeps the ruling action for an ambiguous report: %s", async detail => {
-    if (!runtime.options) throw new Error("Expected Desk options");
-    runtime.options.rangerCli = { bin: "unused", config: "" };
-    runtime.options.somaBin = "unused";
+    enableRulings();
     state.needsYou = [{
       key: "example/app#9", repo: "example/app", nodeId: "1", title: "Select a format",
       status: "blocked", actions: { resume: true }, reason: { class: "blocked", detail },
