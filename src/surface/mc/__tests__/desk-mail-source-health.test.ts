@@ -32,7 +32,7 @@ it("keeps each mailbox's health and cached mail distinct across Desk refreshes",
     now += 60_000;
     const expected = revisions.flatMap((minute, i) => minute === null ? [] : [{
       key: i ? "mail:two" : "mail:one",
-      freshness: errors[i] ? "stale" : "fresh",
+      freshness: errors[i] ? "stale" as const : "fresh" as const,
       sourceRevision: new Date(NOW + minute * 60_000).toISOString(),
     }]);
     const until = Date.now() + 5000;
