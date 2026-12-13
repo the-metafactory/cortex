@@ -294,6 +294,23 @@ describe("Reply target history", () => {
     expect(writes("draft-cmd")).toEqual([]);
   });
 
+  it("keeps a superseded failure discardable while its original is listed", async () => {
+    owner = () => Promise.reject(new Error("Offline"));
+    await hand("mail:w1");
+    await settle();
+    items.work = [mail("w1"), sent];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    const cards = await compose();
+    const result = cards.find(card => card.kind === "mail-handoff");
+    expect(result?.handoff?.state).toBe("failed");
+    expect(result?.actions.map(action => action.id)).toEqual(["assistant.discard"]);
+    expect(result?.why).toContain("later");
+    expect(offered(cards.find(card => card.key === "mail:w1"))).not.toContain("assistant.retry");
+    expect((await act({ action: "assistant.discard", key: result?.key })).status).toBe(200);
+    expect(readHandoff(db, "hand-req-0001")?.state).toBe("discarded");
+    expect(writes("draft-cmd")).toEqual([]);
+  });
+
   it("does not restore reply actions when a deferred mail wakes urgently", async () => {
     await hand("mail:w1");
     await settle();

@@ -1,6 +1,7 @@
-import type { ListedMail } from "./mail-actions";
 import type { Database } from "bun:sqlite";
 import type { DeskSourceConfig, SourceCache, SourceMail, SourceReading } from "./sources/command";
+
+type ReplyTarget = Pick<SourceMail, "account" | "id" | "from" | "receivedAt"> & { sourceId: string };
 
 export const HISTORY_NOTICE = {
   superseded: "This conversation has later correspondence. Check the latest message in Mail. This reply target is out of date.",
@@ -88,7 +89,7 @@ export function replyHistory(readings: readonly SourceReading[]) {
     for (const mail of reading.sent ?? []) if (mail.account) originals.delete(key(mail.account, mail.id));
     return [reading.id, { reading, originals, older: supersededIds(reading) }] as const;
   }));
-  return (target: ListedMail): ReplyHistory => {
+  return (target: ReplyTarget): ReplyHistory => {
     const source = sources.get(target.sourceId);
     const id = bareMessageId(target.id);
     if (!target.account?.trim() || !source || !id || /[\s<>]/.test(id)) return "unknown";
@@ -102,7 +103,7 @@ export function replyHistory(readings: readonly SourceReading[]) {
   };
 }
 
-export async function refreshReplyHistory(target: ListedMail, context: ReplySources | undefined, now: number): Promise<ReplyHistory> {
+export async function refreshReplyHistory(target: ReplyTarget, context: ReplySources | undefined, now: number): Promise<ReplyHistory> {
   const sources = context?.sources.filter(s => s.id === target.sourceId);
   const [source] = sources ?? [];
   if (!context?.cache || sources?.length !== 1 || !source) return "unknown";

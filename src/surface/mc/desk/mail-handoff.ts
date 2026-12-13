@@ -501,7 +501,9 @@ export function withHandoff(item: DeskItem, row: HandoffRow | undefined, now: nu
 
 export function handoffItems(rows: readonly HandoffRow[], listed: ReadonlySet<string>, now: number, name: string): DeskItem[] {
   return rows.flatMap((row): DeskItem[] => {
-    if (row.state !== "ready" && !(row.state === "failed" && !listed.has(handoffTarget(handoffMail(row))))) return [];
+    if (row.state !== "ready" && row.state !== "failed") return [];
+    const stopped = row.state === "failed" && row.history === "superseded";
+    if (row.state === "failed" && !stopped && listed.has(handoffTarget(handoffMail(row)))) return [];
     const who = row.fromName ?? row.fromAddress;
     const subject = oneLine(row.subject) || "(no subject)";
     const local = isLocalTask(row.taskId);
@@ -514,7 +516,7 @@ export function handoffItems(rows: readonly HandoffRow[], listed: ReadonlySet<st
         : `${name} works it as ${row.taskId} on your private task map, on the ${row.route} model lane${row.model ? ` (${row.model})` : ""}.`,
     ];
     const base = { kind: "mail-handoff" as const, source: row.sourceId, area: row.area, attention: "action" as const, urgency: "today" as const, detail: { summary: "", history, refs: local ? [row.messageId] : [row.messageId, row.taskId], links } };
-    if (row.state === "failed" && row.history !== "superseded") {
+    if (row.state === "failed" && !stopped) {
       return [{
         ...base, key: handoffKey(row.id), title: `${name} could not finish “${subject}” from ${who}`, why: row.error ?? NO_REASON, score: 50,
         actions: [retryAction(name), act("assistant.discard", "secondary")], more: open,
@@ -526,13 +528,13 @@ export function handoffItems(rows: readonly HandoffRow[], listed: ReadonlySet<st
     const notice = HISTORY_NOTICE[row.history ?? "unknown"];
     const editable = row.history === "incomplete" && row.account;
     return [{
-      ...base, key: handoffKey(row.id), title: `${row.state === "failed" ? "Stopped hand-off" : row.history === "superseded" ? "Outdated draft" : "Unverified draft"} for ${who}: “${subject}”`,
+      ...base, key: handoffKey(row.id), title: `${stopped ? "Stopped hand-off" : row.history === "superseded" ? "Outdated draft" : "Unverified draft"} for ${who}: “${subject}”`,
       attention: "update", urgency: "waiting", why: notice, score: 0,
       actions: [...(editable ? [act("assistant.edit", "secondary")] : []), act("assistant.discard", "secondary")], more: open,
       detail: { ...base.detail, summary: row.findings.join("\n") },
-      excerpt: draft,
+      ...(!stopped ? { excerpt: draft } : {}),
       ...(editable ? { reply: { to: senderOf(row.fromName, row.fromAddress), subject: replySubject(row.subject) } } : {}),
-      handoff: { ...viewOf(row, now, name), findings: [notice, ...row.findings], draft },
+      handoff: stopped ? viewOf(row, now, name) : { ...viewOf(row, now, name), findings: [notice, ...row.findings], draft },
       since: row.finishedAt ?? row.createdAt,
     }];
   });
