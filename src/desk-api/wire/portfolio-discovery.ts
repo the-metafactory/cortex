@@ -1,3 +1,4 @@
+import type { HealthPreference, PortfolioHealth } from "./portfolio-health";
 interface DiscoveryRule {
   source: string;
   project: string;
@@ -38,12 +39,14 @@ export interface PortfolioDiscoveryRequest {
   expectedVersion: string;
   approved: true;
   action:
+    | { kind: "health"; preference: HealthPreference }
     | { kind: "refresh"; repositories: string[]; desk: boolean; more?: boolean }
     | { kind: "rule"; rule: DiscoveryRule; enabled: boolean }
     | { kind: "override"; work: string; project: string; mode: "include" | "exclude" | "clear" }
     | { kind: "review"; id: string; decision: "accept" | "reject"; project?: string };
 }
 export interface PortfolioDiscoveryResponse {
+  health?: PortfolioHealth;
   receipt: { requestId: string; at: number; replayed: boolean };
   discovery: PortfolioDiscovery;
   work: PortfolioWork[] | null;

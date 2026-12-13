@@ -206,3 +206,72 @@ test("a stale operation conflicts before loading observations, while reads valid
   expect(await send(db, refresh, undefined, version)).toEqual({ error: "conflict" });
   expect(() => discoveryView(db, context)).toThrow("Incomplete discovery observations");
 });
+
+const film = { id: "Pfilm", title: "Film", lifecycle: "active" as const, parent: null, contributesTo: [],
+  addGoals: [], excludeGoals: [], effectiveGoals: [] };
+const catalog = {
+  version: "catalog", revision: 1, records: [], links: [], assignments: [], publications: [], memberships: [], history: [],
+  coverage: { goals: "ready" as const, projects: "ready" as const, missions: "ready" as const },
+};
+
+test("a disabled source removes all dependent progress, history and replay even after re-enabling", async () => {
+  using db = fixture();
+  const projects = [film];
+  const withHealth = { ...context, projects, health: { days: 1, projects, catalog } };
+  const read = () => discoveryView(db, withHealth);
+  const sendApproved = (action: PortfolioDiscoveryRequest["action"], key: string = crypto.randomUUID(),
+    version = read().discovery.version) => submitDiscovery(db, withHealth, { approved: true, action, expectedVersion: version }, key, 100, run);
+  const approval = {
+    kind: "health" as const, preference: {
+      project: "Pfilm", milestoneDueAt: 1, blockers: 0, lastActivityAt: 200,
+      thresholds: { minimumProgress: 0.8, maxIdleDays: 2, maxBlockers: 0, graceDays: 1, minimumGoalShare: 1 },
+    },
+  };
+  expect(await send(db, approval)).toEqual({ error: "forbidden" });
+  expect(await sendApproved(approval)).toEqual({ error: "invalid" });
+  expect(read().health?.events).toHaveLength(0);
+  await sendApproved(refresh);
+  const action = { kind: "rule" as const, rule: { source: ref, project: "Pfilm" }, enabled: true };
+  const request = crypto.randomUUID();
+  const version = read().discovery.version;
+  await sendApproved(action, request, version);
+  expect(read().health?.rollups).toMatchObject([{ total: 1, progress: 0 }]);
+  expect(read().health?.events).toHaveLength(2);
+  await sendApproved(action, request, version);
+  expect(read().health?.events).toHaveLength(2);
+  expect(discoveryView(db, context).health).toBeUndefined();
+  const hidden = { rollups: null, history: [], events: [], comparison: null };
+  setGraphRepositoryEnabled(db, ref, false, 2);
+  expect(read().health).toMatchObject(hidden);
+  expect(await sendApproved(action, request, version)).toMatchObject({ health: hidden });
+  setGraphRepositoryEnabled(db, ref, true, 3);
+  expect(read().health).toMatchObject(hidden);
+});
+
+test("adding a parent keeps prior readings and tracks membership without changing the discovery format", async () => {
+  using db = fixture();
+  const row = film;
+  const privateCatalog = { ...catalog, records: [
+    { id: "Pdesk", title: "Area", source: "threva" as const, kind: "project" as const, lifecycle: "active" as const, share: [] },
+    { id: "Gnew", title: "Goal", source: "soma" as const, kind: "goal" as const, lifecycle: "active" as const, share: [] },
+  ] };
+  const capture = (projects: (Omit<typeof row, "parent"> & { parent: string | null })[], at: number) => {
+    const ctx = { ...context, projects, health: { days: 1, projects, catalog: at === 1 ? catalog : privateCatalog } };
+    const expectedVersion = discoveryView(db, ctx).discovery.version;
+    return submitDiscovery(db, ctx, { approved: true, action: refresh, expectedVersion }, crypto.randomUUID(), at, run);
+  };
+  await capture([row], 1);
+  const result = await capture([{ ...row, parent: "Pnew" }, { ...row, id: "Pnew", title: "New" }], 86_400_001);
+  if ("error" in result) throw Error(result.error);
+  expect(result.health?.history).toHaveLength(2);
+  expect(result.health?.comparison?.changes.map(item => item.id)).toContain("Pfilm");
+  expect(result.health?.events.at(-1)?.membershipChanged).toEqual(["Pfilm"]);
+  const saved = db.query<{ body: string }, []>("SELECT body FROM desk_portfolio_discovery").get();
+  expect(Object.keys(JSON.parse(saved!.body) as object).sort()).toEqual(["decisions", "overrides", "rules", "sources"]);
+  db.run("CREATE TEMP TRIGGER stop_receipt BEFORE INSERT ON desk_portfolio_actions BEGIN SELECT RAISE(ABORT, 'no receipt'); END");
+  await expect(capture([row], 86_400_002)).rejects.toThrow("no receipt");
+  const view = discoveryView(db, { ...context, health: { days: 1, projects: [row], catalog } });
+  expect(view.health?.history).toHaveLength(2);
+  const released = { ...privateCatalog, records: privateCatalog.records.map(record => ({ ...record, share: ["office" as const] })) };
+  expect(discoveryView(db, { ...context, health: { days: 1, projects: [row], catalog: released } }).health?.history).toHaveLength(0);
+});

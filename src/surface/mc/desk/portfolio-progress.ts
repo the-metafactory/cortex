@@ -20,8 +20,8 @@ const assignment = z.object({ id: wallProjectId, publishedTo });
 const work = z.object({ id: wallId, completed: z.boolean().nullable(), projects: z.unknown(), publishedTo });
 
 type Project = z.infer<typeof project>;
-type Grant = z.infer<typeof record>;
-type Link = z.infer<typeof link>;
+type Grant = Omit<z.infer<typeof record>, "publishedTo">;
+type Link = Omit<z.infer<typeof link>, "publishedTo">;
 type Status = Map<string, boolean | null>;
 interface Part { progress: number | null; weight?: number }
 type Audience = NonNullable<ReturnType<typeof permittedAudience>>;
@@ -58,6 +58,14 @@ function allowedLink({ from, to }: Link, projects: Map<string, Project>) {
     : from.startsWith("G") && to.startsWith("M");
 }
 
+function include(direct: Map<string, Set<string>>, statuses: Status, project: string, row: { id: string; completed: boolean | null }) {
+  const ids = direct.get(project) ?? new Set();
+  ids.add(row.id);
+  direct.set(project, ids);
+  const prior = statuses.get(row.id);
+  statuses.set(row.id, prior === undefined || prior === row.completed ? row.completed : null);
+}
+
 function assignments(entries: unknown[], audience: Audience, visible: Set<string>) {
   const statuses: Status = new Map();
   const direct = new Map<string, Set<string>>();
@@ -67,11 +75,7 @@ function assignments(entries: unknown[], audience: Audience, visible: Set<string
     for (const ref of ownEntries(row.projects) ?? []) {
       const project = released(assignment, ref, audience);
       if (!project || !visible.has(project.id)) continue;
-      const ids = direct.get(project.id) ?? new Set();
-      ids.add(row.id);
-      direct.set(project.id, ids);
-      const prior = statuses.get(row.id);
-      statuses.set(row.id, prior === undefined || prior === row.completed ? row.completed : null);
+      include(direct, statuses, project.id, row);
     }
   }
   return { direct, statuses };
@@ -129,8 +133,40 @@ export function portfolioProgress(authority: unknown, input: Facts, now: number)
     seen.add(key);
     links.push(edge);
   }
+  return aggregate(order, projects, visible, links, assignments(entries, audience, new Set(visible.keys())));
+}
+
+export function privateProgress(
+  rows: (Project & { mode?: Grant["mode"]; weights?: Record<string, number>; directWeight?: number })[],
+  objectives: { id: string; kind: string }[], memberships: Link[], items: { id: string; projects: string[]; completed: boolean | null }[],
+) {
+  const order = orderedProjects(rows);
+  if (!order) return null;
+  const projects = new Map(rows.map(row => [row.id, row]));
+  const visible = new Map<string, Grant>();
+  const links: Link[] = [];
+  for (const { id, kind } of objectives) if (kind !== "project") visible.set(id, { id, mode: "activity" });
+  for (const { from, to } of memberships) {
+    if (visible.has(from) && visible.has(to) && from.startsWith("G") && to.startsWith("M")) links.push({ from, to });
+  }
+  for (const { id, mode = "activity", directWeight, weights, parent, contributesTo, effectiveGoals } of rows) {
+    visible.set(id, { id, mode, directWeight });
+    for (const to of parent ? [parent, ...contributesTo] : contributesTo) links.push({ from: id, to, weight: weights?.[to] });
+    for (const to of effectiveGoals) if (visible.has(to)) links.push({ from: id, to });
+  }
+  const direct = new Map<string, Set<string>>();
+  const statuses: Status = new Map();
+  for (const item of items) {
+    for (const id of item.projects) {
+      if (projects.has(id)) include(direct, statuses, id, item);
+    }
+  }
+  return aggregate(order, projects, visible, links, { direct, statuses });
+}
+
+function aggregate(order: string[], projects: Map<string, Project>, visible: Map<string, Grant>, links: Link[],
+  { direct, statuses }: ReturnType<typeof assignments>) {
   const children = Map.groupBy(links, row => row.to);
-  const { direct, statuses } = assignments(entries, audience, new Set(visible.keys()));
   const byId = new Map<string, Set<string>>();
   const totals = new Map<string, ReturnType<typeof activity>>();
   for (const id of [...visible.keys()].sort()) if (!projects.has(id)) order.push(id);
@@ -151,5 +187,9 @@ export function portfolioProgress(authority: unknown, input: Facts, now: number)
     byId.set(id, ids);
     totals.set(id, result);
   }
-  return [...visible.keys()].map(id => ({ id, ...totals.get(id) }));
+  return [...visible.keys()].map(id => {
+    const result = totals.get(id);
+    if (!result) throw new Error("Missing progress for a visible record");
+    return { id, ...result };
+  });
 }

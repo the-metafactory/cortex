@@ -1,3 +1,4 @@
+import { type healthContext, portfolioHealth } from "./portfolio-health-view";
 import type { Database } from "bun:sqlite";
 import { resolve } from "node:path";
 import { z } from "zod";
@@ -11,7 +12,7 @@ import {
 import { encodeDiscovery, mergePages, persistPages, readDiscovery } from "./portfolio-observations";
 import { discoveryStamp, loadDiscoveryPage } from "./portfolio-discovery-sources";
 
-interface Context { principal: string; desk: DeskOptions; projects: DiscoveryProjects }
+interface Context { principal: string; desk: DeskOptions; projects: DiscoveryProjects; health?: ReturnType<typeof healthContext> }
 type View = Omit<PortfolioDiscoveryResponse, "receipt">;
 type Action = PortfolioDiscoveryRequest["action"];
 interface Rejection { error: "invalid" | "conflict" | "unavailable" | "forbidden" }
@@ -25,19 +26,24 @@ function authority(db: Database, context: Context) {
   ).get(scope);
   const revision = stored?.revision ?? 0;
   const access = new Map([...graphRepositoryRefs(db), "desk"].map(source => [source, discoveryStamp(db, desk, source)]));
-  const versionAt = (value: number) => discoveryHash([scope, value, projects, [...access]]);
+  const versionAt = (value: number) => {
+    const identity = [scope, value, projects, [...access]];
+    return discoveryHash(context.health ? [...identity, context.health.catalog.version] : identity);
+  };
   return { scope, revision, access, version: versionAt(revision), versionAt };
 }
 
-function derive(context: Context, state: DiscoveryState, version: string): View {
+function derive(context: Context, state: DiscoveryState, version: string, at: number, event?: Parameters<typeof portfolioHealth>[4]): View {
   const { work, ...derived } = reconcileDiscovery(state, context.projects);
   const { rules, overrides, decisions } = state;
-  return { work, discovery: { version, rules, overrides, decisions, ...derived } };
+  const view: View = { work, discovery: { version, rules, overrides, decisions, ...derived } };
+  if (context.health) view.health = portfolioHealth(context.health, state, at, { work, ...derived }, event);
+  return view;
 }
 
-function current(db: Database, context: Context, head = authority(db, context)) {
+function current(db: Database, context: Context, at = Date.now(), head = authority(db, context)) {
   const { state, revoked } = readDiscovery(db, head.scope, head.access);
-  return { ...head, state, revoked, view: () => derive(context, state, head.version) };
+  return { ...head, state, revoked, view: () => derive(context, state, head.version, at) };
 }
 
 export function discoveryView(db: Database, context: Context): View {
@@ -47,6 +53,14 @@ export function discoveryView(db: Database, context: Context): View {
 function applyChoice(state: DiscoveryState, prior: () => View, action: Exclude<Action, { kind: "refresh" }>,
   projects: DiscoveryProjects, requestId: string, at: number): boolean {
   const target = (id: string) => projects.some(project => project.id === id && project.lifecycle !== "archived");
+  if (action.kind === "health") {
+    const { preference } = action;
+    if (!target(preference.project) || (preference.lastActivityAt !== null && preference.lastActivityAt > at)) return false;
+    state.health ??= { preferences: [], frames: [] };
+    state.health.preferences = state.health.preferences.filter(row => row.project !== preference.project && target(row.project));
+    state.health.preferences.push(preference);
+    return true;
+  }
   if (action.kind === "rule") {
     const { rule } = action;
     if (!state.sources.some(row => row.source === rule.source) || (action.enabled && !target(rule.project))) return false;
@@ -88,13 +102,14 @@ export async function submitDiscovery(db: Database, context: Context, input: Por
   const checked = discoveryRequest.safeParse(input);
   if (!checked.success || !z.uuid().safeParse(requestId).success) return { error: "invalid" };
   const { expectedVersion, action } = checked.data;
-  const operation = JSON.stringify(checked.data);
+  if (action.kind === "health" && !context.health) return { error: "forbidden" };
+  const operation = context.health ? discoveryHash({ ...checked.data, health: true }) : JSON.stringify(checked.data);
   const before = db.transaction(() => {
     const head = authority(db, context);
-    const prior = replay(db, head.scope, requestId, operation, () => current(db, context, head).view());
+    const prior = replay(db, head.scope, requestId, operation, () => current(db, context, at, head).view());
     if (prior) return prior;
     if (expectedVersion !== head.version) return { error: "conflict" } as const;
-    return current(db, context, head);
+    return current(db, context, at, head);
   }).deferred();
   if (!("state" in before)) return before;
 
@@ -118,13 +133,17 @@ export async function submitDiscovery(db: Database, context: Context, input: Por
   } else if (!applyChoice(state, before.view, action, context.projects, requestId, at)) {
     return { error: "invalid" };
   }
-  const body = encodeDiscovery(state);
-  const view = derive(context, state, before.versionAt(revision + 1));
+  const view = derive(context, state, before.versionAt(revision + 1), at, { kind: action.kind, requestId });
+  const { body, health } = encodeDiscovery(state);
   return db.transaction((): PortfolioDiscoveryResponse | Rejection => {
-    const seen = replay(db, scope, requestId, operation, () => current(db, context).view());
+    const seen = replay(db, scope, requestId, operation, () => current(db, context, at).view());
     if (seen) return seen;
     if (expectedVersion !== authority(db, context).version) return { error: "conflict" };
     persistPages(db, scope, pages, more, revoked);
+    if (context.health && health) db.run(
+      "INSERT INTO desk_portfolio_health(scope, body) VALUES (?, ?) ON CONFLICT(scope) DO UPDATE SET body=excluded.body",
+      [scope, health],
+    );
     db.run("INSERT INTO desk_portfolio_discovery(scope, revision, body) VALUES (?, ?, ?) ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision, body=excluded.body",
       [scope, revision + 1, body]);
     db.run("INSERT INTO desk_portfolio_actions(scope, request_id, operation, at) VALUES (?, ?, ?, ?)", [scope, requestId, operation, at]);

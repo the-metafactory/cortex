@@ -1,3 +1,4 @@
+import { healthContext } from "../desk/portfolio-health-view";
 import { discoveryView } from "../desk/portfolio-discovery-store";
 import type { Database } from "bun:sqlite";
 import type { DeskOptions } from "../desk/compose";
@@ -51,7 +52,7 @@ export async function handleWallCatalog(req: Request, guard: MutationGuardContex
       ? { ...result, reviewSchedules: reviewSchedules(result, Date.now()) } : result;
     if (!includeProjects) return reply(200, view);
     const portfolio = portfolioFrom(projects, result, editing);
-    if (req.headers.get("X-Desk-Discovery") === "1" && portfolio.editor) Object.assign(portfolio, discoveryView(db, { principal, desk, projects: portfolio.projects }));
+    if (req.headers.get("X-Desk-Discovery") === "1" && portfolio.editor) Object.assign(portfolio, discoveryView(db, { principal, desk, projects: portfolio.projects, health: healthContext(req, portfolio.projects, result) }));
     return reply(200, { ...view, portfolio });
   } catch (error) {
     process.stderr.write(error instanceof Error ? "Wall catalog storage failed\n" : "Wall catalog rejected\n");

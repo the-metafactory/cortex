@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { writeFile, readFile } from "node:fs/promises";
-import { catalogFixture, projectChange } from "../fixtures/wall-catalog";
-import { DEFAULT_SETTINGS } from "../../../../balance";
-import { saveBalanceState } from "../balance-store";
+import { catalogFixture, projectChange, seedDiscoveryTask } from "../fixtures/wall-catalog";
 import { DESK_DISCOVERY_PATH } from "../../../../desk-api/routes";
 
 let fixture: Awaited<ReturnType<typeof catalogFixture>>;
@@ -112,12 +110,7 @@ test("discovery declines unapproved changes and display callers before any strat
 
 test("discovery refreshes configured Desk leaves without a Soma write and survives a service restart", async () => {
   fixture.restart(undefined, fixture.home, true);
-  const row = { title: "Demo", weight: 50, ordering: "parallel" as const };
-  const task = { ...row, id: "entry", title: "Review draft", children: [] };
-  saveBalanceState(fixture.database(), {
-    outline: { ...row, id: "base", children: [{ ...row, id: "area:demo", children: [task] }] },
-    log: [], dayState: null, settings: DEFAULT_SETTINGS, history: { deficits: {}, lastSurfaced: {} },
-  });
+  const task = seedDiscoveryTask(fixture.database());
   const read = async () => (await (await fixture.request(undefined, { "X-Desk-Portfolio": "1", "X-Desk-Discovery": "1" })).json()).portfolio;
   const expectedVersion = (await read()).discovery.version;
   const send = () => fetch(new URL(DESK_DISCOVERY_PATH, fixture.projectsUrl()), {

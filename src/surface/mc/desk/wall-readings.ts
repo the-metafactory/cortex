@@ -47,6 +47,11 @@ function evaluate(metric: Metric, rule: Rule, samples: Sample[], now: number, fr
   return undefined;
 }
 
+export function activeMeasurementRule(rows: Event[], direction: Metric["direction"]) {
+  const approved = rows.findLast(row => row.type === "rule" || (row.type === "metric" && row.direction !== direction));
+  return approved?.type === "rule" ? approved.rule : undefined;
+}
+
 function reading(goal: string, rows: Event[], metric: Metric, now: number, period: Period, assessment: string) {
   const { measurement: id, direction, sensor } = metric;
   const samples = rows.filter(row => row.type === "sample").filter(row => Date.parse(row.at) <= now)
@@ -59,11 +64,11 @@ function reading(goal: string, rows: Event[], metric: Metric, now: number, perio
   if (!last) return { value: { ...base, state: "never-measured" as const } };
   if (available === false) return { value: { ...base, state: "unavailable" as const, last } };
   if (now - Date.parse(last.at) > freshness) return { value: { ...base, state: "stale" as const, last } };
-  const approved = rows.findLast(row => row.type === "rule" || (row.type === "metric" && row.direction !== direction));
+  const approved = activeMeasurementRule(rows, direction);
   const outage = availability.findLastIndex(row => !row.available);
   const recovery = outage >= 0 ? availability[outage + 1] : undefined;
-  const rule = approved?.type === "rule" && approved.rule
-    ? evaluate(metric, approved.rule, samples, now, freshness, recovery ? Date.parse(recovery.at) : 0) : undefined;
+  const rule = approved
+    ? evaluate(metric, approved, samples, now, freshness, recovery ? Date.parse(recovery.at) : 0) : undefined;
   return {
     value: {
       ...base, state: "fresh" as const, ...last, ...compare(metric, period, samples, last),

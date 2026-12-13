@@ -20,3 +20,4 @@ export type { WallPanelId, WallPreset, WallRectangle, WallLayout, WallLayoutDocu
 export type { WallOperational } from "./wall-operational";
 export type { WallAudience, WallDisplays, WallCommand, WallApproval, WallSelection, WallObservation, WallReviewSchedule, StrategicEdit, StrategicResult, WallCatalog, WallCatalogEdit, WallStrategy, WallSignal, WallSnapshot } from "./wall";
 export type { PortfolioDiscovery, PortfolioDiscoveryRequest, PortfolioDiscoveryResponse, PortfolioWork } from "./portfolio-discovery";
+export type { PortfolioHealth, HealthPreference } from "./portfolio-health";
