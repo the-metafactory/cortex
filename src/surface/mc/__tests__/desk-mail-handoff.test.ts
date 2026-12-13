@@ -508,7 +508,7 @@ describe("Ivy's answer", () => {
   });
 
   it("treats the only line after a greeting as the answer", () => {
-    for (const greeting of ["", "Hi Anne,\n", "Hello, Anne!\r\n \r\n", "Guten Tag Anne\n"]) {
+    for (const greeting of ["", "Hi Anne,\n", "Liebe Anne,\n", "Hello, Anne!\r\n \r\n", "Guten Tag Anne\n"]) {
       for (const answer of ["Absolutely.", "Certainly.", "Wednesday", "Paris"]) {
         expectUnsignedBody(greeting + answer);
       }
@@ -528,10 +528,11 @@ describe("Ivy's answer", () => {
   it("refuses a sign-off embedded in the body regardless of the signature decision or account", () => {
     for (const sign of [true, false]) {
       const answer = (reply: string) => JSON.stringify({ findings: ["x"], reply, sign });
-      for (const closing of ["Best,\nAnne", "Kind regards,\r\n\r\nAnne-Lise", "Viele Grüße\nAnne", "Mit freundlichen Grüssen\nAnne", "Liebe Grüsse, Anne", "Best, Anne.", "Thanks, A.L.", "Kind regards,\n\nA. Lune"]) {
-        const signed = answer(`Yes.\n\n${closing}`);
-        expect(readHandoffAnswer(signed, "Anne-Lise")).toBeNull();
-        expect(readHandoffAnswer(signed)).toBeNull();
+      for (const closing of ["Best,\nAnne", "Kind regards,\r\n\r\nAnne-Lise", "Viele Grüße\nAnne", "Mit freundlichen Grüssen\nAnne", "Liebe Grüsse, Anne", "Liebe Grüße,\nAnne", "Liebe Grüsse!\nAnne", "Liebe Grüße.\nAnne", "Best, Anne.", "Thanks, A.L.", "Kind regards,\n\nA. Lune"]) {
+        for (const signed of [answer(closing), answer(`Yes.\n\n${closing}`)]) {
+          expect(readHandoffAnswer(signed, "Anne-Lise")).toBeNull();
+          expect(readHandoffAnswer(signed)).toBeNull();
+        }
       }
       const prose = "Best, in this case, means soonest.\n\nThanks,\nI can attend on Friday.";
       expect(readHandoffAnswer(answer(prose), "Anne-Lise")?.reply).toBe(sign ? `${prose}\n\nAnne-Lise` : prose);

@@ -336,7 +336,9 @@ function hasEmbeddedSignature(reply: string): boolean {
   const lines = reply.split(/[\r\n\u2028\u2029]+/u).map((line) => line.trim()).filter(Boolean);
   const last = lines.at(-1) ?? "";
   const comma = last.indexOf(",");
-  const answerStart = greetingLine.test(lines[0] ?? "") ? 1 : 0;
+  const first = lines[0] ?? "";
+  const isClosing = closingLine.test(first.replace(/[!,:.]+$/u, "").trimEnd().replace(/\s+/gu, " "));
+  const answerStart = !isClosing && greetingLine.test(first) ? 1 : 0;
   if (comma < 0 && lines.length <= answerStart + 1) return false;
   if (comma >= 0 && !closingLine.test(last.slice(0, comma).trim())) return false;
   const candidate = last.slice(comma + 1).trim().replace(/\.$/u, "");
