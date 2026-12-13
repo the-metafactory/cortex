@@ -1,3 +1,4 @@
+import { parentsOf } from "./mail-reply-history";
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { modelJson, modelPaths, classifierLabel, readApiKey, type ModelConfig, type KeyReader } from "./classify";
@@ -95,13 +96,6 @@ interface Address {
 }
 
 const counterparts = (s: SourceSent): Address[] => s.to.filter((r) => r.address !== s.from.address && !AUTOMATED.test(r.address));
-
-const MESSAGE_ID = /<([^<>\s]{1,512})>/g;
-export const parentsOf = (inReplyTo: string | undefined, references: readonly string[] | undefined): string[] => {
-  const fromHeader = inReplyTo ? [...inReplyTo.matchAll(MESSAGE_ID)].flatMap((m) => (m[1] ? [m[1]] : [])) : [];
-  const bare = inReplyTo && fromHeader.length === 0 && /^[^\s<>]+$/.test(inReplyTo) ? [inReplyTo] : [];
-  return [...new Set([...fromHeader, ...bare, ...(references ?? [])])];
-};
 
 const THREAD_KEEP_DAYS = 180;
 const ROW_KEEP_DAYS = 30;

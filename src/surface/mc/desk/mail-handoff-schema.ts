@@ -5,6 +5,8 @@ export const MAX_FINDINGS = 5;
 export const MAX_FINDING = 400;
 
 export const HANDOFF_SQL = [
+  "CREATE TABLE IF NOT EXISTS desk_mail_superseded (target_hash TEXT PRIMARY KEY, observed_at INTEGER NOT NULL) WITHOUT ROWID",
+  "CREATE INDEX IF NOT EXISTS desk_mail_superseded_time ON desk_mail_superseded (observed_at, target_hash)",
   `CREATE TABLE IF NOT EXISTS desk_mail_handoffs (
     id TEXT PRIMARY KEY,
     message_id TEXT NOT NULL,

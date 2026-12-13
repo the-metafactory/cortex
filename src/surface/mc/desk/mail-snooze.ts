@@ -6,7 +6,7 @@ import { snoozeAt, snoozeWhen, type SnoozeChoice } from "./mail-snooze-schema";
 import type { SourceReading } from "./sources/command";
 import { eventCalendarCovered } from "./sources/calendar-identity";
 import { DAY_MS } from "./time";
-import { parentsOf } from "./mail-waiting";
+import { parentsOf } from "./mail-reply-history";
 import { sightEvent, type EventFacts, type FollowedEvent } from "./event-follow";
 import type { DeferredItem, DeskItem } from "./types";
 import type { DeskPhrase } from "./phrases";
