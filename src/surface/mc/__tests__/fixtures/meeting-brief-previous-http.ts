@@ -1,3 +1,4 @@
+import { fixtureEventKey } from "./calendar-key";
 import { DEFAULT_CONFIG } from "../../config";
 import { initDatabase } from "../../db/init";
 import { saveBalanceState } from "../../desk/balance-store";
@@ -11,7 +12,7 @@ import { addNote } from "../../desk/notes";
 import { startServer } from "../../server";
 import { briefOptions, EVENT, NOW, PRINCIPAL, seed } from "./meeting-brief";
 
-const PREVIOUS_EVENT = "cal:cal:previous-week";
+const PREVIOUS_EVENT = fixtureEventKey("cal", "previous-week");
 const DAY = 86_400_000;
 const iso = (at: number): string => new Date(at).toISOString();
 

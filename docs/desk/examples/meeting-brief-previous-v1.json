@@ -8,8 +8,8 @@
         "method": "POST",
         "path": "/api/desk/meeting-brief/previous",
         "body": {
-          "event": "cal:cal:standup",
-          "previousEvent": "cal:cal:previous-week"
+          "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk",
+          "previousEvent": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.f-uSGIS0bXbN8PwvWKheu2jFbxMXRuOoGJZma29VJQs"
         }
       },
       "status": 403,
@@ -24,8 +24,8 @@
         "method": "POST",
         "path": "/api/desk/meeting-brief/previous",
         "body": {
-          "event": "cal:cal:standup",
-          "previousEvent": "cal:cal:previous-week"
+          "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk",
+          "previousEvent": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.f-uSGIS0bXbN8PwvWKheu2jFbxMXRuOoGJZma29VJQs"
         }
       },
       "status": 403,
@@ -40,15 +40,15 @@
         "method": "POST",
         "path": "/api/desk/meeting-brief/previous",
         "body": {
-          "event": "cal:cal:standup",
-          "previousEvent": "cal:cal:previous-week"
+          "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk",
+          "previousEvent": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.f-uSGIS0bXbN8PwvWKheu2jFbxMXRuOoGJZma29VJQs"
         }
       },
       "status": 200,
       "response": {
         "ok": true,
-        "event": "cal:cal:standup",
-        "previousEvent": "cal:cal:previous-week",
+        "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk",
+        "previousEvent": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.f-uSGIS0bXbN8PwvWKheu2jFbxMXRuOoGJZma29VJQs",
         "relation": "explicit",
         "message": "The previous meeting is set.",
         "messagePhrase": {
@@ -62,25 +62,25 @@
         "method": "POST",
         "path": "/api/desk/meeting-brief",
         "body": {
-          "event": "cal:cal:standup"
+          "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk"
         }
       },
       "status": 200,
       "response": {
-        "event": "cal:cal:standup",
+        "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk",
         "revision": "opaque-evidence-revision",
         "preparedAt": "2026-11-04T09:00:00.000Z",
         "facts": [],
         "gaps": [
           {
-            "id": "gap-0779d8f9062a10e0",
+            "id": "gap-b04f8e351b608a3e",
             "reason": "no-linked-material",
             "source": {
               "kind": "meeting",
               "adapter": null,
               "owner": "desk-source-command",
               "connection": "cal",
-              "item": "cal:cal:standup"
+              "item": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk"
             },
             "phrase": {
               "code": "brief.gap-no-linked-material",
@@ -97,7 +97,7 @@
             "code": "brief.previous-identified"
           },
           "message": "The previous meeting was set explicitly.",
-          "event": "cal:cal:previous-week",
+          "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.f-uSGIS0bXbN8PwvWKheu2jFbxMXRuOoGJZma29VJQs",
           "relation": "explicit",
           "facts": [
             {
@@ -132,8 +132,8 @@
         "method": "POST",
         "path": "/api/desk/meeting-brief/previous",
         "body": {
-          "event": "cal:cal:standup",
-          "previousEvent": "cal:cal:standup"
+          "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk",
+          "previousEvent": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk"
         }
       },
       "status": 409,
@@ -151,8 +151,8 @@
         "method": "POST",
         "path": "/api/desk/meeting-brief/previous",
         "body": {
-          "event": "cal:cal:standup",
-          "previousEvent": "cal:cal:previous-week",
+          "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk",
+          "previousEvent": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.f-uSGIS0bXbN8PwvWKheu2jFbxMXRuOoGJZma29VJQs",
           "description": "untrusted"
         }
       },
@@ -171,14 +171,14 @@
         "method": "POST",
         "path": "/api/desk/meeting-brief/previous",
         "body": {
-          "event": "cal:cal:standup",
+          "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk",
           "previousEvent": null
         }
       },
       "status": 200,
       "response": {
         "ok": true,
-        "event": "cal:cal:standup",
+        "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk",
         "previousEvent": null,
         "relation": null,
         "message": "No previous meeting is set.",
@@ -193,25 +193,25 @@
         "method": "POST",
         "path": "/api/desk/meeting-brief",
         "body": {
-          "event": "cal:cal:standup"
+          "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk"
         }
       },
       "status": 200,
       "response": {
-        "event": "cal:cal:standup",
+        "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk",
         "revision": "opaque-evidence-revision",
         "preparedAt": "2026-11-04T09:00:00.000Z",
         "facts": [],
         "gaps": [
           {
-            "id": "gap-0779d8f9062a10e0",
+            "id": "gap-b04f8e351b608a3e",
             "reason": "no-linked-material",
             "source": {
               "kind": "meeting",
               "adapter": null,
               "owner": "desk-source-command",
               "connection": "cal",
-              "item": "cal:cal:standup"
+              "item": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk"
             },
             "phrase": {
               "code": "brief.gap-no-linked-material",

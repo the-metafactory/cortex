@@ -364,7 +364,7 @@ export async function composeDesk(
   const tomorrow = startOfDay(now, 1);
   const aheadEnd = startOfDay(now, AHEAD_DAYS);
   const meetingDismissals = readMeetingDismissals(db, now);
-  const linksByEvent = meetingLinks(db, sod);
+  const linksByEvent = meetingLinks(db, sod, wakeFacts.events);
   const todayCalendar = withEventLinks(calendarEvents(calendar, sod, tomorrow), linksByEvent);
   const aheadCalendar = withEventLinks(calendarEvents(calendar, tomorrow, aheadEnd), linksByEvent);
   const deskCalendar = calendarEvents(calendar, sod, startOfDay(now, TIMELINE_DAYS));

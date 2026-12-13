@@ -8,12 +8,12 @@
         "method": "POST",
         "path": "/api/desk/meeting-brief",
         "body": {
-          "event": "cal:cal:standup"
+          "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk"
         }
       },
       "status": 200,
       "response": {
-        "event": "cal:cal:standup",
+        "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk",
         "revision": "opaque-evidence-revision",
         "preparedAt": "2026-11-04T09:00:00.000Z",
         "facts": [
@@ -83,7 +83,7 @@
         "method": "POST",
         "path": "/api/desk/meeting-brief",
         "body": {
-          "event": "cal:cal:standup",
+          "event": "cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk",
           "description": "untrusted"
         }
       },
@@ -100,7 +100,7 @@
       "name": "409",
       "request": {
         "method": "GET",
-        "path": "/api/desk/meeting-brief?event=cal:cal:standup"
+        "path": "/api/desk/meeting-brief?event=cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk"
       },
       "status": 409,
       "response": {
@@ -116,7 +116,7 @@
       "name": "404",
       "request": {
         "method": "GET",
-        "path": "/api/desk/meeting-brief?event=cal:cal:standup"
+        "path": "/api/desk/meeting-brief?event=cal:cal:scoped.0NbVA_WsrmI_wzVyV2sAxZ3pqTcZUdKSLDzf0ADEFis.wPvcOLF2KFGpIht3ShMP0q4L94xhvWnrM0-M0sqggxk"
       },
       "status": 404,
       "response": {

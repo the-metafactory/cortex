@@ -1,3 +1,4 @@
+import { fixtureEventKey } from "./fixtures/calendar-key";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -169,9 +170,9 @@ describe("meeting brief synthesis", () => {
     setPolicy("cloud");
     link(subject("task", "task:kickoff"));
     const note = addNote(db, "note", "Private agreement from last time", null, NOW);
-    const earlier = { kind: "meeting" as const, key: "cal:cal:prior", title: "Earlier sync", at: NOW - 86_400_000, end: NOW - 86_400_000 + 1 };
+    const earlier = { kind: "meeting" as const, key: fixtureEventKey("cal", "prior"), title: "Earlier sync", at: NOW - 86_400_000, end: NOW - 86_400_000 + 1 };
     expect(linkToMeeting(db, subject("note", `note:${note.id}`), earlier, { id: "prior-link", requestId: "00000000-0000-4000-8000-0000000000aa", origin: "desk", now: NOW }).ok).toBe(true);
-    setPreviousRelation(db, { event: EVENT, eventConnection: "cal", previousEvent: "cal:cal:prior", previousConnection: "cal" }, NOW);
+    setPreviousRelation(db, { event: EVENT, eventConnection: "cal", previousEvent: fixtureEventKey("cal", "prior"), previousConnection: "cal" }, NOW);
     const data = fixture();
     data.events.push({ id: "prior", title: "Earlier sync", start: new Date(NOW - 86_400_000).toISOString(), end: new Date(NOW - 86_400_000 + 3_600_000).toISOString() });
     const rt = await briefRuntime(options, data);

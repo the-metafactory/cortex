@@ -1,3 +1,4 @@
+import { fixtureEventId } from "./fixtures/calendar-key";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { initDatabase } from "../db/init";
@@ -24,7 +25,7 @@ describe("the source contract", () => {
       events: [{ id: "e1", start: at("13:00"), title: "DA results" }, { id: "e2", start: "not a date", title: "x" }],
       items: [mail(), { kind: "mail", id: "m2" }],
     }));
-    expect(parsed.events.map((e) => e.id)).toEqual(["e1"]);
+    expect(parsed.events.map((e) => e.id)).toEqual([fixtureEventId("e1")]);
     expect(parsed.mail.map((m) => m.id)).toEqual(["m1@x"]);
     expect(parsed.dropped).toBe(2);
   });
@@ -48,7 +49,7 @@ describe("the source contract", () => {
       events: [{ id: "a", start: at("13:00"), title: "ok", url: "https://teams.example" }, { id: "b", start: at("14:00"), title: "bad", url: "javascript:alert(1)" }],
       items: [mail({ url: "message://%3Cm%3E" }), mail({ id: "m2", url: "data:text/html,x" })],
     }));
-    expect(parsed.events.map((e) => e.id)).toEqual(["a"]);
+    expect(parsed.events.map((e) => e.id)).toEqual([fixtureEventId("a")]);
     expect(parsed.mail.map((m) => m.id)).toEqual(["m1@x"]);
     expect(parsed.dropped).toBe(2);
   });
@@ -64,11 +65,11 @@ describe("the source contract", () => {
       ],
     }));
     expect(parsed.events.map((e) => ({ id: e.id, organizer: e.organizer, attendees: e.attendees }))).toEqual([
-      { id: "a", organizer: { name: "Grace", address: "grace@example.org" }, attendees: [{ address: "bob@example.org" }] },
-      { id: "b", organizer: null, attendees: undefined },
-      { id: "c", organizer: undefined, attendees: [] },
-      { id: "d", organizer: undefined, attendees: undefined },
-      { id: "e", organizer: undefined, attendees: [] },
+      { id: fixtureEventId("a"), organizer: { name: "Grace", address: "grace@example.org" }, attendees: [{ address: "bob@example.org" }] },
+      { id: fixtureEventId("b"), organizer: null, attendees: undefined },
+      { id: fixtureEventId("c"), organizer: undefined, attendees: [] },
+      { id: fixtureEventId("d"), organizer: undefined, attendees: undefined },
+      { id: fixtureEventId("e"), organizer: undefined, attendees: [] },
     ]);
     expect(parsed.dropped).toBe(0);
   });

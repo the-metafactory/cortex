@@ -1,3 +1,4 @@
+import { fixtureEventKey } from "./fixtures/calendar-key";
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { initDatabase } from "../db/init";
@@ -188,7 +189,7 @@ test("GET /api/desk serves every why phrase code beside its original sentence or
     method: "REQUEST", uid: "invitation", sequence: 0, summary: "Invitation content", start: meetingStart,
     organizer: { address: "organizer@example.test" }, attendee: { address: "reader@example.test", status: "NEEDS-ACTION" }, attendees: 2,
   } }), letter("suspicious", { headers: { authResults: { dmarc: "fail" } } })];
-  for (const id of ["linked", "ranked", "deadline", "unsubscribe"]) classify(id, id === "linked" ? { category: "meeting", meetingKey: "cal:fixture:review" } : {});
+  for (const id of ["linked", "ranked", "deadline", "unsubscribe"]) classify(id, id === "linked" ? { category: "meeting", meetingKey: fixtureEventKey("fixture", "review") } : {});
   classify("precedent", { predictedAction: "archive", precedents: { basis: "sender", note: "Original precedent note", items: [
     { subject: "Old mail", at: EARLIER, correction: false, action: "archive", sender: "news@example.test" },
     { subject: "Other action", at: EARLIER, correction: false, action: "keep", sender: "other@example.test" },
@@ -200,8 +201,8 @@ test("GET /api/desk serves every why phrase code beside its original sentence or
   const reminder = addNote(db, "reminder", "Reminder content", NOW - 60_000, EARLIER);
   view = await read();
   check(view, `reminder:${reminder.id}`, `You asked to be reminded today at ${clock(NOW - 60_000)}.`, { code: "reminder.due", params: { dueAt: iso(NOW - 60_000) } });
-  check(view, `meeting:cal:fixture:review@${NOW + 5 * 60_000}`, "It starts in 5 minutes.", { code: "meeting.soon", params: { startsAt: meetingStart } });
-  check(view, `meeting-after:cal:fixture:ended@${NOW - 10 * 60_000}`, "It ended 5 minutes ago.", { code: "meeting.ended", params: { endedAt: iso(NOW - 5 * 60_000) } });
+  check(view, `meeting:${fixtureEventKey("fixture", "review")}@${NOW + 5 * 60_000}`, "It starts in 5 minutes.", { code: "meeting.soon", params: { startsAt: meetingStart } });
+  check(view, `meeting-after:${fixtureEventKey("fixture", "ended")}@${NOW - 10 * 60_000}`, "It ended 5 minutes ago.", { code: "meeting.ended", params: { endedAt: iso(NOW - 5 * 60_000) } });
   check(view, "mail:received", `It arrived today at ${clock(EARLIER)}.`, { code: "mail.received", params: { receivedAt: iso(EARLIER) } });
   expectWhyContent(check(view, "mail:possible", `It may be about "Budget review" today at ${clock(Date.parse(meetingStart))}.`, { code: "mail.meeting-possible", params: { meetingStart } }), { meetingTitle: "Budget review" });
   expectWhyContent(check(view, "mail:linked", `${CLASSIFIER_REASON}. The meeting is today at ${clock(Date.parse(meetingStart))}.`, { code: "mail.meeting-linked", params: { meetingStart } }), { reason: CLASSIFIER_REASON, meetingTitle: "Budget review" });
@@ -219,7 +220,7 @@ test("GET /api/desk serves every why phrase code beside its original sentence or
   expect(item(view, "mail:ranked").why).toBe(`${CLASSIFIER_REASON}.`);
   expect(item(view, "mail:ranked").whyPhrase).toBeUndefined();
   expectWhyContent(item(view, "mail:ranked"), { reason: CLASSIFIER_REASON });
-  for (const key of ["mail:linked", "mail:deadline", "mail:vip", "mail:ranked", `reminder:${reminder.id}`, `meeting:cal:fixture:review@${NOW + 5 * 60_000}`]) {
+  for (const key of ["mail:linked", "mail:deadline", "mail:vip", "mail:ranked", `reminder:${reminder.id}`, `meeting:${fixtureEventKey("fixture", "review")}@${NOW + 5 * 60_000}`]) {
     const reason = item(view, key).interrupt?.reason;
     expect(reason).toBeDefined();
     if (!reason) throw new Error(`Missing interruption for ${key}`);
@@ -281,7 +282,7 @@ test("GET, a snooze answer and the classifier input serve every label phrase cod
   expect(labelCodes(view)).toEqual(["assistant.retry", "correction.source", "mail.assistant", "mail.sweep-category", "mailrule.release", "task.link", "vip.add"]);
   const snoozed = [
     await postSnooze({ kind: "tomorrow" }),
-    await postSnooze({ kind: "meeting", event: "cal:fixture:review" }),
+    await postSnooze({ kind: "meeting", event: fixtureEventKey("fixture", "review") }),
     await postSnooze({ kind: "person", address: "sender@example.test" }),
   ];
   expect(snoozed.map(phrase => phrase?.code)).toEqual(["mail.put-away-time", "mail.put-away-meeting", "mail.put-away-person"]);

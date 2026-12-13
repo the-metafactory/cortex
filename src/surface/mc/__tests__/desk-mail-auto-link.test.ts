@@ -1,3 +1,4 @@
+import { fixtureEventKey } from "./fixtures/calendar-key";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { initDatabase } from "../db/init";
@@ -19,7 +20,7 @@ const NOW = new Date("2026-11-04T09:00:00").getTime();
 const iso = (hour: number, day = 4): string => new Date(2026, 10, day, hour).toISOString();
 const MEETING: SourceEvent = { id: "k1", title: "Venue walkthrough", start: iso(14, 5), end: iso(15, 5) };
 const PAST: SourceEvent = { id: "p1", title: "Morning standup", start: iso(7), end: iso(8) };
-const MEETING_KEY = "cal:work-calendar:k1";
+const MEETING_KEY = fixtureEventKey("work-calendar", "k1");
 
 const mail = (id: string, over: Partial<SourceMail> = {}): SourceMail => ({
   kind: "mail", id, from: { name: "Ada Lovelace", address: "ada@example.org" }, subject: `Agenda ${id}`, receivedAt: iso(8), unread: true, account: "work", url: `message://${id}`, ...over,
@@ -122,7 +123,7 @@ describe("an auto-link in the classifier pass", () => {
   it("links nothing for a meeting key the Desk does not list, or a meeting that is over", async () => {
     const s = deskWithClassifier([mail("m1"), mail("m2")]);
     s.answers.set("m1", { ...LINK_MEETING, meetingKey: "cal:work-calendar:nope" });
-    s.answers.set("m2", { ...LINK_MEETING, meetingKey: "cal:work-calendar:p1" });
+    s.answers.set("m2", { ...LINK_MEETING, meetingKey: fixtureEventKey("work-calendar", "p1") });
     await s.compose();
     expect(linksCount()).toBe(0);
     expect(doneRows()).toEqual([]);

@@ -7,11 +7,12 @@ import { DEFAULT_SETTINGS, type AppState } from "../../../balance";
 import { HandledLedger } from "../desk/actions";
 import { loadBalanceState, saveBalanceState } from "../desk/balance-store";
 import type { DeskOptions, DeskRuntime } from "../desk/compose";
-import { activeMailLink, linkedMailIds, linkStudioMail, linkToMeeting, meetingLinks, offDeskIds, readLink } from "../desk/links";
+import { activeMailLink, linkedMailIds, linksToMeeting, linkStudioMail, linkToMeeting, meetingLinks, offDeskIds, readLink } from "../desk/links";
 import { handleDeskLinks } from "../api/desk-links";
 import { addNote } from "../desk/notes";
 import type { SourceEvent } from "../desk/sources/command";
 import { historySentence, queryMailLog } from "../desk/mail-log";
+import { readSnooze } from "../desk/mail-snooze";
 import { createRule, pendingRuleMail } from "../desk/mail-rules";
 import { SourceCache, type SourceMail } from "../desk/sources/command";
 import { initDatabase } from "../db/init";
@@ -210,6 +211,49 @@ describe("link to a meeting", () => {
     expect(events[0]?.links?.map(link => link.id)).toEqual([scoped]);
     expect(events[1]?.links).toBeUndefined();
     expect(readLink(db, legacy)).toMatchObject({ state: "linked", toKey: legacy });
+  });
+
+  it("never assigns a historical bare link or dismissal to a meeting without calendar metadata", async () => {
+    const atStart = at(4, 9);
+    const atEnd = at(4, 9) + 45 * 60000;
+    const key = "cal:work-mail:e1";
+    expect(linkToMeeting(db, { kind: "note", key: "note:one", title: "Note", mail: null }, {
+      kind: "meeting", key, title: "Earlier", at: atStart, end: atEnd,
+    }, { origin: "desk", now: NOW, id: "old", requestId: REQUEST }).ok).toBe(true);
+    db.run("INSERT INTO desk_meeting_dismissals VALUES (?, ?, ?, ?)", [`${key}@${atStart}`, "dismissed", NOW, at(5)]);
+    const replacement = { ...meeting(atStart, atEnd), calendar: undefined, calendarId: undefined };
+    const view = await composeWith(db, options, withEvents([], [replacement]), NOW);
+    expect(view.today[0]?.links).toBeUndefined();
+    expect(view.today[0]?.key).not.toBe(key);
+    expect(view.items.filter(item => item.kind === "meeting-after").map(item => item.eventKey)).toEqual([view.today[0]!.key]);
+  });
+
+  it("keeps a link and snooze on the surviving occurrence when its sibling leaves the reading", async () => {
+    const items = [mail("m1"), mail("m2")];
+    const later = meeting(at(4, 16), at(4, 17));
+    const first = withEvents(items, [meeting(), later]);
+    const key = (await composeWith(db, options, first, NOW)).today[1]!.key;
+    expect((await act(first, { action: "attach", key: "mail:m1", requestId: REQUEST, to: { kind: "meeting", event: key } })).status).toBe(200);
+    expect((await act(first, { action: "snooze", key: "mail:m2", until: { kind: "meeting", event: key } })).status).toBe(200);
+    const view = await composeWith(db, options, withEvents(items, [later]), at(4, 11));
+    expect(view.today[0]?.links?.map(link => link.key)).toEqual(["mail:m1"]);
+    expect(linksToMeeting(db, view.today[0]!.key, at(4, 16)).map(link => link.fromKey)).toEqual(["mail:m1"]);
+    expect(readLink(db, "link-1")).toMatchObject({ state: "linked", toKey: key });
+    expect(readSnooze(db, "m2")).toMatchObject({ state: "snoozed", eventKey: key });
+    expect(view.items.some(item => item.kind === "mail")).toBe(false);
+    await composeWith(db, options, withEvents(items, [meeting()]), at(4, 12));
+    expect(readLink(db, "link-1")?.state).toBe("lost");
+    expect(readSnooze(db, "m2")?.state).toBe("back");
+  });
+
+  it("shows a singleton link only on its original instant when a recurring sibling appears", async () => {
+    const items = [mail("m1")];
+    const first = withEvents(items, [meeting()]);
+    expect((await act(first, { action: "attach", key: "mail:m1", requestId: REQUEST, to: { kind: "meeting", event: EVENT } })).status).toBe(200);
+    const view = await composeWith(db, options, withEvents(items, [meeting(), meeting(at(4, 16), at(4, 17))]), at(4, 11));
+    expect(view.today.map(event => event.links?.map(link => link.key))).toEqual([["mail:m1"], undefined]);
+    expect(linksToMeeting(db, view.today[0]!.key, at(4, 14))).toHaveLength(1);
+    expect(linksToMeeting(db, view.today[1]!.key, at(4, 16))).toHaveLength(0);
   });
 
   it("never assigns a link to another calendar reusing a singleton event id", async () => {

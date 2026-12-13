@@ -1,3 +1,4 @@
+import { fixtureEventKey } from "./fixtures/calendar-key";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
 import { initDatabase } from "../db/init";
@@ -49,9 +50,9 @@ describe("Desk interruptions", () => {
     const transport = new FakeTransport();
     const cache = calendar([standup]);
     const first = await tick(transport, NOW, desk(), cache);
-    expect(first.pushed).toEqual([{ key: `meeting:cal:cal:e1@${NOW + 10 * MIN}`, status: "sent" }]);
+    expect(first.pushed).toEqual([{ key: `meeting:${fixtureEventKey("cal", "e1")}@${NOW + 10 * MIN}`, status: "sent" }]);
     expect(transport.sent).toEqual([{
-      key: `meeting:cal:cal:e1@${NOW + 10 * MIN}`,
+      key: `meeting:${fixtureEventKey("cal", "e1")}@${NOW + 10 * MIN}`,
       title: `"Stand-up" starts at ${new Date(NOW + 10 * MIN).toTimeString().slice(0, 5)}.`,
       why: "It starts in 10 minutes.",
       action: { label: "Join", url: "https://meet.example/abc" },
@@ -62,7 +63,7 @@ describe("Desk interruptions", () => {
     expect(transport.sent).toHaveLength(1);
     const later = await tick(transport, NOW + 3 * MIN, desk(), cache);
     expect(later.view.items[0]?.interrupt).toEqual({ delivery: "sent", reason: { code: "meeting.soon", phrase: { code: "meeting.soon" } } });
-    expect(readDeliveries(db).get(`meeting:cal:cal:e1@${NOW + 10 * MIN}`)?.ref).toBe("m-1");
+    expect(readDeliveries(db).get(`meeting:${fixtureEventKey("cal", "e1")}@${NOW + 10 * MIN}`)?.ref).toBe("m-1");
   });
 
   it("keeps the push history in the MC db, so a restart does not push again", async () => {
@@ -93,9 +94,9 @@ describe("Desk interruptions", () => {
       { ...standup, id: "sync", start: new Date(late + 8 * MIN).toISOString() },
     ]);
     const view = await composeDesk(db, desk(), undefined, { now: late, sourceCache: cache });
-    expect(view.today.some((e) => e.key === "cal:cal:budget")).toBe(true);
-    expect(view.ahead.some((e) => e.key === "cal:cal:budget")).toBe(true);
-    expect(view.items.filter((i) => i.kind === "meeting").map((i) => i.key).sort()).toEqual([`meeting:cal:cal:budget@${late + 5 * MIN}`, `meeting:cal:cal:sync@${late + 8 * MIN}`]);
+    expect(view.today.some((e) => e.key === fixtureEventKey("cal", "budget"))).toBe(true);
+    expect(view.ahead.some((e) => e.key === fixtureEventKey("cal", "budget"))).toBe(true);
+    expect(view.items.filter((i) => i.kind === "meeting").map((i) => i.key).sort()).toEqual([`meeting:${fixtureEventKey("cal", "budget")}@${late + 5 * MIN}`, `meeting:${fixtureEventKey("cal", "sync")}@${late + 8 * MIN}`].sort());
     const keys = view.items.map((i) => i.key);
     expect(new Set(keys).size).toBe(keys.length);
   });
@@ -182,7 +183,7 @@ describe("Desk interruptions", () => {
     const store = new Map<string, string>();
     const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
     const fresh = freshInterrupts(view, loadSeen(storage, "desk.chimed"));
-    expect(fresh).toEqual([`meeting:cal:cal:e1@${NOW + 10 * MIN}`]);
+    expect(fresh).toEqual([`meeting:${fixtureEventKey("cal", "e1")}@${NOW + 10 * MIN}`]);
     rememberSeen(storage, "desk.chimed", loadSeen(storage, "desk.chimed"), fresh);
     expect(freshInterrupts(view, loadSeen(storage, "desk.chimed"))).toEqual([]);
     const silent = new Map<string, string>();
@@ -225,7 +226,7 @@ describe("Desk interruptions", () => {
   });
 
   it("shows a push that never finished as failed once it is stuck", async () => {
-    const key = `meeting:cal:cal:e1@${NOW + 10 * MIN}`;
+    const key = `meeting:${fixtureEventKey("cal", "e1")}@${NOW + 10 * MIN}`;
     db.query("INSERT INTO desk_deliveries (item_key, transport, status, title, created_at, updated_at) VALUES (?, 'discord', 'sending', 't', ?, ?)").run(key, NOW - 6 * MIN, NOW - 6 * MIN);
     const transport = new FakeTransport();
     const { view, pushed } = await tick(transport, NOW);

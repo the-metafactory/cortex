@@ -187,7 +187,7 @@ interface Gathered {
 type LazyReaders = () => Promise<BriefReaders>;
 
 async function gatherLinked(db: Database, eventKey: string, meeting: MeetingFacts, readers: LazyReaders): Promise<Gathered> {
-  const rows = linksToMeeting(db, eventKey);
+  const rows = linksToMeeting(db, eventKey, meeting.at);
   const evidence = new Map<string, EvidenceFact>();
   const gaps = new Map<string, BriefGap>();
   const fingerprints = new Map<string, string>();
