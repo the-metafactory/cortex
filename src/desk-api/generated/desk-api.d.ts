@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.15.0";
+export declare const DESK_API_VERSION = "2.16.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -973,6 +973,15 @@ export type MyDayOutlineNode = Omit<OutlineNode, "children"> & {
 	recurrence?: RecurrenceProjection;
 };
 export interface MyDayView {
+	priority?: {
+		date: string;
+		revision: number;
+		coverage: "complete" | "partial";
+		items: {
+			id: string;
+			reason: "manual" | TodayItem["reason"];
+		}[];
+	};
 	work: {
 		confirmedIds: string[];
 		selection: {

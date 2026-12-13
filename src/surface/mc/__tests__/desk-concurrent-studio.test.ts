@@ -26,6 +26,8 @@ test("concurrent Day and Everything polls keep a healthy Studio project and its 
     expect(day.studioStatus).toBe("synced");
     expect(day.studioProjects).toMatchObject([{ slug: "sketch", state: "active" }]);
     expect(day.studioTasks).toHaveLength(1);
+    expect(day.priority?.coverage).toBe("complete");
+    expect(day.priority?.items.map(item => item.id)).toEqual(day.studioTasks.map(task => task.id));
     expect(day.items.map(row => row.task.title)).toEqual(["Respond to the note on Which sketch?"]);
     return day.studioTasks;
   };
@@ -46,6 +48,8 @@ test("concurrent Day and Everything polls keep a healthy Studio project and its 
     try {
       const held = await read<MyDayView>("/my-day");
       expect(held.studioStatus).toBe("unavailable");
+      expect(held.priority?.coverage).toBe("partial");
+      expect(held.priority?.items).toEqual([]);
       await expect(syncStudioBalance(stack.db, stack.runtime.options, Date.now(), true)).rejects.toThrow("busy or unavailable");
       expect(await acquireStudioLock(stack.directory)).toBeNull();
     } finally { await release(); }

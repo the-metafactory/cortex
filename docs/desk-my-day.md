@@ -6,6 +6,14 @@ Use **Swap** to choose from up to three engine alternates. **Just one thing** ke
 
 **Not today** defers one task until tomorrow. **Undo** survives reload and removes that deferral alone. It preserves other edits and completions. If someone changes that deferral again, Undo refuses to replace their change. A change from yesterday cannot mutate today’s contract.
 
+## Read priorities across the outline
+
+Desk API 2.16 adds an optional `priority` field to `GET /api/desk/my-day`. Its `items` array gives each ranked task’s `id` and `reason` beyond the limits on Day picks and alternates. A valid manual selection comes first (`manual`), followed by urgent deadlines (`due`) and the remaining Balance recommendations (`focus` or `balance`). This order leaves the plan unchanged.
+
+Use the order only with the matching `date` and `revision`. Join by task ID and keep other visible open tasks in outline order after the ranked tasks. Fall back to outline order when the field is absent. A task can be open and unranked, for example when an earlier step blocks it.
+
+`coverage` describes the sources for this ranking. It is `partial` when Studio is unavailable, a linked project has unknown state or a Balance observation is stale, unavailable or conflicted. Keep the warning visible while filtering. A `complete` reading still allows unranked tasks.
+
 ## Turn a request into a task
 
 Open an item’s menu or detail panel and choose **→ todo**. The Desk creates an Inbox task with the source link and any reported deadline. It hides that source episode from the Day without changing the original mail or Ranger node. Repeating the move does not duplicate the task. The move is bound to the episode you saw. If the source changes before your click arrives, the Desk asks you to refresh. Mail classification can change its wording without creating a new source episode. A new stopped episode on the same Ranger node can appear again.
