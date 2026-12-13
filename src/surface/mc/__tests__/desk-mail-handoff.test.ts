@@ -493,15 +493,21 @@ describe("Ivy's answer", () => {
   });
 
   it("keeps short acknowledgements and ordinary closing paragraphs", () => {
-    for (const reply of ["Thanks, confirmed.", "Thank you, understood.", "Thanks, Confirmed.", "Thanks, confirmed", "Yes.\n\nThanks", "Yes.\n\nThank you", "Yes.\n\nSee you tomorrow.", "Anne"]) {
+    const replies = [
+      "Thanks, confirmed.", "Thank you, understood.", "Thanks, Confirmed.", "Thanks, confirmed", "Thanks, Confirmed", "Thank you, Understood",
+      "Thanks,\nConfirmed", "Thanks,\n\nConfirmed.", "Thank you,\r\nYes.", "All set.\nOK", "Hi Anne,\nAgreed.", "Hallo,\nDanke.",
+      "Yes.\n\nThanks", "Yes.\n\nThank you", "Yes.\n\nSee you tomorrow.", "Anne",
+    ];
+    for (const reply of replies) {
       const body = { findings: ["x"], reply };
       expect(readHandoffAnswer(JSON.stringify({ ...body, sign: false }))).toEqual(body);
+      expect(readHandoffAnswer(JSON.stringify({ ...body, sign: true }), "Anne-Lise")?.reply).toBe(`${reply}\n\nAnne-Lise`);
     }
   });
 
   it("refuses a separate trailing name even without a closing", () => {
     for (const sign of [true, false]) {
-      for (const reply of ["Yes.\n\nAnne", "Yes.\r\n \r\nAnne-Lise", "Yes.\n\nAnne de Lune"]) {
+      for (const reply of ["Yes.\nAnne", "Yes.\n\nAnne", "Yes.\r\n \r\nAnne-Lise", "Yes.\n\nAnne de Lune", "Yes.\nAnne.", "Yes.\nA.", "Yes.\nA.L.", "Yes.\nA. L.", "Yes.\nA.-L. Lune"]) {
         const raw = JSON.stringify({ findings: ["x"], reply, sign });
         expect(readHandoffAnswer(raw, "Anne-Lise")).toBeNull();
         expect(readHandoffAnswer(raw)).toBeNull();
@@ -512,7 +518,7 @@ describe("Ivy's answer", () => {
   it("refuses a sign-off embedded in the body regardless of the signature decision or account", () => {
     for (const sign of [true, false]) {
       const answer = (reply: string) => JSON.stringify({ findings: ["x"], reply, sign });
-      for (const closing of ["Best,\nAnne", "Kind regards,\r\n\r\nAnne-Lise", "Viele Grüße\nAnne", "Mit freundlichen Grüssen\nAnne", "Liebe Grüsse, Anne"]) {
+      for (const closing of ["Best,\nAnne", "Kind regards,\r\n\r\nAnne-Lise", "Viele Grüße\nAnne", "Mit freundlichen Grüssen\nAnne", "Liebe Grüsse, Anne", "Best, Anne.", "Thanks, A.L.", "Kind regards,\n\nA. Lune"]) {
         const signed = answer(`Yes.\n\n${closing}`);
         expect(readHandoffAnswer(signed, "Anne-Lise")).toBeNull();
         expect(readHandoffAnswer(signed)).toBeNull();

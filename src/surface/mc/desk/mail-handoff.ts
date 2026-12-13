@@ -327,16 +327,20 @@ const AnswerSchema = z.object({
 });
 
 const closingLine = /^(?:best(?: wishes| regards)?|(?:kind |warm )?regards|sincerely|cheers|thanks|thank you|(?:mit freundlichen |freundliche |viele |liebe |beste |herzliche )?grü(?:ss|ß)en?|lg|vg|mfg)$/iu;
-const nameLine = /^\p{Lu}[\p{L}\p{M}’'-]*(?:[ \t]+(?:de|du|der|van|von|\p{Lu}[\p{L}\p{M}’'-]*)){0,4}$/u;
+const acknowledgement = /^(?:yes|no|ok(?:ay)?|confirmed|understood|agreed|noted|received|done|great|perfect|sure|ja|nein|danke|einverstanden|bestätigt|verstanden|erledigt)$/iu;
+const namePart = /^\p{Lu}[\p{L}\p{M}’'.-]*$/u;
+const nameParticle = /^(?:de|du|der|van|von)$/u;
 
 function hasEmbeddedSignature(reply: string): boolean {
-  const lines = reply.split(/\r\n?|\n/u).map((line) => line.trim());
-  const last = lines.at(-1) ?? "";
+  const lines = reply.split(/[\r\n\u2028\u2029]+/u);
+  const last = lines.at(-1)?.trim() ?? "";
   const comma = last.indexOf(",");
-  if (comma >= 0) return closingLine.test(last.slice(0, comma)) && nameLine.test(last.slice(comma + 1).trim());
-  if (!nameLine.test(last) || closingLine.test(last)) return false;
-  const previous = lines.at(-2);
-  return previous === "" || closingLine.test(previous?.replace(/,$/u, "") ?? "");
+  if (comma < 0 && lines.length === 1) return false;
+  if (comma >= 0 && !closingLine.test(last.slice(0, comma).trim())) return false;
+  const candidate = last.slice(comma + 1).trim().replace(/\.$/u, "");
+  if (acknowledgement.test(candidate) || closingLine.test(candidate)) return false;
+  const words = candidate.split(/\s+/u);
+  return words.every((word, i) => namePart.test(word) || (i > 0 && i < words.length - 1 && nameParticle.test(word)));
 }
 
 /** The assistant's answer as findings and a reply, from a JSON object anywhere in the text; null when there is none. */
