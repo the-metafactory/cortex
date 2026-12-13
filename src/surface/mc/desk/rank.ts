@@ -109,7 +109,7 @@ export function asOf(now: number, at: number): string {
 
 export const repoName = (repo: string): string => repo.split("/").pop() ?? repo;
 
-type Add = (item: DeskItem) => void;
+type Add = (item: DeskItem, entry?: RangerNeedsYou) => void;
 type Titles = Map<string, { title: string; url?: string }>;
 
 export const parsedOr = (iso: string | undefined, fallback: number): number => {
@@ -124,7 +124,7 @@ export function rankItems(input: RankInput): DeskItem[] {
   const items = new Map<string, DeskItem>();
   const titles: Titles = input.ranger ? new Map([...rangerTitles(input.ranger)].map(([ref, value]) => [canonicalTaskRef(ref), value])) : new Map<string, { title: string; url?: string }>();
   const listedTasks = new Set<string>();
-  const add: Add = (item) => {
+  const add: Add = (item, entry) => {
     const ref = canonicalTaskRef(item.detail.refs[0] ?? "");
     const task = item.source === "ranger" ? input.waitingTasks?.get(ref) : undefined;
     if (task?.kind === "closed") return;
@@ -133,13 +133,16 @@ export function rankItems(input: RankInput): DeskItem[] {
     const question = task?.kind === "open" ? task.question ?? item.question?.condition ?? item.question?.reason : undefined;
     const repo = ref.split("#")[0] ?? ref;
     const ruleCard = item.kind === "decision" || item.kind === "grilling";
-    const enriched = task?.kind === "open" ? {
+    const withIssue = task?.kind === "open" ? {
       ...item,
       title: ruleCard ? item.title : `"${task.title}" needs you.`,
       why: questionWhy(nextAct(task, item.kind, question), repo),
       ...(question || !ruleCard ? questionPhrase(question, repo) : {}),
       detail: { ...item.detail, summary: question ?? item.detail.summary, links: issueLinks(task.url) },
     } : item;
+    const enriched = entry && missingWorkspace(entry)
+      ? workspaceCard(item, entry, task)
+      : workspaceContext(withIssue, item, task, entry);
     const unavailable = item.kind === "grilling" && !input.conversations;
     const why = unavailable ? "Conversations are not set up on this stack." : enriched.why;
     if (!items.has(item.key)) items.set(item.key, {
@@ -158,6 +161,65 @@ export function rankItems(input: RankInput): DeskItem[] {
 function rulingAction(n: RangerNeedsYou, url: string | undefined, rulingActions: boolean): DeskAction {
   if (rulingActions && retryable(n)) return action(RULING_ACTION, "primary", true);
   return { ...action("open", "primary", url !== undefined), labelPhrase: { code: "ranger.ruling" }, ...(url ? { url } : {}) };
+}
+
+function workspaceContext(card: DeskItem, original: DeskItem, task?: WaitingTask, entry?: RangerNeedsYou): DeskItem {
+  const condition = original.question?.condition;
+  if (!entry || entry.queued || !condition || !/^provision\s/i.test(condition) || !/\bworktree\b/i.test(condition)) return card;
+  const issue = task?.kind === "open" ? task.question : null;
+  const why = ["Check whether the worker has a working copy of the project.", issue].filter(Boolean).join(" ");
+  return {
+    ...card, why, ...questionPhrase(why, entry.repo),
+    suggestion: ["If a working copy is needed, ask whoever manages the workspace to prepare it.", card.suggestion].filter(Boolean).join(" "),
+    detail: { ...card.detail, summary: original.detail.summary },
+  };
+}
+
+function provisionRequest(condition: string | null | undefined): boolean {
+  if (!condition) return false;
+  const instruction = condition.trim().replace(/\s+/g, " ").replace(/\.$/, "")
+    .replace(/ (?:for|in) [\w.-]+\/[\w.-]+$/i, "");
+  return /^provision(?: and assign)? (?:a |the )?(?:(?:clean|dedicated|isolated|implementation|new|separate) ){0,4}(?:branch and )?(?:worktree|checkout|working copy)$/i.test(instruction);
+}
+
+export function missingWorkspace(entry: RangerNeedsYou): boolean {
+  if (entry.queued) return false;
+  const report = agentQuestion(entry.reason?.detail);
+  if (!report) return false;
+  if (report.condition && !provisionRequest(report.condition) && !/^restore (?:the )?(?:directory|worktree|checkout|working copy)\.?$/i.test(report.condition)) return false;
+  const fact = report.reason.replace(/^(?:blocked|failed|error|setup):\s*/i, "").trim().replace(/\s+/g, " ")
+    .replace(/\.$/, "").replace(/ (?:at \/[\w./-]+|for this task)$/i, "");
+  return /^(?:the )?(?:assigned |local |required )?(?:worktree|checkout|working copy) (?:is missing|is absent|not found|does not exist)$/i.test(fact)
+    || /^missing (?:worktree|checkout|working copy)$/i.test(fact)
+    || /^(?:there is )?no (?:worktree|git checkout|working copy)$/i.test(fact)
+    || /^(?:there is )?no (?:worktree|(?:git )?checkout|working copy) (?:found|(?:is )?available)$/i.test(fact)
+    || /^this task has no (?:dedicated |assigned )?(?:worktree|checkout|working copy)(?: in the checkout)?$/i.test(fact);
+}
+
+const LATER_EFFECT = "Choosing later sets this card aside for now.";
+const TASK_EFFECT = "Creating a task records a reminder without restarting the work.";
+
+function workspaceCard(item: DeskItem, entry: RangerNeedsYou, task: WaitingTask | undefined): DeskItem {
+  const why = "The worker needs a working copy of the project. Ask whoever manages the workspace to set up or restore that copy.";
+  const links = task?.kind === "open" ? issueLinks(task.url) : item.detail.links;
+  const issue = links.length ? " Opening the issue only shows the original request." : "";
+  return {
+    ...item,
+    title: `"${task?.kind === "open" ? task.title : entry.title}" is blocked by a setup problem.`,
+    why, ...questionPhrase(why, entry.repo),
+    suggestion: `Details show the technical report.${issue} ${TASK_EFFECT} ${LATER_EFFECT}`,
+    question: undefined,
+    explanation: undefined,
+    actions: [{ ...LOOK, role: "primary" }, LATER],
+    detail: { ...item.detail, links },
+  };
+}
+
+function rulingEffects(primary: DeskAction): string {
+  const effect = primary.id === RULING_ACTION
+    ? "Confirming records your answer and requests that the worker resume."
+    : primary.wired ? "Opening the issue lets you read or answer it without restarting the work." : "No issue link or direct reply is available.";
+  return `${effect} Details show the report. ${TASK_EFFECT} ${LATER_EFFECT}`;
 }
 
 function rangerNeedsYouItems({ now, ranger, areas, rangerActions = false, rulingActions = false, explanations }: RankInput, add: Add): void {
@@ -184,6 +246,7 @@ function rangerNeedsYouItems({ now, ranger, areas, rangerActions = false, ruling
     };
     if (n.reason?.class === "blocked") {
       const question = agentQuestion(n.reason.detail);
+      const primary = rulingAction(n, n.url, rulingActions);
       const explanation = explanations?.get(rangerItemKey(ref));
       add({
         ...base, kind: "agent-blocked",
@@ -191,12 +254,13 @@ function rangerNeedsYouItems({ now, ranger, areas, rangerActions = false, ruling
         why: `The agent in ${repoName(n.repo)} cannot go on without a decision from you.`,
         whyPhrase: { code: "ranger.blocked", params: { repo: repoName(n.repo) } },
         score: 65 - ageDays * 2,
-        actions: [rulingAction(n, n.url, rulingActions), LOOK, LATER],
+        actions: [primary, LOOK, LATER],
+        ...(!n.queued && !explanation ? { suggestion: rulingEffects(primary) } : {}),
         ...queuedCard,
         detail,
         ...(question ? { question } : {}),
         ...(explanation ? { explanation } : {}),
-      });
+      }, n);
     } else {
       add({
         ...base, kind: "agent-failed",
@@ -207,7 +271,7 @@ function rangerNeedsYouItems({ now, ranger, areas, rangerActions = false, ruling
         actions: [action("ranger.retry", "primary", rangerActions && retryable(n)), LOOK, action("ranger.park", "secondary", false)],
         ...queuedCard,
         detail,
-      });
+      }, n);
     }
   }
 }

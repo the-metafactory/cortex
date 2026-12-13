@@ -17,7 +17,7 @@ import type { Database } from "bun:sqlite";
 import type { GoalWordingResolver } from "../../../vigil/goal-wording";
 import type { VigilCadence } from "../../../vigil/staleness";
 import { listVigilSubjects, type VigilSubjectView } from "../../../vigil/subjects-view";
-import { ago, areaFor, goalShort, isRegressedGoalCheck, mailItems, parsedOr, rankItems, repoIsCloud, repoName, type AreaRule, type GoalActionsInput } from "./rank";
+import { ago, areaFor, goalShort, isRegressedGoalCheck, mailItems, missingWorkspace, parsedOr, rankItems, repoIsCloud, repoName, type AreaRule, type GoalActionsInput } from "./rank";
 import { readDecisions, type DecisionStore } from "./decisions";
 import { deskTimeZone, startOfDay } from "./time";
 import { SourceCache, TODO_AREA_MISSING, TODO_AREA_UNKNOWN, withConfiguredTodoArea, type DeskSourceConfig, type SourceMail, type SourceReading } from "./sources/command";
@@ -745,7 +745,7 @@ function buildToday(ranger: RangerState | null, items: DeskItem[], areas: AreaRu
     const at = parsedOr(n?.endedAt, NaN);
     if (!Number.isFinite(at) || at < startOfDay(now)) continue;
     const key = `stop:${item.key}`;
-    today.push({ key, at, title: item.kind === "agent-blocked" ? "An agent stopped to wait for your ruling" : "An agent stopped", note: item.title, area: item.area, kind: "agent-stop" });
+    today.push({ key, at, title: n && missingWorkspace(n) ? "A worker stopped because its working copy was missing" : item.kind === "agent-blocked" ? "An agent stopped to wait for your ruling" : "An agent stopped", note: item.title, area: item.area, kind: "agent-stop" });
     item.eventKey = key;
   }
   return today.sort((a, b) => a.at - b.at);

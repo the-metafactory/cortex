@@ -4,6 +4,7 @@ import { handleGetDesk } from "../api/desk";
 import { initDatabase } from "../db/init";
 import { HandledLedger } from "../desk/actions";
 import type { DeskOptions, DeskRuntime } from "../desk/compose";
+import { RulingExplainLoop } from "../desk/ruling";
 import type { RangerState } from "../desk/sources/ranger";
 import type { WaitingTask } from "../desk/sources/waiting";
 import type { DeskView } from "../desk/types";
@@ -16,7 +17,8 @@ const DESK: DeskOptions = {
   conversationProjects: [{ forge: { kind: "github", host: "github.example.test", repo: "example/project" } }, { forge: { kind: "gitlab", host: "lab.example.test", repo: "group/widget" } }],
 };
 
-describe("GET /api/desk mentions", () => {
+describe("GET /api/desk Ranger cards", () => {
+  let requests: string[];
   let db: Database;
   let ranger: ReturnType<typeof Bun.serve>;
   let server: ReturnType<typeof Bun.serve>;
@@ -25,7 +27,11 @@ describe("GET /api/desk mentions", () => {
   beforeEach(() => {
     db = initDatabase(":memory:");
     state = { current: [], needsYou: [], maps: [{ key: "map", repo: "example/map" }] };
-    ranger = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json(state) });
+    requests = [];
+    ranger = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => {
+      requests.push(request.method + " " + new URL(request.url).pathname);
+      return Response.json(state);
+    } });
     runtime = { options: { ...DESK, rangerUrl: ranger.url.origin }, ledger: new HandledLedger() };
     server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => new URL(request.url).pathname === "/api/desk" ? handleGetDesk(db, runtime, undefined) : new Response(null, { status: 404 }) });
   });
@@ -36,6 +42,159 @@ describe("GET /api/desk mentions", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     return await response.json() as DeskView;
   };
+
+  function enableRulings() {
+    if (!runtime.options) throw new Error("Expected Desk options");
+    runtime.options.rangerCli = { bin: "unused", config: "" };
+    runtime.options.somaBin = "unused";
+  }
+
+  function reportProvisioning(detail: string) {
+    enableRulings();
+    state.needsYou = [{
+      key: "example/demo#9", repo: "example/demo", nodeId: "1", title: "Build",
+      status: "blocked", actions: { resume: true }, reason: { class: "blocked", detail },
+    }];
+  }
+
+  it("distinguishes missing setup from a decision without running any action", async () => {
+    const detail = "resume once: restore the directory — Blocked: the assigned worktree is missing at /tmp/example.";
+    const url = "https://example.test/issues/1";
+    const base = { key: "example/app#9", repo: "example/app", status: "blocked", endedAt: new Date().toISOString(), actions: { resume: true } };
+    state.needsYou = [
+      { ...base, nodeId: "1", title: "Build", reason: { class: "blocked", detail } },
+      { ...base, nodeId: "2", title: "Choose format", reason: { class: "blocked", detail: "resume once: choose CSV or JSON — The worktree is ready." } },
+    ];
+    enableRulings();
+    runtime.waitingTasks = { read: async () => new Map<string, WaitingTask>([["example/app#1", { kind: "open", labels: [], node: null, title: "Build report", question: "How should this run?", url }]]) };
+    const loop = new RulingExplainLoop(async () => ({ sentence: "The repair finished. Retry now.", choices: [] }), async () => "Export a report.");
+    for (const explain of [undefined, loop]) {
+      if (explain) {
+        await explain.warm(state.needsYou);
+        runtime.rulingExplain = explain;
+      }
+      const view = await read();
+      const setup = view.items.find(i => i.key === "ranger:example/app#1");
+      const choice = view.items.find(i => i.key === "ranger:example/app#2");
+      expect(setup?.title).toContain("Build report");
+      expect(setup?.why).toContain("working copy");
+      expect(setup?.whyContent?.reason).toContain("working copy");
+      expect(setup?.detail.summary).toContain(detail);
+      expect(setup?.detail.links).toEqual([{ kind: "issue", url }]);
+      expect(setup?.actions.map(a => a.id)).toEqual(["detail", "snooze"]);
+      expect(setup?.suggestion).toMatch(/details.*issue.*task.*restart.*later/i);
+      expect(setup?.question).toBeUndefined();
+      expect(setup?.explanation).toBeUndefined();
+      expect(view.today.find(e => e.key === "stop:ranger:example/app#1")?.title).toContain("working copy");
+      expect(choice?.question?.condition).toBe("choose CSV or JSON");
+      expect(choice?.actions[0]?.id).toBe("ranger.rule");
+      expect(choice?.suggestion).toMatch(/record.*request.*resume/i);
+      expect(JSON.stringify(view.items)).not.toContain("Retry now");
+    }
+    expect(requests).toEqual(["GET /api/state", "GET /api/state"]);
+  });
+
+  it.each([
+    "No worktree.",
+    "No checkout found.",
+    "No checkout is available.",
+    "No checkout found at /tmp/example.",
+    "There is no checkout found.",
+    "There is no checkout available.",
+    "There is no checkout found at /tmp/example.",
+    "There is no working copy available.",
+    "There is no worktree.",
+    "resume once: Provision and assign a clean implementation worktree for example/demo — This task has no dedicated worktree in the checkout.",
+    "resume once: Provision a dedicated implementation branch and worktree in example/demo — No working copy is available.",
+  ])("explains a missing workspace: %s", async detail => {
+    reportProvisioning(detail);
+    const [card] = (await read()).items;
+    expect(card?.why).toContain("working copy");
+    expect(card?.why).toContain("set up");
+    expect(card?.detail.summary).toContain(detail);
+    expect(card?.actions.map(action => action.id)).toEqual(["detail", "snooze"]);
+    expect(requests).toEqual(["GET /api/state"]);
+  });
+
+  it.each([
+    "Provision a dedicated worktree",
+    "Provision and assign the worker a dedicated project worktree with matching branch",
+    "Provision a clean worktree in example/demo for task 7 or choose a different plan",
+    "Provision and assign the worker a clean worktree for example/demo on a dedicated branch, then decide which changes to keep",
+  ])("keeps the issue question and ruling alongside workspace context: %s", async condition => {
+    const detail = `resume once: ${condition} — Which branch should we use?`;
+    reportProvisioning(detail);
+    runtime.waitingTasks = { read: async () => new Map<string, WaitingTask>([["example/demo#1", { kind: "open", labels: [], node: null, title: "Build", question: "Which branch?", url: "https://example.test/issues/1" }]]) };
+    const [card] = (await read()).items;
+    expect(card?.why).toContain("working copy");
+    expect(card?.why).toContain("Which branch?");
+    expect(card?.whyContent?.reason).toBe(card?.why);
+    expect(card?.suggestion).toContain("working copy");
+    expect(card?.suggestion).toContain("records your answer");
+    expect(card?.actions[0]?.id).toBe("ranger.rule");
+    expect(card?.detail.summary).toContain(detail);
+    expect(card?.question?.condition).toBe(condition);
+    expect(requests).toEqual(["GET /api/state"]);
+  });
+
+  it.each([
+    "Provision a payment gateway for checkout",
+    "Provision a backup of the working copy of the contract for the editor",
+    "Provision checkout for the store after choosing the payment provider",
+  ])("keeps unrelated provisioning decisions free of workspace advice: %s", async condition => {
+    const detail = `resume once: ${condition} — Which provider should we use?`;
+    reportProvisioning(detail);
+    const [card] = (await read()).items;
+    expect(card?.why).not.toContain("working copy");
+    expect(card?.suggestion).not.toContain("working copy");
+    expect(card?.actions[0]?.id).toBe("ranger.rule");
+    expect(card?.question).toEqual({ condition, reason: "Which provider should we use?" });
+    expect(card?.detail.summary).toContain(detail);
+  });
+
+  it.each([
+    "No checkout for this task is required. Choose a format.",
+    "No checkout is available for this payment method. Choose another provider.",
+    "No checkout found. Which storefront should we use?",
+    "The worktree was missing. It has been restored. Choose CSV or JSON.",
+    "The worktree is missing. Should we create one or cancel?",
+    "resume once: choose CSV or JSON — The worktree is missing.",
+    "resume once: Provision a worktree or choose a format — No working copy is available.",
+    "resume once: Provision a dedicated worktree — The worktree was missing. It is ready now. Choose a format.",
+  ])("keeps the ruling action for an ambiguous report: %s", async detail => {
+    enableRulings();
+    state.needsYou = [{
+      key: "example/app#9", repo: "example/app", nodeId: "1", title: "Select a format",
+      status: "blocked", actions: { resume: true }, reason: { class: "blocked", detail },
+      endedAt: new Date().toISOString(),
+    }];
+    const view = await read();
+    expect(view.items[0]?.actions[0]).toMatchObject({ id: "ranger.rule", wired: true });
+    expect(view.items[0]?.question).toBeDefined();
+    expect(view.today.find(e => e.key === "stop:ranger:example/app#1")?.title).toContain("ruling");
+    expect(requests).toEqual(["GET /api/state"]);
+  });
+
+  it("keeps choices and queued work distinct from a current setup failure", async () => {
+    const base = { key: "example/app#9", repo: "example/app", title: "Draft", status: "blocked" };
+    const url = "https://example.test/issues/1";
+    const reason = (detail: string) => ({ class: "blocked", detail });
+    state.needsYou = [
+      { ...base, nodeId: "1", url, reason: reason("No checkout needed. Choose a format.") },
+      { ...base, nodeId: "2", reason: reason("Missing worktree."), queued: { lane: "build", position: 2 } },
+      { ...base, nodeId: "3", reason: reason("No worktree found for this task.") },
+      { ...base, nodeId: "4", reason: reason("If the worktree is missing, should we create it?") },
+      { ...base, nodeId: "5", reason: reason("The worktree is missing a file. Choose a replacement.") },
+    ];
+    const { items } = await read();
+    const byId = (id: number) => items.find(item => item.key === `ranger:example/app#${id}`);
+    expect(byId(1)?.suggestion).toContain("Opening the issue");
+    expect(byId(2)?.whyPhrase?.code).toBe("ranger.resume-queued");
+    expect(byId(3)?.why).toContain("working copy");
+    expect(byId(3)?.suggestion).not.toContain("issue");
+    expect(byId(4)?.title).toContain("ruling");
+    expect(byId(5)?.title).toContain("ruling");
+  });
 
   it("serves one blocked Ranger item per reference form using all stack repository sources", async () => {
     const references = ["other/exporter#11", "area#12", "project#13", "map#14", "#15", "node 16", "node #17", "widget#18"];
