@@ -143,6 +143,45 @@ describe("Vigil escalation explanations and answers", () => {
     expect(models).toBe(9);
   });
 
+  it.each(["replace", "remove"])("settles obsolete queued decisions before a slot opens on %s", async change => {
+    const entry = (await entries())[0]!;
+    const item = (id: string) => ({ ...entry, nodeId: id, itemKey: `vigil:queue-${id}` });
+    const busy = ["1", "2", "3", "4"].map(item);
+    const changing = item("5");
+    const steady = item("6");
+    const first = Promise.withResolvers<string>();
+    const rest = Promise.withResolvers<string>();
+    const reads: string[] = [];
+    const prompts: string[] = [];
+    const loop = new RulingExplainLoop(async prompt => {
+      prompts.push(JSON.parse(prompt).title);
+      return EXPLANATION;
+    }, async (_repo, id) => {
+      reads.push(id);
+      return id === "1" ? first.promise : rest.promise;
+    });
+    let settled = 0;
+    const enqueue = (title: string) => loop.warm([{ ...changing, title }]).then(() => { settled++; });
+    const jobs = [loop.warm(busy), enqueue("Initial"), loop.warm([steady])];
+    try {
+      for (let i = 1; i <= 20; i++) jobs.push(enqueue(`Update ${i}`));
+      if (change === "remove") await loop.read([...busy, steady]);
+      await Bun.sleep(0);
+      expect(settled).toBe(change === "remove" ? 21 : 20);
+      expect(reads).toEqual(["1", "2", "3", "4"]);
+      first.resolve(BODY);
+      await Bun.sleep(0);
+      expect(reads).toEqual(["1", "2", "3", "4", "6"]);
+    } finally {
+      first.resolve(BODY);
+      rest.resolve(BODY);
+      await Promise.all(jobs);
+    }
+    expect(settled).toBe(21);
+    expect(reads.filter(id => id === "5")).toHaveLength(change === "remove" ? 0 : 1);
+    expect(prompts.filter(title => title !== entry.title)).toEqual(change === "remove" ? [] : ["Update 20"]);
+  });
+
   it("names missing models, unreadable bodies, model failures and ungrounded answers", async () => {
     const entry = (await entries())[0]!;
     const cases = [

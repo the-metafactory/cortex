@@ -341,7 +341,7 @@ interface DecisionExplanation {
 export class RulingExplainLoop {
   private readonly cache = new Map<string, DecisionExplanation>();
   private active = 0;
-  private readonly pending: (() => void)[] = [];
+  private readonly pending = new Map<string, (granted: boolean) => void>();
 
   constructor(
     private readonly explainer: RulingExplainer,
@@ -358,7 +358,7 @@ export class RulingExplainLoop {
     const now = this.clock();
     const blocked = entries.filter(explainable);
     const live = new Set(blocked.map(nodeKey));
-    for (const key of this.cache.keys()) if (!live.has(key)) this.cache.delete(key);
+    for (const key of this.cache.keys()) if (!live.has(key)) this.retire(key);
     const out = new Map<string, RulingResult>();
     for (const entry of blocked) {
       const decision = this.decisionFor(entry);
@@ -376,11 +376,18 @@ export class RulingExplainLoop {
     await Promise.all(entries.filter(explainable).map(entry => this.refresh(entry, this.decisionFor(entry), now)));
   }
 
+  private retire(key: string): void {
+    this.cache.delete(key);
+    this.pending.get(key)?.(false);
+    this.pending.delete(key);
+  }
+
   private decisionFor(entry: RulingEntry): DecisionExplanation {
     const key = nodeKey(entry);
     const stamp = entryStamp(entry);
     const current = this.cache.get(key);
     if (current?.stamp === stamp) return current;
+    if (current) this.retire(key);
     const decision = { stamp };
     this.cache.set(key, decision);
     return decision;
@@ -394,8 +401,10 @@ export class RulingExplainLoop {
   private async compute(entry: RulingEntry, decision: DecisionExplanation, at: number): Promise<void> {
     const key = nodeKey(entry);
     const current = () => this.cache.get(key) === decision;
-    if (this.active >= EXPLAIN_CONCURRENCY) await new Promise<void>(resolve => this.pending.push(resolve));
-    else this.active++;
+    if (this.active >= EXPLAIN_CONCURRENCY) {
+      const granted = await new Promise<boolean>(resolve => this.pending.set(key, resolve));
+      if (!granted) return;
+    } else this.active++;
     const rejectedBody = decision.known?.rejectedBody;
     try {
       if (!current()) return;
@@ -411,9 +420,12 @@ export class RulingExplainLoop {
       this.log(`desk: ruling explainer failed for ${key}: ${err instanceof Error ? err.message : String(err)}`);
       decision.known = { at, result: unavailable(RULING_BODY_UNREADABLE), rejectedBody };
     } finally {
-      const next = this.pending.shift();
-      if (next) next();
-      else this.active--;
+      const next = this.pending.entries().next().value;
+      if (next) {
+        const [waitingKey, grant] = next;
+        this.pending.delete(waitingKey);
+        grant(true);
+      } else this.active--;
     }
   }
 }
