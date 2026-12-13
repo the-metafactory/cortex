@@ -169,7 +169,7 @@ export interface DeskOptions {
   mailMirror?: MailMirrorConfig;
   mailWaiting?: WaitingConfig;
   mailInvitations?: InvitationsConfig;
-  mailHandoff?: { lanes: HandoffLanes; pi: PiSettings };
+  mailHandoff?: { lanes: HandoffLanes; pi: PiSettings; senderNames?: Readonly<Record<string, string>> };
   dispatch?: DispatchOptions;
   mailOwnDomains?: string[];
   mailLinks?: EvidenceLinks;

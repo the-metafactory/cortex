@@ -5055,6 +5055,7 @@ export async function startCortex(
           ...(config.mc.desk.conversations?.local || config.mc.desk.conversations?.cloud
             ? {
                 mailHandoff: {
+                  senderNames: config.mc.desk.mail.senderNames,
                   lanes: handoffLanes(config.mc.desk.conversations),
                   pi: resolvePiSettings(config.mc.desk.conversations.pi, join(cortexStateDir(), "stacks", derivedStack.stack, "mail-handoff"), expandTilde),
                 },

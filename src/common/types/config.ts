@@ -645,6 +645,7 @@ export const DeskSchema = z.object({
   voice: DeskVoiceSchema.default(DeskVoiceSchema.parse({})),
   mail: z
     .object({
+      senderNames: z.record(z.string().min(1), z.string().trim().min(1).regex(/^[^\r\n\u2028\u2029]+$/u)).optional(),
       classifier: z
         .object({ ...modelFields("mc.desk.mail.classifier"), timeoutSeconds: z.number().int().min(1).max(180).default(30), maxPerPass: z.number().int().min(1).max(100).default(10), sourcePolicy: z.enum(AREA_POLICIES).default("cloud"), local: LocalClassifierSchema.optional() })
         .refine((c) => !(c.apiKeyEnv && c.apiKeyFile), "mc.desk.mail.classifier: set apiKeyEnv or apiKeyFile, not both")
