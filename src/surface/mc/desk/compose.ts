@@ -1,3 +1,5 @@
+import { dayOffOrder } from "./day-off";
+import type { DayOffOptions } from "../../../common/types/config";
 import { adapterRowRef, readAdapterAttention, type AdapterAttentionAccess, type AdapterAttentionInput } from "./adapter-items";
 import { STUDIO_OWNER_KIND } from "../../../common/desk-owner";
 import { STUDIO_RESPOND_ACTION } from "./adapter-actions";
@@ -139,7 +141,7 @@ export interface DeskOptions {
   displayName: string;
   assistantName?: string;
   topN: number;
-  myDay?: { cap: number };
+  myDay?: { cap: number; dayOff?: DayOffOptions };
   mirror?: MirrorSchedule;
   rangerUrl: string;
   rangerCli?: RangerCli;
@@ -489,11 +491,14 @@ export async function composeDesk(
     : [];
   const interrupting = new Set([...corrected, ...heldInterrupting].filter((item) => item.kind === "mail" && item.interrupt?.reason && (MAIL_ROUND_INTERRUPT_REASONS as readonly string[]).includes(item.interrupt.reason.code)).map((item) => item.key));
   const mailRound = readMailRound(db, { now, slots: desk.mailRounds?.slots, availability, mail: roundMail, sweeps, digests, interrupting, readings });
+  const balance = loadBalanceState(db);
+  const dayOff = dayOffOrder(desk.myDay?.dayOff, now, myDay, dayItems, ranger, balance);
   return {
+    ...(dayOff ? { dayOff } : {}),
     ...(routines ? { routines } : {}),
     calendarAvailability: availability,
     myDay,
-    mirror: buildWeeklyMirror({ now, desk, state: loadBalanceState(db), studio, readings, events, calendarSources: [...calendars.values()].map(c => c.source), dmarc, mail: readMailMirror(db, mirrorWeek(now), { ...(desk.mailMirror ? { config: desk.mailMirror } : {}), offers: mirrorOffers(offerable, unsubscribe) }) }),
+    mirror: buildWeeklyMirror({ now, desk, state: balance, studio, readings, events, calendarSources: [...calendars.values()].map(c => c.source), dmarc, mail: readMailMirror(db, mirrorWeek(now), { ...(desk.mailMirror ? { config: desk.mailMirror } : {}), offers: mirrorOffers(offerable, unsubscribe) }) }),
     calendars: [...calendars.values()],
     studioBriefing: studio ? studioBriefing([...studio.active, ...studio.parked, ...studio.closed], now, assistantName) : null,
     generatedAt: now,

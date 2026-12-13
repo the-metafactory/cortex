@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.14.0";
+export declare const DESK_API_VERSION = "2.15.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2245,7 +2245,24 @@ export interface DeferredItem {
 	title: string;
 	until: string;
 }
+export type DayOffEntry = {
+	kind: "task";
+	id: string;
+	title: string;
+	inPlan: boolean;
+	reason: "pinned" | "urgent" | "deadline" | "personal" | "routine" | "unclassified";
+} | {
+	kind: "item";
+	key: string;
+	reason: "urgent" | "stale" | "unclassified";
+};
+export interface DayOffOrder {
+	date: string;
+	primary: DayOffEntry[];
+	setAside: DayOffEntry[];
+}
 export interface DeskView {
+	dayOff?: DayOffOrder;
 	timeZone: string;
 	snoozeTimes: SnoozeTimes;
 	calendarAvailability?: CalendarAvailability;

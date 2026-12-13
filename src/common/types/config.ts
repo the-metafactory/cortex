@@ -569,6 +569,15 @@ function splitDeskWriters<K extends string>(entries: Partial<Record<K, DeskWrite
 export const FlowOptionsSchema = z.object({ pulse: z.array(z.string().min(1)).min(1) });
 export type FlowOptions = z.infer<typeof FlowOptionsSchema>;
 
+const dayOff = z.strictObject({
+  workingDays: z.array(z.number().int().min(0).max(6)).max(7),
+  overrides: z.record(z.iso.date(), z.enum(["off", "work"])).optional(),
+  areas: z.record(z.string().min(1), z.enum(["personal", "routine"])).optional(),
+  tasks: z.record(z.string().min(1), z.enum(["personal", "routine", "urgent", "deadline"])).optional(),
+});
+
+export type DayOffOptions = z.infer<typeof dayOff>;
+
 export const DeskSchema = z.object({
   routines: RoutineOptionsSchema.optional(),
   workers: WorkerHandoffOptionsSchema.optional(),
@@ -578,7 +587,7 @@ export const DeskSchema = z.object({
   displayName: z.string().default(""),
   assistantName: z.string().trim().min(1).max(60).regex(/^[^\r\n]+$/).default(DEFAULT_ASSISTANT_NAME),
   topN: z.number().int().min(1).max(10).default(5),
-  myDay: z.object({ cap: z.number().int().min(1).max(7).default(5) }).optional(),
+  myDay: z.object({ cap: z.number().int().min(1).max(7).default(5), dayOff: dayOff.optional() }).optional(),
   ranger: z
     .object({ url: z.string().default(""), bin: z.string().default(""), config: z.string().default("") })
     .default({ url: "", bin: "", config: "" }),
