@@ -21,20 +21,21 @@ export const MEETING_AFTER_SQL = [
   "CREATE INDEX IF NOT EXISTS desk_meeting_dismissals_keep ON desk_meeting_dismissals (keep_until)",
 ];
 
-const occurrenceKey = (event: DeskEvent): string => `${event.key}@${event.at}`;
-const meetingAfterKey = (event: DeskEvent): string => `${MEETING_AFTER_KIND}:${occurrenceKey(event)}`;
+type AfterMeetingEvent = DeskEvent & { recurringKey?: string };
+const occurrenceKey = (event: AfterMeetingEvent): string => `${event.recurringKey ?? event.key}@${event.at}`;
+const meetingAfterKey = (event: AfterMeetingEvent): string => `${MEETING_AFTER_KIND}:${occurrenceKey(event)}`;
 
 export function readMeetingDismissals(db: Database, now: number): Set<string> {
   return new Set(db.query<{ event_key: string }, [number]>("SELECT event_key FROM desk_meeting_dismissals WHERE keep_until >= ?").all(now).map((row) => row.event_key));
 }
 
-export function afterMeetingEvents(db: Database, readings: readonly SourceReading[], now: number): DeskEvent[] {
+export function afterMeetingEvents(db: Database, readings: readonly SourceReading[], now: number): AfterMeetingEvent[] {
   const settings = new Map(listCalendars(db).map((calendar) => [calendarKey(calendar.source, calendar.name, calendar.calendarId), calendar]));
   const events = readings
     .flatMap((reading) => reading.events.map((event) => ({ ...event, area: reading.area, sourceId: reading.id })))
     .flatMap((event) => { const setting = calendarSetting(settings, event); return setting?.enabled ? [{ ...event, calendar: setting.name, color: setting.color }] : []; });
-  const sod = startOfDay(now);
-  return calendarEvents(events, sod, sod + DAY_MS);
+  const series = new Map<string, string>(events.flatMap(e => e.recurringId ? [[`cal:${e.sourceId}:${e.id}`, `cal:${e.sourceId}:${e.recurringId}`] as const] : []));
+  return calendarEvents(events, startOfDay(now), startOfDay(now, 1)).map(event => ({ ...event, recurringKey: series.get(event.key) }));
 }
 
 interface AfterMeetingCandidate {
@@ -48,7 +49,7 @@ function minutesLine(endedAt: number, now: number): string {
   return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`;
 }
 
-function candidates(events: readonly DeskEvent[], now: number): AfterMeetingCandidate[] {
+function candidates(events: readonly AfterMeetingEvent[], now: number): AfterMeetingCandidate[] {
   const today = startOfDay(now);
   return events
     .flatMap((e): AfterMeetingCandidate[] => {
@@ -82,11 +83,11 @@ function candidates(events: readonly DeskEvent[], now: number): AfterMeetingCand
     .sort((a, b) => b.end - a.end);
 }
 
-export function afterMeetingItems(events: readonly DeskEvent[], dismissed: ReadonlySet<string>, now: number): DeskItem[] {
+export function afterMeetingItems(events: readonly AfterMeetingEvent[], dismissed: ReadonlySet<string>, now: number): DeskItem[] {
   return candidates(events, now).filter((c) => !dismissed.has(c.eventKey)).map((c) => c.item);
 }
 
-export function dismissAfterMeeting(db: Database, events: readonly DeskEvent[], key: string, now: number): ActResult {
+export function dismissAfterMeeting(db: Database, events: readonly AfterMeetingEvent[], key: string, now: number): ActResult {
   const found = candidates(events, now).find((c) => c.item.key === key);
   if (!found) return refuse(400, "The Desk has no after-meeting card with this key.");
   db.run("DELETE FROM desk_meeting_dismissals WHERE keep_until < ?", [now]);

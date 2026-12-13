@@ -19,7 +19,7 @@ import type { VigilCadence } from "../../../vigil/staleness";
 import { listVigilSubjects, type VigilSubjectView } from "../../../vigil/subjects-view";
 import { ago, areaFor, goalShort, isRegressedGoalCheck, mailItems, parsedOr, rankItems, repoIsCloud, repoName, type AreaRule, type GoalActionsInput } from "./rank";
 import { readDecisions, type DecisionStore } from "./decisions";
-import { DAY_MS, deskTimeZone, startOfDay } from "./time";
+import { deskTimeZone, startOfDay } from "./time";
 import { SourceCache, TODO_AREA_MISSING, TODO_AREA_UNKNOWN, withConfiguredTodoArea, type DeskSourceConfig, type SourceMail, type SourceReading } from "./sources/command";
 import { calendarEvents, type CalendarEvent } from "./calendar-events";
 import { afterMeetingEvents, afterMeetingItems, readMeetingDismissals } from "./meeting-after";
@@ -361,11 +361,13 @@ export async function composeDesk(
   }));
   const calendar = [...events, ...written];
   const sod = startOfDay(now);
+  const tomorrow = startOfDay(now, 1);
+  const aheadEnd = startOfDay(now, AHEAD_DAYS);
   const meetingDismissals = readMeetingDismissals(db, now);
   const linksByEvent = meetingLinks(db, sod);
-  const todayCalendar = withEventLinks(calendarEvents(calendar, sod, sod + DAY_MS), linksByEvent);
-  const aheadCalendar = withEventLinks(calendarEvents(calendar, sod + DAY_MS, sod + AHEAD_DAYS * DAY_MS), linksByEvent);
-  const deskCalendar = calendarEvents(calendar, sod, sod + TIMELINE_DAYS * DAY_MS);
+  const todayCalendar = withEventLinks(calendarEvents(calendar, sod, tomorrow), linksByEvent);
+  const aheadCalendar = withEventLinks(calendarEvents(calendar, tomorrow, aheadEnd), linksByEvent);
+  const deskCalendar = calendarEvents(calendar, sod, startOfDay(now, TIMELINE_DAYS));
   const rules = desk.interruptions ?? NO_INTERRUPTIONS;
   const interruptSwitches = readSwitches(db);
 
@@ -506,11 +508,11 @@ export async function composeDesk(
     today: [
       ...buildToday(ranger, dayItems, desk.areas, now),
       ...todayCalendar,
-      ...reminderEvents(reminders, sod, sod + DAY_MS),
+      ...reminderEvents(reminders, sod, tomorrow),
     ].sort((a, b) => a.at - b.at),
     ahead: [
       ...aheadCalendar,
-      ...reminderEvents(reminders, sod + DAY_MS, sod + AHEAD_DAYS * DAY_MS),
+      ...reminderEvents(reminders, tomorrow, aheadEnd),
     ].sort((a, b) => a.at - b.at),
     vips: vips.map(({ address, label }) => ({ address, label })),
     agents: buildAgents(ranger, items, now, desk.dispatch ? workingHandoffs(taskHandoffs, desk.dispatch, now) : []),

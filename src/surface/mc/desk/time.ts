@@ -6,8 +6,9 @@ export function clock(at: number): string {
   return new Date(at).toTimeString().slice(0, 5);
 }
 
-export function startOfDay(now: number): number {
+export function startOfDay(now: number, offsetDays = 0): number {
   const d = new Date(now);
+  if (offsetDays) d.setDate(d.getDate() + offsetDays);
   d.setHours(0, 0, 0, 0);
   return d.getTime();
 }

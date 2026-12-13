@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { HOST_NAME_RE } from "../../../../common/host-name";
 import { z } from "zod";
 import { runCommand } from "../../common/spawn";
@@ -241,12 +242,14 @@ export interface DeskSourceConfig {
   timeoutSeconds: number;
 }
 
+type ReadEvent = SourceEvent & { recurringId?: string };
+
 export interface SourceReading {
   capabilities?: SourceCapabilities;
   calendarCoverage?: CalendarCoverage;
   id: string;
   area: string | null;
-  events: SourceEvent[];
+  events: ReadEvent[];
   mail: SourceMail[];
   sent?: SourceSent[];
   junk?: SourceMail[];
@@ -262,7 +265,7 @@ export interface SourceReading {
 export interface ParsedSource {
   capabilities?: SourceCapabilities;
   calendarCoverage?: CalendarCoverage;
-  events: SourceEvent[];
+  events: ReadEvent[];
   mail: SourceMail[];
   sent: SourceSent[];
   junk?: SourceMail[];
@@ -283,15 +286,28 @@ export function entryProblems(root: string, error: z.ZodError): string[] {
   return error.issues.map((issue) => `${fieldPath(root, issue.path)}: ${issue.message}`);
 }
 
-const occurrenceIdentity = (event: SourceEvent): string => JSON.stringify([event.calendarId ?? null, event.id, Date.parse(event.start)]);
-
-function oneEntryPerOccurrence(events: SourceEvent[]): SourceEvent[] {
-  const seen = new Set<string>();
-  return events.filter(event => {
-    const identity = occurrenceIdentity(event);
-    if (seen.has(identity)) return false;
-    seen.add(identity);
-    return true;
+function oneEntryPerOccurrence(events: SourceEvent[]): ReadEvent[] {
+  const occurrences = new Map<string, SourceEvent>();
+  const calendars = new Map<string, Set<string>>();
+  const ambiguous = new Set<string>();
+  for (const event of events) {
+    const calendar = JSON.stringify(event.calendarId ? ["id", event.calendarId] : ["name", event.calendar]);
+    const identity = JSON.stringify([calendar, event.id, Date.parse(event.start)]);
+    if (occurrences.has(identity)) continue;
+    occurrences.set(identity, event);
+    const previous = calendars.get(event.id);
+    if (previous) {
+      ambiguous.add(event.id);
+      previous.add(calendar);
+    } else calendars.set(event.id, new Set([calendar]));
+  }
+  const ids = new Set(calendars.keys());
+  return Array.from(occurrences, ([identity, event]) => {
+    if (!ambiguous.has(event.id)) return event;
+    let id = `occurrence-${createHash("sha256").update(identity).digest("hex")}`;
+    while (ids.has(id)) id += "-";
+    ids.add(id);
+    return calendars.get(event.id)?.size === 1 ? { ...event, id, recurringId: event.id } : { ...event, id };
   });
 }
 

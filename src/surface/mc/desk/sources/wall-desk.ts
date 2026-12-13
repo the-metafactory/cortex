@@ -20,7 +20,7 @@ import { waitsOnYou } from "../studio/thread-facts";
 import { buildStudioView } from "../studio/view";
 import { taskHandoffItems } from "../task-handoff";
 import { openTaskHandoffs } from "../task-handoff-store";
-import { DAY_MS, startOfDay } from "../time";
+import { startOfDay } from "../time";
 import { nextTask } from "../time-first";
 import { indexWorkProjects, type WallOperationalSources } from "../wall-operational";
 import { readRangerState } from "./ranger";
@@ -83,7 +83,7 @@ export function wallDeskSources(db: Database, runtime: DeskRuntime | undefined, 
     const { readings, availability } = calendar(db, runtime, desk, now);
     const visible = new Set(availability.events.map(row => row.key));
     const events = readings.flatMap(row => row.events.map(event => ({ ...event, sourceId: row.id, area: row.area })));
-    const today = calendarEvents(events, now, startOfDay(now) + AHEAD_DAYS * DAY_MS).filter(row => visible.has(row.key));
+    const today = calendarEvents(events, now, startOfDay(now, AHEAD_DAYS)).filter(row => visible.has(row.key));
     return Promise.resolve({ today, ahead: [], calendarAvailability: availability });
   };
   sources.desk = now => readAttention(db, runtime, desk, vigil, now);
