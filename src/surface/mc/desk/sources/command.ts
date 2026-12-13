@@ -367,9 +367,9 @@ export function withConfiguredTodoArea(reading: SourceReading, areaIds: readonly
 export type CommandRunner = (argv: string[], timeoutMs: number) => Promise<string>;
 
 export const spawnCommand: CommandRunner = async (argv, timeoutMs) => {
-  const { code, signal, stdout, stderr } = await runCommand(argv, timeoutMs);
+  const { code, signal, stdout } = await runCommand(argv, timeoutMs);
   if (signal) throw new Error(`killed by ${signal}`);
-  if (code !== 0) throw new Error(`exited ${code}${stderr.trim() ? `: ${stderr.trim().split("\n").pop()}` : ""}`);
+  if (code !== 0) throw new Error(`exited ${code}`);
   return stdout;
 };
 
