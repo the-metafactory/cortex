@@ -74,16 +74,16 @@ mc:
           task-61: personal
 ```
 
-Weekday numbers run from Sunday (0) through Saturday (6). A local date override wins. Workdays, closed days and stacks without this setting omit `dayOff`. The order lasts through the current Desk date only. Each read uses the stack's time zone.
+Weekday numbers start at Sunday (0) and end at Saturday (6). A local date override wins. Workdays, closed days and stacks without this setting omit `dayOff`. The order lasts through the current Desk date only. Each read uses the stack's time zone.
 
 Use the exact `areas[].id` from the Desk response, such as `office` for Balance's `area:office`. For individual tasks use the exact leaf ID from `myDay.outline`. Task labels override area labels. Areas accept `personal` and `routine`. Tasks also accept `urgent` and `deadline`. An urgent task takes priority immediately. A deadline needs both the explicit label and a due date today or earlier. An ordinary due date, a title or an old timestamp cannot establish urgency.
 
 - `dayOff.primary` lists the manual selection first, then urgent items, deadlines, personal commitments and unclassified entries. Keep source warnings visible and preserve existing interruption delivery.
 - `dayOff.setAside` lists routine work and stale prompts. Clients can reveal these entries in one step. Show all keeps both lists and any entries outside this projection. Neither operation writes a deferral.
 - Match task entries by `id` and cards by `key` within their respective kinds. Each entry supplies a `reason`. A task with `inPlan: false` is for inspection. The read can show an urgent task, a current deadline, a personal commitment scheduled today or due routine work outside office hours or the plan cap. The saved plan and available actions stay unchanged.
-- A Ranger decision or grilling can move aside only when its source supplies a valid 64-character lowercase hexadecimal `approvalVersion` and a matching `staleForVersion`. Missing or changed evidence, a failed refresh or repeated references keep prompts visible. Ranger versions without this signal leave prompts in the primary list.
+- A Ranger decision or grilling can move aside only when its source supplies an `approvalVersion` of 64 lowercase hexadecimal digits and a matching `staleForVersion`. Available prompts stay in the primary list when the evidence is missing or has changed, a reference repeats or Ranger reports a refresh error. If the HTTP request fails, the snapshot can omit Ranger prompts entirely. The `sources` entry for Ranger then reports `ok: false`. Show the source warning even when no prompts appear.
 
-To check a local build, run `bun run test src/surface/mc/desk/__tests__/day-off.test.ts`. The fixture requests the Desk over loopback with an in-memory database and a synthetic source.
+Check a local build with `bun run test src/surface/mc/desk/__tests__/day-off.test.ts`. The fixture requests the Desk over loopback with an in-memory database and a synthetic source.
 
 ### Optional built-ins: Ranger and Soma
 
