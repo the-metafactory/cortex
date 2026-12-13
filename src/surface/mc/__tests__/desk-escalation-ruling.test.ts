@@ -247,7 +247,7 @@ describe("Vigil escalation explanations and answers", () => {
 
   it.each(["body", "model", "failure"])("forgets a removed decision despite a late %s result", async stage => {
     const current = await entries();
-    const pending = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<undefined>();
     let reads = 0;
     let calls = 0;
     const loop = new RulingExplainLoop(async () => {
@@ -264,7 +264,7 @@ describe("Vigil escalation explanations and answers", () => {
     const old = loop.warm(current);
     await Bun.sleep(0);
     await loop.read([]);
-    pending.resolve();
+    pending.resolve(undefined);
     await old;
     expect(calls).toBe(stage === "model" ? 1 : 0);
     const returning = await loop.read(current);
