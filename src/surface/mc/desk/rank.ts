@@ -133,13 +133,16 @@ export function rankItems(input: RankInput): DeskItem[] {
     const question = task?.kind === "open" ? task.question ?? item.question?.condition ?? item.question?.reason : undefined;
     const repo = ref.split("#")[0] ?? ref;
     const ruleCard = item.kind === "decision" || item.kind === "grilling";
-    const enriched = entry && missingWorkspace(entry) ? workspaceCard(item, entry, task) : task?.kind === "open" ? {
+    const withIssue = task?.kind === "open" ? {
       ...item,
       title: ruleCard ? item.title : `"${task.title}" needs you.`,
       why: questionWhy(nextAct(task, item.kind, question), repo),
       ...(question || !ruleCard ? questionPhrase(question, repo) : {}),
-      detail: { ...item.detail, summary: provisionRequest(item.question?.condition) ? item.detail.summary : question ?? item.detail.summary, links: issueLinks(task.url) },
+      detail: { ...item.detail, summary: question ?? item.detail.summary, links: issueLinks(task.url) },
     } : item;
+    const enriched = entry && missingWorkspace(entry)
+      ? workspaceCard(item, entry, task)
+      : workspaceContext(withIssue, item, task, entry);
     const unavailable = item.kind === "grilling" && !input.conversations;
     const why = unavailable ? "Conversations are not set up on this stack." : enriched.why;
     if (!items.has(item.key)) items.set(item.key, {
@@ -158,6 +161,18 @@ export function rankItems(input: RankInput): DeskItem[] {
 function rulingAction(n: RangerNeedsYou, url: string | undefined, rulingActions: boolean): DeskAction {
   if (rulingActions && retryable(n)) return action(RULING_ACTION, "primary", true);
   return { ...action("open", "primary", url !== undefined), labelPhrase: { code: "ranger.ruling" }, ...(url ? { url } : {}) };
+}
+
+function workspaceContext(card: DeskItem, original: DeskItem, task?: WaitingTask, entry?: RangerNeedsYou): DeskItem {
+  const condition = original.question?.condition;
+  if (!entry || entry.queued || !condition || !/^provision\s/i.test(condition) || !/\b(?:worktree|checkout|working copy)\b/i.test(condition)) return card;
+  const issue = task?.kind === "open" ? task.question : null;
+  const why = ["Check whether the worker has a working copy of the project.", issue].filter(Boolean).join(" ");
+  return {
+    ...card, why, ...questionPhrase(why, entry.repo),
+    suggestion: ["If a working copy is needed, ask whoever manages the workspace to prepare it.", card.suggestion].filter(Boolean).join(" "),
+    detail: { ...card.detail, summary: original.detail.summary },
+  };
 }
 
 function provisionRequest(condition: string | null | undefined): boolean {
@@ -199,12 +214,11 @@ function workspaceCard(item: DeskItem, entry: RangerNeedsYou, task: WaitingTask 
   };
 }
 
-function rulingEffects(primary: DeskAction, condition: string | null | undefined): string {
-  const request = provisionRequest(condition) ? "The worker asks for a working copy of the project. " : "";
+function rulingEffects(primary: DeskAction): string {
   const effect = primary.id === RULING_ACTION
     ? "Confirming records your answer and requests that the worker resume."
     : primary.wired ? "Opening the issue lets you read or answer it without restarting the work." : "No issue link or direct reply is available.";
-  return `${request}${effect} Details show the report. ${TASK_EFFECT} ${LATER_EFFECT}`;
+  return `${effect} Details show the report. ${TASK_EFFECT} ${LATER_EFFECT}`;
 }
 
 function rangerNeedsYouItems({ now, ranger, areas, rangerActions = false, rulingActions = false, explanations }: RankInput, add: Add): void {
@@ -240,7 +254,7 @@ function rangerNeedsYouItems({ now, ranger, areas, rangerActions = false, ruling
         whyPhrase: { code: "ranger.blocked", params: { repo: repoName(n.repo) } },
         score: 65 - ageDays * 2,
         actions: [primary, LOOK, LATER],
-        ...(!n.queued && !explanation ? { suggestion: rulingEffects(primary, question?.condition) } : {}),
+        ...(!n.queued && !explanation ? { suggestion: rulingEffects(primary) } : {}),
         ...queuedCard,
         detail,
         ...(question ? { question } : {}),

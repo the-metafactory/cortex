@@ -107,16 +107,23 @@ describe("GET /api/desk Ranger cards", () => {
     expect(requests).toEqual(["GET /api/state"]);
   });
 
-  it("retains the question and ruling when a provisioning request has an uncertain cause", async () => {
-    const detail = "resume once: Provision a dedicated worktree — Which branch should we use?";
+  it.each([
+    "Provision a dedicated worktree",
+    "Provision and assign the worker a dedicated project worktree with matching branch",
+    "Provision a clean worktree in example/demo for task 7 or choose a different plan",
+  ])("keeps the issue question and ruling alongside workspace context: %s", async condition => {
+    const detail = `resume once: ${condition} — Which branch should we use?`;
     reportProvisioning(detail);
     runtime.waitingTasks = { read: async () => new Map<string, WaitingTask>([["example/demo#1", { kind: "open", labels: [], node: null, title: "Build", question: "Which branch?", url: "https://example.test/issues/1" }]]) };
     const [card] = (await read()).items;
-    expect(card?.suggestion).toContain("asks for a working copy");
+    expect(card?.why).toContain("working copy");
+    expect(card?.why).toContain("Which branch?");
+    expect(card?.whyContent?.reason).toBe(card?.why);
+    expect(card?.suggestion).toContain("working copy");
     expect(card?.suggestion).toContain("records your answer");
     expect(card?.actions[0]?.id).toBe("ranger.rule");
     expect(card?.detail.summary).toContain(detail);
-    expect(card?.question?.condition).toBe("Provision a dedicated worktree");
+    expect(card?.question?.condition).toBe(condition);
     expect(requests).toEqual(["GET /api/state"]);
   });
 
