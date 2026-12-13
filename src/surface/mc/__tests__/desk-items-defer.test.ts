@@ -52,7 +52,7 @@ describe("Desk item defer HTTP contract", () => {
   it("orders timed and meeting waits by return time, then person waits, using stored titles and labels", async () => {
     expect((await post({ action: "defer", key: "mail:a", until: { kind: "person", address: "waiting@example.org" } })).status).toBe(200);
     expect((await post({ action: "defer", key: "mail:b", until: { kind: "tomorrow" } })).status).toBe(200);
-    expect((await post({ action: "defer", key: "mail:c", until: { kind: "meeting", event: "cal:round-source:next" } })).status).toBe(200);
+    expect((await post({ action: "defer", key: "mail:c", until: { kind: "meeting", event: (await rig.get()).today.find(event => event.title === "Meeting next")!.key } })).status).toBe(200);
     const deferred = (await rig.get()).deferred;
     expect(deferred).toEqual([
       { key: "mail:c", title: "Subject c", until: "until “Meeting next” ends" },

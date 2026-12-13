@@ -163,6 +163,7 @@ export const TABLE_NAMES = [
   "desk_vips",
   "desk_calendars",
   "desk_calendar_identities",
+  "desk_calendar_series",
   "desk_notes",
   "desk_capability_installs",
   "desk_routine_proposals",
@@ -316,6 +317,7 @@ export const SCHEMA_SQL: string[] = [
     color TEXT NOT NULL,
     PRIMARY KEY (source, name)
   )`,
+  "CREATE TABLE IF NOT EXISTS desk_calendar_series (digest TEXT PRIMARY KEY) WITHOUT ROWID",
   `CREATE TABLE IF NOT EXISTS desk_calendar_identities (
     source TEXT NOT NULL,
     calendar_id TEXT NOT NULL,

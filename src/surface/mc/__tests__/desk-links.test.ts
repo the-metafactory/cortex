@@ -1,3 +1,4 @@
+import { scopedEventId } from "../desk/sources/calendar-identity";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { handleDeskMail } from "../api/desk-mail";
@@ -6,11 +7,12 @@ import { DEFAULT_SETTINGS, type AppState } from "../../../balance";
 import { HandledLedger } from "../desk/actions";
 import { loadBalanceState, saveBalanceState } from "../desk/balance-store";
 import type { DeskOptions, DeskRuntime } from "../desk/compose";
-import { activeMailLink, linkedMailIds, linkStudioMail, meetingLinks, offDeskIds, readLink } from "../desk/links";
+import { activeMailLink, linkedMailIds, linksToMeeting, linkStudioMail, linkToMeeting, meetingLinks, offDeskIds, readLink } from "../desk/links";
 import { handleDeskLinks } from "../api/desk-links";
 import { addNote } from "../desk/notes";
 import type { SourceEvent } from "../desk/sources/command";
 import { historySentence, queryMailLog } from "../desk/mail-log";
+import { readSnooze } from "../desk/mail-snooze";
 import { createRule, pendingRuleMail } from "../desk/mail-rules";
 import { SourceCache, type SourceMail } from "../desk/sources/command";
 import { initDatabase } from "../db/init";
@@ -149,8 +151,8 @@ describe("a task that is removed", () => {
 describe("link to a meeting", () => {
   const coverage = { from: new Date(at(4, 0)).toISOString(), to: new Date(at(11, 0)).toISOString(), calendars: [{ id: "c1", name: "Work" }], status: "complete", provenance: "test" };
   const meeting = (start = at(4, 14), end = at(4, 15), title = "Board call"): SourceEvent => ({ id: "e1", start: new Date(start).toISOString(), end: new Date(end).toISOString(), title, calendar: "Work", calendarId: "c1" });
-  const withEvents = (items: SourceMail[], events: SourceEvent[]): DeskRuntime => ({ options, ledger: new HandledLedger(), sourceCache: new SourceCache(async () => JSON.stringify({ capabilities: ["calendar"], calendarCoverage: coverage, items, events })) });
-  const EVENT = "cal:work-mail:e1";
+  const withEvents = (items: SourceMail[], events: SourceEvent[], calendarCoverage = coverage): DeskRuntime => ({ options, ledger: new HandledLedger(), sourceCache: new SourceCache(async () => JSON.stringify({ capabilities: ["calendar"], calendarCoverage, items, events })) });
+  const EVENT = `cal:work-mail:${scopedEventId(meeting())}`;
   const link = async (rt: DeskRuntime, body: unknown, now = NOW) => {
     await rt.sourceCache?.read(options.sources, now);
     const res = await handleDeskLinks(new Request("http://localhost/api/desk/links", { method: "POST", body: JSON.stringify(body) }), db, rt, { now: () => now, newId: () => `link-${++ids}` });
@@ -192,6 +194,96 @@ describe("link to a meeting", () => {
     expect(await link(rt, { op: "link", from: { kind: "task", id: "kickoff" } })).toEqual({ status: 400, json: { ok: false, messagePhrase: expect.anything(), error: "A link needs a subject, a meeting and a request id." } });
     expect(await link(rt, { op: "unlink", link: "link-1" })).toEqual({ status: 200, json: { ok: true, messagePhrase: expect.anything(), message: "“Kickoff prep” is no longer linked to “Board call”." } });
     expect((await eventLinks(rt))?.map((l) => l.kind)).toEqual(["note"]);
+  });
+
+  it("keeps historical links with proven calendar ownership and leaves unscoped history untouched", async () => {
+    const event = meeting();
+    const id = `c1|item|${event.start}`;
+    const old = (key: string) => linkToMeeting(db, { kind: "note", key: "note:one", title: "Note", mail: null }, {
+      kind: "meeting", key, title: event.title, at: at(4, 14), end: at(4, 15),
+    }, { origin: "desk", now: NOW, id: key, requestId: key });
+    const scoped = `cal:work-mail:${id}`;
+    const legacy = "cal:work-mail:e1";
+    expect(old(scoped).ok).toBe(true);
+    expect(old(legacy).ok).toBe(true);
+    const events = (await composeWith(db, options, withEvents([], [{ ...event, id }, event]), NOW)).today;
+    expect(events[0]?.key).toBe(scoped);
+    expect(events[0]?.links?.map(link => link.id)).toEqual([scoped]);
+    expect(events[1]?.links).toBeUndefined();
+    expect(readLink(db, legacy)).toMatchObject({ state: "linked", toKey: legacy });
+  });
+
+  it("never assigns a historical bare link or dismissal to a meeting without calendar metadata", async () => {
+    const atStart = at(4, 9);
+    const atEnd = at(4, 9) + 45 * 60000;
+    const key = "cal:work-mail:e1";
+    expect(linkToMeeting(db, { kind: "note", key: "note:one", title: "Note", mail: null }, {
+      kind: "meeting", key, title: "Earlier", at: atStart, end: atEnd,
+    }, { origin: "desk", now: NOW, id: "old", requestId: REQUEST }).ok).toBe(true);
+    db.run("INSERT INTO desk_meeting_dismissals VALUES (?, ?, ?, ?)", [`${key}@${atStart}`, "dismissed", NOW, at(5)]);
+    const replacement = { ...meeting(atStart, atEnd), calendar: undefined, calendarId: undefined };
+    const view = await composeWith(db, options, withEvents([], [replacement]), NOW);
+    expect(view.today[0]?.links).toBeUndefined();
+    expect(view.today[0]?.key).not.toBe(key);
+    expect(view.items.filter(item => item.kind === "meeting-after").map(item => item.eventKey)).toEqual([view.today[0]!.key]);
+  });
+
+  it("keeps a link and snooze on the surviving occurrence when its sibling leaves the reading", async () => {
+    const items = [mail("m1"), mail("m2")];
+    const later = meeting(at(4, 16), at(4, 17));
+    const first = withEvents(items, [meeting(), later]);
+    const key = (await composeWith(db, options, first, NOW)).today[1]!.key;
+    expect((await act(first, { action: "attach", key: "mail:m1", requestId: REQUEST, to: { kind: "meeting", event: key } })).status).toBe(200);
+    expect((await act(first, { action: "snooze", key: "mail:m2", until: { kind: "meeting", event: key } })).status).toBe(200);
+    const view = await composeWith(db, options, withEvents(items, [later]), at(4, 11));
+    expect(view.today[0]?.links?.map(link => link.key)).toEqual(["mail:m1"]);
+    expect(linksToMeeting(db, view.today[0]!.key, at(4, 16)).map(link => link.fromKey)).toEqual(["mail:m1"]);
+    expect(readLink(db, "link-1")).toMatchObject({ state: "linked", toKey: key });
+    expect(readSnooze(db, "m2")).toMatchObject({ state: "snoozed", eventKey: key });
+    expect(view.items.some(item => item.kind === "mail")).toBe(false);
+    await composeWith(db, options, withEvents(items, [meeting()]), at(4, 12));
+    expect(readLink(db, "link-1")?.state).toBe("lost");
+    expect(readSnooze(db, "m2")?.state).toBe("back");
+  });
+
+  it("shows a singleton link only on its original instant when a recurring sibling appears", async () => {
+    const items = [mail("m1")];
+    const first = withEvents(items, [meeting()]);
+    expect((await act(first, { action: "attach", key: "mail:m1", requestId: REQUEST, to: { kind: "meeting", event: EVENT } })).status).toBe(200);
+    const view = await composeWith(db, options, withEvents(items, [meeting(), meeting(at(4, 16), at(4, 17))]), at(4, 11));
+    expect(view.today.map(event => event.links?.map(link => link.key))).toEqual([["mail:m1"], undefined]);
+    expect(linksToMeeting(db, view.today[0]!.key, at(4, 14))).toHaveLength(1);
+    expect(linksToMeeting(db, view.today[1]!.key, at(4, 16))).toHaveLength(0);
+  });
+
+  it("rejects a duplicate pair at its original start while allowing a different sibling", async () => {
+    const add = (key: string, hour: number, id: string) => linkToMeeting(db, { kind: "note", key: "note:one", title: "Note", mail: null }, {
+      kind: "meeting", key, title: "Planning", at: at(4, hour), end: at(4, hour + 1),
+    }, { origin: "desk", now: NOW, id, requestId: id });
+    expect(add(EVENT, 14, "original").ok).toBe(true);
+    const view = await composeWith(db, options, withEvents([], [meeting(), meeting(at(4, 16), at(4, 17))]), NOW);
+    expect(add(view.today[0]!.key, 14, "duplicate")).toMatchObject({ ok: false, status: 409 });
+    expect(add(view.today[1]!.key, 16, "sibling").ok).toBe(true);
+    expect(add(view.today[1]!.key, 16, "same")).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("never assigns a link to another calendar reusing a singleton event id", async () => {
+    const first = withEvents([mail("m1")], [meeting()]);
+    const key = (await composeWith(db, options, first, NOW)).today[0]!.key;
+    expect((await act(first, { action: "attach", key: "mail:m1", requestId: REQUEST, to: { kind: "meeting", event: key } })).status).toBe(200);
+    const other = { ...meeting(), calendarId: "c2" };
+    const refresh = async (events: SourceEvent[]) => {
+      const calendars = events.map(event => ({ id: event.calendarId!, name: event.calendar! }));
+      const view = await composeWith(db, options, withEvents([mail("m1")], events, { ...coverage, calendars }), NOW);
+      expect(view.calendarAvailability?.sources[0]?.kind).toBe("calendar");
+      return view.today;
+    };
+    const replacement = (await refresh([other]))[0]!;
+    expect(replacement.links).toBeUndefined();
+    expect(replacement.key).not.toBe(key);
+    const both = await refresh([other, meeting()]);
+    expect(both.map(event => event.key)).toEqual([replacement.key, key]);
+    expect(both[1]?.links).toHaveLength(1);
   });
 
   it("follows a meeting that moves, keeps the mail after it ends, and returns it when the meeting is cancelled", async () => {

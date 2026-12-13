@@ -11,7 +11,6 @@ import { addNote } from "../desk/notes";
 import { initDatabase } from "../db/init";
 
 const NOW = Date.parse("2026-11-01T09:00:00.000Z");
-const MEETING_KEY = "cal:work-calendar:review";
 
 const MAIL_ACTIONS = { move: ["/opt/adapters/bin/desk-mail-move.ts"], draft: ["/opt/adapters/bin/desk-mail-draft.ts"], timeoutSeconds: 20 };
 
@@ -66,7 +65,8 @@ describe("GET /api/desk mail learning and outcomes", () => {
   });
 
   it("suggests attach, draft, archive or nothing from the card's own actions and attention", async () => {
-    classify("attach", { category: "meeting", meetingKey: MEETING_KEY, reason: "It sets the agenda.", suggestedAction: "link-meeting" });
+    const meetingKey = (await read()).calendarAvailability!.events[0]!.key;
+    classify("attach", { category: "meeting", meetingKey, reason: "It sets the agenda.", suggestedAction: "link-meeting" });
     classify("draft", { category: "action", reason: "It asks for an answer.", predictedAction: "reply" });
     classify("update", { category: "fyi", reason: "For your information." });
     classify("archive", { category: "action", reason: "It is done.", predictedAction: "archive" });

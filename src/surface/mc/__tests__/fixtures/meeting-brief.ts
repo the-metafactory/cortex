@@ -1,3 +1,4 @@
+import { fixtureEventKey } from "./calendar-key";
 import { join } from "node:path";
 import { DEFAULT_SETTINGS, type AppState } from "../../../../balance";
 import { HandledLedger } from "../../desk/actions";
@@ -5,7 +6,7 @@ import type { DeskOptions, DeskRuntime } from "../../desk/compose";
 import { SourceCache } from "../../desk/sources/command";
 
 export const NOW = new Date(2026, 10, 4, 10).getTime();
-export const EVENT = "cal:cal:standup";
+export const EVENT = fixtureEventKey("cal", "standup");
 export const PRINCIPAL = "principal@example.com";
 export const SECRET_TITLE = "Saved title that must never be quoted as content";
 

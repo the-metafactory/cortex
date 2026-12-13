@@ -1,3 +1,4 @@
+import { scopedEventId } from "../desk/sources/calendar-identity";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { DESK_API_VERSION } from "../../../desk-api/version";
 import type { DeskView } from "../desk/types";
@@ -15,7 +16,8 @@ const START = {
   later: roundAt(17, 17, 0),
   added: roundAt(17, 17, 2),
 } as const;
-const key = (id: keyof typeof START): string => `meeting-after:cal:${SOURCE}:${id}@${START[id]}`;
+const eventKey = (id: string, at: number): string => `cal:${SOURCE}:${scopedEventId(roundEvent(id, at, at + 60000))}`;
+const key = (id: keyof typeof START): string => `meeting-after:${eventKey(id, START[id])}@${START[id]}`;
 
 let rig: MailRoundRig;
 
@@ -53,13 +55,13 @@ describe("Desk after-meeting card", () => {
     const first = cards[0];
     expect(first).toMatchObject({
       kind: "meeting-after",
-      eventKey: `cal:${SOURCE}:b`,
+      eventKey: eventKey("b", START.b),
       urgency: "today",
       actions: [{ id: "meeting.dismiss", role: "primary", wired: true }],
     });
     expect(first?.title).toContain("Meeting b");
     expect(first?.whyPhrase).toEqual({ code: "meeting.ended", params: { endedAt: new Date(roundAt(16, 16, 9)).toISOString() } });
-    expect(first?.detail.refs).toEqual([`cal:${SOURCE}:b`]);
+    expect(first?.detail.refs).toEqual([eventKey("b", START.b)]);
     expect(cards[1]?.key).toBe(key("a"));
     expect(afterMeeting(view).some((item) => item.key === key("old"))).toBe(false);
     expect(afterMeeting(view).some((item) => item.key === key("boundary"))).toBe(false);
@@ -72,14 +74,42 @@ describe("Desk after-meeting card", () => {
       mail: [],
       events: [roundEvent("recurring", roundAt(16, 15, 10), roundAt(16, 15, 30)), roundEvent("recurring", roundAt(16, 15, 40), roundAt(16, 15, 50))],
     });
-    const cards = afterMeeting(await rig.refresh());
+    const view = await rig.refresh();
+    const cards = afterMeeting(view);
+    expect(new Set(cards.map(card => card.eventKey)).size).toBe(2);
+    expect(cards.map(card => card.eventKey).sort()).toEqual(view.today.map(event => event.key).sort());
     expect(cards.map((item) => item.key)).toEqual([
-      `meeting-after:cal:${SOURCE}:recurring@${roundAt(16, 15, 40)}`,
-      `meeting-after:cal:${SOURCE}:recurring@${roundAt(16, 15, 10)}`,
+      `meeting-after:${eventKey("recurring", roundAt(16, 15, 40))}@${roundAt(16, 15, 40)}`,
+      `meeting-after:${eventKey("recurring", roundAt(16, 15, 10))}@${roundAt(16, 15, 10)}`,
     ]);
     expect((await dismiss({ action: "meeting.dismiss", key: cards[0]!.key })).status).toBe(200);
-    expect(afterMeeting(await rig.get()).map((item) => item.key)).toEqual([`meeting-after:cal:${SOURCE}:recurring@${roundAt(16, 15, 10)}`]);
+    expect(afterMeeting(await rig.get()).map((item) => item.key)).toEqual([`meeting-after:${eventKey("recurring", roundAt(16, 15, 10))}@${roundAt(16, 15, 10)}`]);
     expect(dismissalCount()).toBe(1);
+  });
+
+  it("dismisses only the chosen calendar for coincident occurrences of one id", async () => {
+    const meeting = roundEvent("shared", roundAt(16, 15, 40), roundAt(16, 15, 50));
+    rig.setNow(NOW + 31_000);
+    rig.setState({ mail: [], events: [meeting, { ...meeting, calendarId: "other", calendar: "Other" }] });
+    const cards = afterMeeting(await rig.refresh());
+    expect(new Set(cards.map(card => card.key)).size).toBe(2);
+    expect((await dismiss({ action: "meeting.dismiss", key: cards[0]!.key })).status).toBe(200);
+    expect(afterMeeting(await rig.get()).map(card => card.key)).toEqual([cards[1]!.key]);
+  });
+
+  it("does not transfer a dismissal when another calendar alone reports the same id and instant", async () => {
+    const original = afterMeeting(await rig.get())[0]!;
+    expect((await dismiss({ action: "meeting.dismiss", key: original.key })).status).toBe(200);
+    const first = roundEvent("b", START.b, roundAt(16, 16, 9));
+    const second = { ...first, calendarId: "other", calendar: "Other" };
+    rig.setNow(NOW + 31_000);
+    rig.setState({ mail: [], events: [second] });
+    const replacement = afterMeeting(await rig.refresh());
+    expect(replacement).toHaveLength(1);
+    expect(replacement[0]?.key).not.toBe(original.key);
+    rig.setNow(NOW + 62_000);
+    rig.setState({ mail: [], events: [first, second] });
+    expect(afterMeeting(await rig.refresh()).map(item => item.key)).toEqual([replacement[0]!.key]);
   });
 
   it("keeps a dismissed card away for every client that reads the Desk", async () => {

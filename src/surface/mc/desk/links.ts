@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { findNode, type OutlineNode } from "../../../balance";
-import { sightEvent, type EventFacts } from "./event-follow";
+import { alternateOccurrenceKey } from "./sources/calendar-identity";
+import { currentEventKey, sightEvent, type EventFacts } from "./event-follow";
 import type { ListedMail } from "./mail-actions";
 import { loggedFeatures, logMailDecision, mailFeatures } from "./mail-log";
 import { snoozedIds, type SnoozeBack } from "./mail-snooze";
@@ -95,13 +96,22 @@ export function taskLinks(db: Database, day: OutlineDay): DeskLinkView[] {
 const MEETING_LINKED = "state = 'linked' AND to_kind = 'meeting' AND (to_end IS NULL OR to_end >= ?)";
 
 /** The active links to each meeting that ends at or after `since`, by Desk event key. */
-export function meetingLinks(db: Database, since: number): Map<string, EventLink[]> {
+export function meetingLinks(db: Database, since: number, events?: EventFacts["events"]): Map<string, EventLink[]> {
   const out = new Map<string, EventLink[]>();
-  for (const r of rows(db, MEETING_LINKED, since)) out.set(r.toKey, [...(out.get(r.toKey) ?? []), { id: r.id, kind: r.fromKind, key: r.fromKey, title: r.fromTitle, origin: r.origin }]);
+  for (const r of rows(db, MEETING_LINKED, since)) {
+    const link = { id: r.id, kind: r.fromKind, key: r.fromKey, title: r.fromTitle, origin: r.origin };
+    const key = events ? currentEventKey(events, r.toKey, r.toAt) : r.toKey;
+    out.set(key, [...(out.get(key) ?? []), link]);
+  }
   return out;
 }
 
-export const linksToMeeting = (db: Database, eventKey: string): LinkRow[] => rows(db, "state = 'linked' AND to_kind = 'meeting' AND to_key = ?", eventKey);
+export function linksToMeeting(db: Database, eventKey: string, at?: number): LinkRow[] {
+  const exact = rows(db, "state = 'linked' AND to_kind = 'meeting' AND to_key = ?", eventKey);
+  if (at === undefined) return exact;
+  const alternate = alternateOccurrenceKey(eventKey, at);
+  return alternate ? [...exact, ...rows(db, "state = 'linked' AND to_kind = 'meeting' AND to_key = ? AND to_at = ?", alternate, at)] : exact;
+}
 
 /** Message ids whose mail is attached somewhere. */
 export function linkedMailIds(db: Database): Set<string> {
@@ -227,7 +237,10 @@ export function linkToMeeting(db: Database, subject: LinkSubject, target: LinkTa
   const replayed = replayOf(db, input.requestId, subject.key, input.now);
   if (replayed) return replayed;
   const alreadyLinked = refuse(409, `This is already linked to ${quoted(target.title)}.`);
-  if (one(db, "state = 'linked' AND from_kind = ? AND from_key = ? AND to_kind = ? AND to_key = ?", subject.kind, subject.key, target.kind, target.key)) return alreadyLinked;
+  const alternate = target.at === undefined ? null : alternateOccurrenceKey(target.key, target.at) ?? null;
+  const existing = db.query(`SELECT 1 FROM desk_links WHERE state = 'linked' AND from_kind = ? AND from_key = ? AND to_kind = 'meeting'
+    AND (to_key = ? OR (to_key = ? AND to_at = ?)) LIMIT 1`).get(subject.kind, subject.key, target.key, alternate, target.at ?? null);
+  if (existing) return alreadyLinked;
   insertLink(db, subject, target, input);
   return receiptOf(db, input, () => alreadyLinked);
 }

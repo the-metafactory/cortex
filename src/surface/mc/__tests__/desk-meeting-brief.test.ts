@@ -1,3 +1,4 @@
+import { fixtureEventKey } from "./fixtures/calendar-key";
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -168,7 +169,7 @@ describe("POST and GET /api/desk/meeting-brief", () => {
     expect(bound.facts).toHaveLength(1);
     expect(bound.facts[0]?.sources[0]?.connection).toBe("cal");
     rt.options = { ...options, sources: [{ ...options.sources[0]!, id: "other" }] };
-    const otherMeeting = "cal:other:standup";
+    const otherMeeting = fixtureEventKey("other", "standup");
     db.query("UPDATE desk_links SET to_key = ? WHERE id = ?").run(otherMeeting, "link-1");
     const removed = briefOf((await call(post({ event: otherMeeting }), rt)).json);
     expect(removed.facts).toEqual([]);

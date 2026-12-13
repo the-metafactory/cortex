@@ -1,3 +1,4 @@
+import { fixtureEventKey } from "./fixtures/calendar-key";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -19,10 +20,10 @@ import { meetingBriefPreviousHttpProbe } from "./fixtures/meeting-brief-previous
 import { briefOptions, EVENT, NOW, PRINCIPAL, seed } from "./fixtures/meeting-brief";
 
 const DAY = 86_400_000;
-const OLD = "cal:cal:old";
-const SAME_TITLE = "cal:cal:lookalike";
-const FUTURE = "cal:cal:later";
-const OTHER_CONNECTION = "cal:cal2:old";
+const OLD = fixtureEventKey("cal", "old");
+const SAME_TITLE = fixtureEventKey("cal", "lookalike");
+const FUTURE = fixtureEventKey("cal", "later");
+const OTHER_CONNECTION = fixtureEventKey("cal2", "old");
 const BRIEF_URL = "http://localhost/api/desk/meeting-brief";
 const PREVIOUS_URL = "http://localhost/api/desk/meeting-brief/previous";
 

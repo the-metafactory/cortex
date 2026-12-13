@@ -26,12 +26,15 @@ describe("Desk calendar occurrences", () => {
   };
 
   it("shows a repeated delivery of one occurrence once, in the entries and in availability", async () => {
-    expect(await shown([event({}), event({})])).toEqual({ today: ["cal:work:a"], intervals: ["cal:work:a"] });
+    const result = await shown([event({}), event({})]);
+    expect(result.today).toHaveLength(1);
+    expect(result.intervals).toEqual(result.today);
+    expect(result).toEqual(await shown([event({})]));
   });
 
   it("treats two spellings of one instant as the same occurrence", async () => {
     const spelled = new Date(NOW + 3600000).toISOString().replace(/\.\d+Z$/, "Z");
-    expect((await shown([event({}), event({ start: spelled })])).today).toEqual(["cal:work:a"]);
+    expect((await shown([event({}), event({ start: spelled })])).today).toEqual((await shown([event({})])).today);
   });
 
   it("stays at one entry through repeated refreshes", async () => {
@@ -43,7 +46,7 @@ describe("Desk calendar occurrences", () => {
   });
 
   it("keeps two distinct coincident events with one title in one calendar", async () => {
-    expect((await shown([event({ id: "a" }), event({ id: "b" })])).today).toEqual(["cal:work:a", "cal:work:b"]);
+    expect(new Set((await shown([event({ id: "a" }), event({ id: "b" })])).today).size).toBe(2);
   });
 
   it("keeps two occurrences of one recurring id", async () => {
@@ -51,12 +54,36 @@ describe("Desk calendar occurrences", () => {
     expect(desk.today.map(entry => entry.at)).toEqual([Date.parse(at(60)), Date.parse(at(120))]);
   });
 
+  it("remembers recurrence only for the source and calendar that reported siblings", async () => {
+    const first = event({});
+    const last = event({ start: at(120), end: at(150) });
+    const other = event({ calendarId: "other" });
+    const original = await shown([first, other], [first]);
+    const both = await shown([first, last]);
+    const final = await shown([last, { ...other, start: last.start, end: last.end }], [last]);
+    expect(final.today).toEqual([both.today[1]!, ...original.today.slice(1)]);
+    expect(final.intervals).toEqual(final.today);
+    expect(db.query("SELECT * FROM desk_calendar_series").all()).toEqual([{ digest: expect.stringMatching(/^[a-zA-Z0-9_-]{43}$/) }]);
+  });
+
   it("keeps one provider id in two calendars", async () => {
     const desk = await compose([event({ calendarId: "first" }), event({ calendarId: "second" })]);
     expect(desk.today.map(entry => entry.calendarId)).toEqual(["first", "second"]);
   });
 
+  it("uses opaque keys across calendar renames and rejects borrowed compound ids", async () => {
+    const personal = event({ calendarId: "private-id", id: "private-event" });
+    const key = (await shown([personal])).today[0]!;
+    expect(key).not.toContain("private");
+    expect((await shown([{ ...personal, calendar: "Renamed" }])).today).toEqual([key]);
+    const scoped = event({ id: `cal|instance|${at(60)}` });
+    const retained = (await shown([scoped])).today[0]!;
+    expect(retained).toBe(`cal:work:${scoped.id}`);
+    expect((await shown([{ ...scoped, calendarId: "other" }])).today).not.toContain(retained);
+    expect((await shown([{ ...scoped, start: at(70) }])).today).not.toContain(retained);
+  });
+
   it("retains a look-alike pair across two readers, which needs occurrence identity", async () => {
-    expect((await shown([event({ id: "work-id" })], [event({ id: "personal-id", calendarId: "other" })])).today).toEqual(["cal:work:work-id", "cal:personal:personal-id"]);
+    expect((await shown([event({})], [event({})])).today).toEqual([expect.stringMatching(/^cal:work:/), expect.stringMatching(/^cal:personal:/)]);
   });
 });

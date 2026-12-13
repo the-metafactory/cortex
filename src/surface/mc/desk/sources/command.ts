@@ -4,6 +4,8 @@ import { runCommand } from "../../common/spawn";
 import { DAY_MS } from "../time";
 import { junkIdentity } from "./mail-identity";
 import { CalendarCoverageSchema, EventAvailabilitySchema, SourceCapabilitiesSchema, type CalendarCoverage, type SourceCapabilities } from "../calendar-contract";
+import type { Database } from "bun:sqlite";
+import { occurrence, rememberSeries, scopedEventId } from "./calendar-identity";
 
 /**
  * The Desk source contract (cortex#2772): a source is a command, run without a shell, that prints one
@@ -241,12 +243,14 @@ export interface DeskSourceConfig {
   timeoutSeconds: number;
 }
 
+type ReadEvent = SourceEvent & { recurringId?: string };
+
 export interface SourceReading {
   capabilities?: SourceCapabilities;
   calendarCoverage?: CalendarCoverage;
   id: string;
   area: string | null;
-  events: SourceEvent[];
+  events: ReadEvent[];
   mail: SourceMail[];
   sent?: SourceSent[];
   junk?: SourceMail[];
@@ -262,7 +266,7 @@ export interface SourceReading {
 export interface ParsedSource {
   capabilities?: SourceCapabilities;
   calendarCoverage?: CalendarCoverage;
-  events: SourceEvent[];
+  events: ReadEvent[];
   mail: SourceMail[];
   sent: SourceSent[];
   junk?: SourceMail[];
@@ -283,16 +287,19 @@ export function entryProblems(root: string, error: z.ZodError): string[] {
   return error.issues.map((issue) => `${fieldPath(root, issue.path)}: ${issue.message}`);
 }
 
-const occurrenceIdentity = (event: SourceEvent): string => JSON.stringify([event.calendarId ?? null, event.id, Date.parse(event.start)]);
-
-function oneEntryPerOccurrence(events: SourceEvent[]): SourceEvent[] {
-  const seen = new Set<string>();
-  return events.filter(event => {
-    const identity = occurrenceIdentity(event);
-    if (seen.has(identity)) return false;
-    seen.add(identity);
-    return true;
-  });
+function oneEntryPerOccurrence(events: SourceEvent[]): ReadEvent[] {
+  const occurrences = new Map<string, SourceEvent>();
+  const ids = new Set<string>();
+  const recurring = new Set<string>();
+  for (const event of events) {
+    const id = scopedEventId(event);
+    const identity = JSON.stringify([id, Date.parse(event.start)]);
+    if (occurrences.has(identity)) continue;
+    occurrences.set(identity, { ...event, id });
+    if (ids.has(id)) recurring.add(id);
+    ids.add(id);
+  }
+  return Array.from(occurrences.values(), event => recurring.has(event.id) ? occurrence(event) : event);
 }
 
 export const SourceOutputSchema = z.looseObject({ events: z.unknown().optional(), items: z.unknown().optional() });
@@ -387,6 +394,16 @@ export class SourceCache {
     private readonly onReading?: (prev: SourceReading | undefined, next: SourceReading) => unknown,
   ) {}
 
+  private calendarDb?: Database;
+
+  withCalendarHistory(db: Database): this {
+    if (this.calendarDb === db) return this;
+    if (this.calendarDb) throw new Error("Cannot share a Desk source cache across databases.");
+    for (const reading of this.readings.values()) reading.events = rememberSeries(db, reading.id, reading.events);
+    this.calendarDb = db;
+    return this;
+  }
+
   cached(): SourceReading[] {
     return [...this.readings.values()];
   }
@@ -406,6 +423,7 @@ export class SourceCache {
     const next = this.run(source.command, source.timeoutSeconds * 1000)
       .then((stdout): SourceResult => {
         const parsed = parseSourceOutput(stdout, now);
+        if (this.calendarDb) parsed.events = rememberSeries(this.calendarDb, source.id, parsed.events);
         return { ...parsed, error: parsed.todos?.length && !source.area ? TODO_AREA_MISSING : null };
       })
       .catch((err: unknown): SourceResult => ({ events: cached?.events ?? [], mail: cached?.mail ?? [], sent: cached?.sent ?? [], junk: recentJunk(cached?.junk ?? [], now), dropped: 0, problems: [], ...(cached?.capabilities ? { capabilities: cached.capabilities } : {}), error: err instanceof Error ? err.message : String(err) }))

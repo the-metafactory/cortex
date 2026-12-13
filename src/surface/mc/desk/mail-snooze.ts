@@ -4,6 +4,7 @@ import type { ListedMail } from "./mail-actions";
 import { logMailDecision, mailFeatures } from "./mail-log";
 import { snoozeAt, snoozeWhen, type SnoozeChoice } from "./mail-snooze-schema";
 import type { SourceReading } from "./sources/command";
+import { eventCalendarCovered } from "./sources/calendar-identity";
 import { DAY_MS } from "./time";
 import { parentsOf } from "./mail-waiting";
 import { sightEvent, type EventFacts, type FollowedEvent } from "./event-follow";
@@ -148,7 +149,8 @@ export function snoozeFacts(db: Database, readings: readonly SourceReading[], av
       return threaded ? {} : null;
     },
     events: readingEvents(readings),
-    covered: (key, at) => (availability?.sources ?? []).some((s) => s.kind === "calendar" && key.startsWith(`cal:${s.id}:`) && s.from <= at && at < s.to),
+    covered: (key, at) => (availability?.sources ?? []).some((s) => s.kind === "calendar" && s.from <= at && at < s.to &&
+      key.startsWith(`cal:${s.id}:`) && eventCalendarCovered(key.slice(`cal:${s.id}:`.length), at, s.calendars)),
     wrote: (person, since, except) => {
       const listed = mail
         .filter((m) => m.id !== except && m.from.address.toLowerCase() === person && Date.parse(m.receivedAt) >= since)

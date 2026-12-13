@@ -76,7 +76,7 @@ describe("deferring work items", () => {
   });
 
   it("returns an item when the chosen meeting ends", async () => {
-    expect((await post({ action: "defer", key: reminderKey, until: { kind: "meeting", event: "cal:round-source:next" } })).status).toBe(200);
+    expect((await post({ action: "defer", key: reminderKey, until: { kind: "meeting", event: (await rig.get()).today.find(event => event.title === "Meeting next")!.key } })).status).toBe(200);
     expect((await rig.get()).deferred.find((entry) => entry.key === reminderKey)?.until).toBe("until “Meeting next” ends");
     rig.setNow(roundAt(16, 15, 30));
     const back = (await rig.get()).items.find((entry) => entry.key === reminderKey);
