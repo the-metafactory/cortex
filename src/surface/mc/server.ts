@@ -717,7 +717,10 @@ async function handleApi(
       : pathname === DESK_DISCOVERY_PATH ? handleDiscovery
       : pathname === DESK_PROJECTS_PATH ? handleProjectEdit : handleWallCatalog;
     const response = await handle(req, guard, db, desk?.options);
-    if (response.ok && req.method === "POST") wall?.refresh();
+    if (response.ok && req.method === "POST") {
+      if (pathname === DESK_PROJECTS_PATH || pathname === wallRoutes.catalog) wall?.refresh();
+      else wall?.refreshPortfolio();
+    }
     return response;
   }
   if (pathname === DESK_LIVE_WORK_PATH) return handleDeskLiveWork(req, guard, views.liveWork);

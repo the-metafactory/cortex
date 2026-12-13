@@ -13,7 +13,7 @@ import {
 import { encodeDiscovery, mergePages, persistPages, readDiscovery } from "./portfolio-observations";
 import { discoveryStamp, loadDiscoveryPage } from "./portfolio-discovery-sources";
 
-interface Context { principal: string; desk: DeskOptions; projects: DiscoveryProjects; health?: ReturnType<typeof healthContext> }
+interface Context { principal: string; desk: DeskOptions; projects: DiscoveryProjects; projection?: Parameters<typeof recordTrends>[1]; health?: ReturnType<typeof healthContext> }
 type View = Omit<PortfolioDiscoveryResponse, "receipt">;
 type Action = PortfolioDiscoveryRequest["action"];
 interface Rejection { error: "invalid" | "conflict" | "unavailable" | "forbidden" }
@@ -154,10 +154,9 @@ export async function submitDiscovery(db: Database, context: Context, input: Por
   const event = action.kind === "release" ? undefined : { kind: action.kind, requestId };
   const view = derive(context, state, before.versionAt(revision + 1), at, event);
   const capture = action.kind === "refresh" || action.kind === "release";
-  if (context.health && capture) {
-    recordTrends(state, context.health.projects, at, action, view.work);
-  }
-  const { body, health, grants } = encodeDiscovery(state, !!context.health && capture);
+  const projection = context.projection ?? context.health?.projects;
+  if (capture && projection) recordTrends(state, projection, at, action, view.work);
+  const { body, health, grants } = encodeDiscovery(state, !!projection && capture);
   return db.transaction((): PortfolioDiscoveryResponse | Rejection => {
     const seen = replay(db, scope, requestId, operation, () => current(db, context, at).view());
     if (seen) return seen;

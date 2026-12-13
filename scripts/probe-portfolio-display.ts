@@ -29,13 +29,14 @@ exit 2
   });
   const legacy = { "X-Desk-Portfolio": "1", "X-Desk-Discovery": "1", "X-Desk-Health": "1" };
   const headers = { ...legacy, "X-Desk-Releases": "1" };
-  async function submit(action: PortfolioDiscoveryRequest["action"]) {
-    const catalog = await (await fetch(rig.day + wallRoutes.catalog, { headers })).json() as WallCatalog;
+  async function submit(action: PortfolioDiscoveryRequest["action"], withHealth = true) {
+    const requestHeaders = withHealth ? headers : { "X-Desk-Portfolio": "1", "X-Desk-Discovery": "1" };
+    const catalog = await (await fetch(rig.day + wallRoutes.catalog, { headers: requestHeaders })).json() as WallCatalog;
     const expectedVersion = catalog.portfolio?.discovery?.version;
     assert(expectedVersion);
-    assert(Array.isArray(catalog.portfolio?.discovery?.releases));
+    assert.equal(Array.isArray(catalog.portfolio?.discovery?.releases), withHealth);
     const response = await fetch(rig.day + DESK_DISCOVERY_PATH, {
-      method: "POST", headers: { ...headers, "Content-Type": "application/json", "X-Request-Id": crypto.randomUUID() },
+      method: "POST", headers: { ...requestHeaders, "Content-Type": "application/json", "X-Request-Id": crypto.randomUUID() },
       body: JSON.stringify({ approved: true, action, expectedVersion }),
     });
     assert.equal(response.status, 200);
@@ -54,7 +55,7 @@ exit 2
   const fields: PortfolioRelease["fields"] = ["title", "progress", "trend", "health", "attention"];
   const clock = Date.now;
   try {
-    Date.now = () => clock() - 86_400_000;
+    Date.now = () => clock() - 2 * 86_400_000;
     seedDiscoveryTask(rig.database(), false, false);
     const work = (await submit(refresh)).work;
     const shared = work?.find(row => row.title === "Review draft");
@@ -66,6 +67,10 @@ exit 2
       await submit({ kind: "release", project: "Pbase", audience, fields, work: [] });
       await submit({ kind: "release", project: "Pshared", audience, fields, work: [shared.id] });
     }
+    Date.now = () => clock() - 86_400_000;
+    const plain = await submit(refresh, false);
+    assert.equal(plain.health, undefined);
+    assert.equal(plain.discovery.releases, undefined);
   } finally {
     Date.now = clock;
   }

@@ -26,7 +26,7 @@ export async function handleDiscovery(req: Request, guard: MutationGuardContext,
     const source = await editablePortfolio(db, principal, desk);
     if (!source) return unavailable();
     const { portfolio, catalog } = source;
-    const result = await submitDiscovery(db, { principal, desk, projects: portfolio.projects, health: healthContext(req, portfolio.projects, catalog) }, edit, requestId, Date.now());
+    const result = await submitDiscovery(db, { principal, desk, projects: portfolio.projects, projection: portfolio.projects, health: healthContext(req, portfolio.projects, catalog) }, edit, requestId, Date.now());
     if (!("error" in result)) return reply(200, result);
     switch (result.error) {
       case "invalid": return fail(400, "Invalid discovery change.");

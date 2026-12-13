@@ -60,6 +60,7 @@ function forAudience(state: DiscoveryState, projects: Projects, target: WallAudi
   if (!order) return;
   const byId = new Map(projects.map(row => [row.id, row]));
   const lineage = new Map<string, string>();
+  const affected = new Set<string>();
   const permitted = new Map<string, Set<Field>>();
   const grants = new Map<string, Grant>();
   const approved = new Map<string, PortfolioWork[]>();
@@ -78,16 +79,22 @@ function forAudience(state: DiscoveryState, projects: Projects, target: WallAudi
     const fields = new Set(grant.fields.filter(field => !row.parent || permitted.get(row.parent)?.has(field)));
     if (!fields.has("title")) continue;
     permitted.set(id, fields);
+    if (trigger?.kind === "release" && fields.has("trend") &&
+        (trigger.project === id || (row.parent && affected.has(row.parent)))) affected.add(id);
     lineage.set(id, discoveryHash([grant.requestId, row.parent && lineage.get(row.parent)]));
     approved.set(id, grant.work.flatMap(key => {
       const item = eligible.get(key);
       return item && item.stamp === grant.stamps[key] && item.row.projects.includes(id) ? [item.row] : [];
     }));
   }
+  function approvedContributions(row: Project) {
+    const grant = grants.get(row.id);
+    return row.contributesTo.filter(to => grant?.contributions.includes(to));
+  }
   function graph(field: Field) {
     return projects.filter(row => permitted.get(row.id)?.has(field)).map(row => ({
       ...row, effectiveGoals: [],
-      contributesTo: row.contributesTo.filter(to => permitted.get(to)?.has(field) && grants.get(row.id)?.contributions.includes(to)),
+      contributesTo: approvedContributions(row).filter(to => permitted.get(to)?.has(field)),
     }));
   }
   function summarize(field: Field) {
@@ -97,7 +104,6 @@ function forAudience(state: DiscoveryState, projects: Projects, target: WallAudi
     return new Map(privateProgress(rows, [], [], assignments)?.map(row => [row.id, row]));
   }
   const trend = summarize("trend");
-  const affected = new Set<string>();
   const proofs = new Map<string, string>();
   const children = new Map<string, string[]>();
   const attention = new Map<string, Set<string>>();
@@ -107,7 +113,6 @@ function forAudience(state: DiscoveryState, projects: Projects, target: WallAudi
     const fields = permitted.get(id);
     if (!grant || !row || !fields) continue;
     const keys = approved.get(id)?.map(item => item.id) ?? [];
-    if (trigger?.kind === "release" && trigger.project === id && trigger.audience === target) affected.add(id);
     if (trigger?.kind === "refresh" && approved.get(id)?.some(item =>
       item.source === "desk" ? trigger.desk : trigger.repositories.includes(item.source))) affected.add(id);
     const proof = discoveryHash([lineage.get(id), keys, children.get(id)?.sort()]);
@@ -115,7 +120,7 @@ function forAudience(state: DiscoveryState, projects: Projects, target: WallAudi
     for (const key of keys) debt.add(key);
     if (fields.has("attention")) attention.set(id, debt);
     if (fields.has("trend")) proofs.set(id, proof);
-    const targets = row.contributesTo.filter(to => grant.contributions.includes(to));
+    const targets = approvedContributions(row);
     if (row.parent) targets.push(row.parent);
     for (const to of targets) {
       if (fields.has("trend") && permitted.get(to)?.has("trend")) {
@@ -138,7 +143,8 @@ export function recordTrends(state: DiscoveryState, projects: Projects, at: numb
   work = reconcileDiscovery(state, projects).work) {
   if (!state.releases?.length) return;
   const day = Math.floor(at / DAY_MS);
-  for (const target of audience.options) {
+  const targets = trigger.kind === "release" ? [trigger.audience] : audience.options;
+  for (const target of targets) {
     const projection = forAudience(state, projects, target, work, trigger);
     if (!projection) continue;
     for (const [id, proof] of projection.proofs) {

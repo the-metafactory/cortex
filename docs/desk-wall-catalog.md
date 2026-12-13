@@ -286,5 +286,5 @@ to the changes socket query alongside existing view filters. The optional
 `portfolio` response contains only audience-approved projects. Costs,
 work IDs, plan targets and undisclosed counts stay private.
 
-Run `bun scripts/probe-portfolio-display.ts` for a paired-display check
+Use `bun scripts/probe-portfolio-display.ts` for a paired-display check
 with synthetic grants, hidden work, outstanding minutes and revocation.

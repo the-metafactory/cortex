@@ -12,7 +12,7 @@ const projects = ["Ptop", "Popen", "Phidden"].map((id, i) => ({
 const idOf = (key: string) => discoveryHash(["desk", key]);
 const fields: PortfolioRelease["fields"] = ["title", "progress", "health", "trend", "attention"];
 
-function fixture() {
+function fixture(rows: Parameters<typeof releaseProject>[1] = projects) {
   const state = discoveryState.parse({
     rules: [], decisions: [],
     overrides: ["Popen", "Phidden"].map(project => ({ source: "desk", project, work: idOf(project), mode: "include" })),
@@ -22,9 +22,9 @@ function fixture() {
     }],
   });
   const read = (authority: unknown = unregistered, at = wallNow) =>
-    wallPortfolio(authority, state, projects, at, (_, ids) => ids.has(idOf("Popen")) ? 10 : 0);
+    wallPortfolio(authority, state, rows, at, (_, ids) => ids.has(idOf("Popen")) ? 10 : 0);
   const release = (project: string, selected: PortfolioRelease["fields"], work: string[] = [], audience: PortfolioRelease["audience"] = "public") =>
-    releaseProject(state, projects, reconcileDiscovery(state, projects).work, { project, audience, fields: selected, work }, crypto.randomUUID());
+    releaseProject(state, rows, reconcileDiscovery(state, rows).work, { project, audience, fields: selected, work }, crypto.randomUUID());
   return { state, read, release };
 }
 
@@ -131,4 +131,64 @@ test("partial observations cannot enter new releases or sustain an old total, tr
       expect(row.trends?.every(item => item.delta === null)).toBe(true);
     }
   }
+});
+
+test("ancestor approval starts descendant comparisons and reapproval cannot reuse the former grant", () => {
+  const rows = projects.map(row => row.id === "Popen" ? { ...row, parent: "Phidden" } : row);
+  const { state, release, read } = fixture(rows);
+  const capture = (days: number, selected: PortfolioRelease["fields"]) => {
+    expect(release("Ptop", selected)).toBe(true);
+    recordTrends(state, rows, wallNow - days * day, {
+      kind: "release", project: "Ptop", audience: "public", work: [], fields: selected,
+    });
+  };
+  release("Popen", fields, [idOf("Popen")]);
+  release("Phidden", fields);
+  expect(read()).toBeUndefined();
+  capture(7, fields);
+  state.sources[0]!.rows[0]!.completed = true;
+  const child = () => read()?.projects.find(row => row.id === "Popen");
+  expect(child()?.trends?.find(row => row.days === 7)?.delta).toBe(1);
+  capture(5, []);
+  expect(read()).toBeUndefined();
+  capture(3, ["title"]);
+  expect(child()?.trends).toBeUndefined();
+  capture(1, fields);
+  state.sources[0]!.rows[0]!.completed = false;
+  expect(child()?.trends).toEqual([{ days: 1, delta: -1 }, { days: 7, delta: null }, { days: 30, delta: null }]);
+});
+
+test("release capture only projects its audience while refresh covers every approved audience", () => {
+  const { state, release, read } = fixture();
+  for (const target of ["office", "public"] as const) {
+    release("Ptop", fields, [], target);
+    release("Popen", fields, [idOf("Popen")], target);
+  }
+  const office = state.releases!.find(row => row.audience === "office")!;
+  const fingerprint = office.fingerprint;
+  let checks = 0;
+  Object.defineProperty(office, "fingerprint", { get() { checks++; return fingerprint; } });
+  recordTrends(state, projects, wallNow - 7 * day, { kind: "release", project: "Popen", audience: "public", fields, work: [idOf("Popen")] });
+  expect(checks).toBe(0);
+  recordTrends(state, projects, wallNow - day, { kind: "refresh", desk: true, repositories: [] });
+  state.sources[0]!.rows[0]!.completed = true;
+  expect(read(wallDisplay("office"))?.projects[1]?.trends?.map(row => row.delta)).toEqual([1, null, null]);
+  expect(read()?.projects[1]?.trends?.map(row => row.delta)).toEqual([1, 1, null]);
+});
+
+test("new contribution edges cannot disclose progress, trends or attention without fresh approval", () => {
+  const rows = projects.map(row => ({ ...row, parent: null, contributesTo: [] as string[] }));
+  const { state, release, read } = fixture(rows);
+  release("Ptop", fields);
+  release("Popen", fields, [idOf("Popen")]);
+  const before = read();
+  rows[1]!.contributesTo = ["Ptop"];
+  recordTrends(state, rows, wallNow - day, { kind: "refresh", desk: true, repositories: [] });
+  expect(read()?.projects[0]).toEqual(before?.projects[0]);
+  expect(read()?.projects[1]?.contributesTo).toEqual([]);
+  release("Popen", fields, [idOf("Popen")]);
+  recordTrends(state, rows, wallNow - day, { kind: "release", project: "Popen", audience: "public", fields, work: [idOf("Popen")] });
+  state.sources[0]!.rows[0]!.completed = true;
+  expect(read()?.projects[0]).toMatchObject({ progress: { total: 1 }, attentionMinutes: 10 });
+  expect(read()?.projects[0]?.trends?.[0]?.delta).toBe(1);
 });
