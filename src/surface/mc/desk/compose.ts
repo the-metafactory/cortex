@@ -288,7 +288,7 @@ export async function composeDesk(
   const { myDay, studio } = await withSyncedBalance(db, desk, now, async (source, studio) => {
     const projection = deps.adapterDay ? await deps.adapterDay()?.projection() ?? null : null;
     return { myDay: readMyDay(db, desk, now, source, projection ?? undefined), studio };
-  }, false, readings);
+  }, false, { mode: "poll", readings });
   deps.sourceChecks?.kickInBackground(db, desk, readings);
   loseTaskLinks(db, myDay, now);
   rememberOwnAddresses(db, readings);
