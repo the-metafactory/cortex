@@ -12,8 +12,8 @@ goal catalog must be available. Removing a goal hides its trials and reviews
 until the same goal ID returns. Missing goal coverage returns HTTP 503.
 
 GET returns a version, all visible outcomes in creation order and the last
-100 visible reviews in reverse recording order. A review records the server's
-Unix timestamp in milliseconds. A missing estimate is represented by
+100 visible reviews in reverse recording order. Cortex timestamps each
+review in Unix milliseconds. A missing estimate is represented by
 `null`. An explicit `0` records zero minutes.
 
 ## Write a trial
@@ -74,5 +74,5 @@ A conflicting reuse of an ID, duplicate stored slug or stale version returns
 HTTP 409. Invalid actions return HTTP 400. Validation and storage failures
 leave the entire batch unchanged.
 
-Run `bun scripts/probe-portfolio-outcomes.ts` for an isolated check using
+Use `bun scripts/probe-portfolio-outcomes.ts` for an isolated check using
 a temporary home, synthetic goals and a disposable database.

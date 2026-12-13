@@ -39,22 +39,22 @@ function workspaceVersion(db: Database, scope: string, current: string[]) {
 
 function workspace(db: Database, scope: string, current: string[]): OutcomeWorkspace {
   const version = workspaceVersion(db, scope, current);
-  const goals = new Set(current);
-  const outcomes = db.query<Omit<OutcomeWorkspace["outcomes"][number], "provisional">, [string]>(
-    "SELECT id, goal, title, criterion, trial FROM desk_portfolio_outcomes WHERE scope = ? ORDER BY rowid",
-  ).all(scope).filter(row => goals.has(row.goal)).map(row => outcome.parse({ ...row, provisional: true }));
+  const visible = JSON.stringify(current);
+  const outcomes = db.query<Omit<OutcomeWorkspace["outcomes"][number], "provisional">, [string, string]>(
+    "SELECT id, goal, title, criterion, trial FROM desk_portfolio_outcomes WHERE scope = ? AND goal IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+  ).all(scope, visible).map(row => outcome.parse({ ...row, provisional: true }));
   const reviews = db.query<OutcomeWorkspace["reviews"][number], [string, string]>(
     `SELECT r.outcome, r.at, r.result, r.note, r.saved_minutes AS savedMinutes, r.upkeep_minutes AS upkeepMinutes
      FROM desk_portfolio_outcome_reviews r
      JOIN desk_portfolio_outcomes o ON o.scope = r.scope AND o.id = r.outcome
      WHERE r.scope = ? AND o.goal IN (SELECT value FROM json_each(?)) ORDER BY r.sequence DESC LIMIT 100`,
-  ).all(scope, JSON.stringify(current)).map(row => recorded.parse(row));
+  ).all(scope, visible).map(row => recorded.parse(row));
   return { version, outcomes, reviews };
 }
 
 function append(db: Database, scope: string, goals: Set<string>, action: OutcomeRequest["action"], at: number): Rejection | undefined {
-  const lookup = db.query<{ goal: string }, [string, string]>("SELECT goal FROM desk_portfolio_outcomes WHERE scope = ? AND id = ?");
   if (action.kind === "review") {
+    const lookup = db.query<{ goal: string }, [string, string]>("SELECT goal FROM desk_portfolio_outcomes WHERE scope = ? AND id = ?");
     const row = action.review;
     const parent = lookup.get(scope, row.outcome);
     if (!parent || !goals.has(parent.goal)) return { error: "invalid" };
@@ -65,9 +65,12 @@ function append(db: Database, scope: string, goals: Set<string>, action: Outcome
   const ids = new Set<string>();
   for (const row of action.outcomes) {
     if (!goals.has(row.goal) || ids.has(row.id)) return { error: "invalid" };
-    if (lookup.get(scope, row.id)) return { error: "conflict" };
     ids.add(row.id);
   }
+  const duplicate = db.query<{ id: string }, [string, string]>(
+    "SELECT id FROM desk_portfolio_outcomes WHERE scope = ? AND id IN (SELECT value FROM json_each(?)) LIMIT 1",
+  ).get(scope, JSON.stringify([...ids]));
+  if (duplicate) return { error: "conflict" };
   for (const row of action.outcomes) {
     db.run("INSERT INTO desk_portfolio_outcomes(scope, id, goal, title, criterion, trial) VALUES (?, ?, ?, ?, ?, ?)",
       [scope, row.id, row.goal, row.title, row.criterion, row.trial]);
