@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { DAY_MS } from "./time";
 import type { Database } from "bun:sqlite";
-import type { DeskSourceConfig, SourceCache, SourceMail, SourceReading } from "./sources/command";
+import type { DeskSourceConfig, SourceCache, SourceMail, SourceReading, SourceSent } from "./sources/command";
 
 type ReplyTarget = Pick<SourceMail, "account" | "id" | "from" | "receivedAt"> & { sourceId: string };
 
 export const HISTORY_NOTICE = {
   superseded: "This conversation has later correspondence. Check the latest message in Mail. This reply target is out of date.",
+  indirect: "A Sent reply may be related through another message. Check the conversation in Mail and discard this hand-off before starting again.",
   unknown: "The Desk cannot verify the original message in this account. Check the conversation in Mail.",
   incomplete: "Conversation history may be incomplete. Check the original, later replies and Sent in Mail before saving.",
 };
@@ -24,15 +25,36 @@ export const parentsOf = (inReplyTo: string | undefined, references: readonly st
   return [...new Set([...fromHeader, ...bare, ...(references ?? [])])];
 };
 
+export const INDIRECT_REPLY = "handoff-reply-uncertain";
 export const STALE_TARGET = "reply-target-superseded";
 
 // glossary-ignore: message
 export const bareMessageId = (id: string) => id.trim().replace(/^<|>$/g, "");
 const key = (account: string, id: string) => JSON.stringify([account, bareMessageId(id)]);
 
+function sentEvidence(messages: readonly SourceSent[], originals: ReadonlyMap<string, SourceMail | null>) {
+  const confirmed = new Set<string>();
+  const indirect = new Map<string, number>();
+  for (const sent of messages) {
+    if (!sent.account || !sent.inReplyTo) continue;
+    const sentId = key(sent.account, sent.id);
+    const parent = key(sent.account, sent.inReplyTo);
+    const middle = originals.get(parent);
+    if (parent === sentId || middle === null || (middle && Date.parse(middle.receivedAt) > Date.parse(sent.sentAt))) continue;
+    confirmed.add(parent);
+    if (!middle || !sent.to.some(to => to.address.toLowerCase() === middle.from.address.toLowerCase())) continue;
+    const ancestors = parentsOf(middle.headers?.inReplyTo, undefined);
+    const [ancestor] = ancestors;
+    if (ancestors.length !== 1 || !ancestor) continue;
+    const original = key(sent.account, ancestor);
+    if (original === parent || original === sentId || originals.get(original) === null) continue;
+    indirect.set(original, Math.max(indirect.get(original) ?? -Infinity, Date.parse(middle.receivedAt)));
+  }
+  return { confirmed, indirect };
+}
+
 function indexReading(reading: SourceReading) {
   const originals = new Map<string, SourceMail | null>();
-  const confirmed = new Set<string>();
   const links = new Map<string, Set<string>>();
   const times = new Map<string, number>();
   const older = new Set<string>();
@@ -65,23 +87,6 @@ function indexReading(reading: SourceReading) {
     record(m.account, m.id, m.sentAt, parentsOf(m.inReplyTo, m.references));
     for (const reply of m.replies ?? []) record(m.account, reply.id, reply.at, [m.id]);
   }
-  for (const sent of reading.sent ?? []) {
-    if (!sent.account) continue;
-    const parent = sent.inReplyTo ?? sent.references?.at(-1);
-    if (!parent || parent === sent.id) continue;
-    const replyTo = key(sent.account, parent);
-    const middle = originals.get(replyTo);
-    const sentAt = Date.parse(sent.sentAt);
-    if (middle === null || (middle && Date.parse(middle.receivedAt) > sentAt)) continue;
-    confirmed.add(replyTo);
-    if (!middle || !sent.to.some(to => to.address.toLowerCase() === middle.from.address.toLowerCase())) continue;
-    const ancestors = parentsOf(middle.headers?.inReplyTo, undefined);
-    const [ancestor] = ancestors;
-    if (ancestors.length !== 1 || !ancestor || ancestor === parent || ancestor === sent.id) continue;
-    const originalId = key(sent.account, ancestor);
-    const original = originals.get(originalId);
-    if (original && Date.parse(original.receivedAt) < Date.parse(middle.receivedAt)) confirmed.add(originalId);
-  }
   for (const id of links.keys()) {
     const thread = new Set([id]);
     let latest = 0;
@@ -92,7 +97,7 @@ function indexReading(reading: SourceReading) {
     }
     for (const member of thread) if ((times.get(member) ?? 0) < latest) older.add(member);
   }
-  return { originals, older, confirmed };
+  return { originals, older, ...sentEvidence(reading.sent ?? [], originals) };
 }
 
 const snapshots = new WeakMap<SourceReading, ReturnType<typeof indexReading>>();
@@ -113,22 +118,46 @@ export function rememberLaterReplies(db: Database, reading: SourceReading, previ
       if (index.originals.get(identity) || prior?.get(identity)) remember.run(digest(reading.id, identity), reading.readAt);
     }
     db.query("DELETE FROM desk_mail_superseded WHERE target_hash IN (SELECT target_hash FROM desk_mail_superseded ORDER BY observed_at DESC, target_hash DESC LIMIT -1 OFFSET ?)").run(MAX_TARGETS);
-    const rows = db.query<{ id: string; account: string; message_id: string }, [string, string]>(
-      "SELECT id, account, message_id FROM desk_mail_handoffs WHERE source_id = ? AND account IS NOT NULL AND state IN ('working', 'ready', 'failed') AND error IS NOT ?",
+    const rows = db.query<{ id: string; account: string; message_id: string; received_at: string; state: string }, [string, string]>(
+      "SELECT id, account, message_id, received_at, state FROM desk_mail_handoffs WHERE source_id = ? AND account IS NOT NULL AND state IN ('working', 'ready', 'failed') AND error IS NOT ?",
     ).all(reading.id, STALE_TARGET);
     for (const row of rows) {
-      if (index.confirmed.has(key(row.account, row.message_id))) db.query("UPDATE desk_mail_handoffs SET error = ? WHERE id = ?").run(STALE_TARGET, row.id);
+      const identity = key(row.account, row.message_id);
+      const middle = index.indirect.get(identity);
+      const direct = index.confirmed.has(identity);
+      if (!direct && (row.state === "failed" || middle === undefined || !(Date.parse(row.received_at) < middle))) continue;
+      db.query("UPDATE desk_mail_handoffs SET error = ? WHERE id = ?").run(direct ? STALE_TARGET : INDIRECT_REPLY, row.id);
     }
   })();
 }
 
+const scopedKey = (target: ReplyTarget) => JSON.stringify([target.sourceId, target.account, bareMessageId(target.id)]);
+
+export function supersededLookup(db: Database, targets: readonly ReplyTarget[]) {
+  const wanted = new Map<string, string[]>();
+  for (const target of targets) {
+    if (!target.account) continue;
+    const identity = scopedKey(target);
+    if (wanted.has(identity)) continue;
+    const hash = digest(target.sourceId, key(target.account, target.id));
+    wanted.set(identity, [target.sourceId, target.account, bareMessageId(target.id), hash]);
+  }
+  const identities = [...wanted.keys()];
+  const matches = wanted.size ? db.query<{ pos: number }, [string, string]>(`
+    WITH targets AS (
+      SELECT key AS pos, json_extract(value, '$[0]') AS src, json_extract(value, '$[1]') AS acct,
+        json_extract(value, '$[2]') AS msg, json_extract(value, '$[3]') AS digest FROM json_each(?)
+    )
+    SELECT pos FROM targets t
+    WHERE EXISTS (SELECT 1 FROM desk_mail_superseded WHERE target_hash = t.digest)
+       OR EXISTS (SELECT 1 FROM desk_mail_handoffs WHERE message_id IN (t.msg, '<' || t.msg || '>')
+         AND source_id = t.src AND account = t.acct AND error = ?)`).all(JSON.stringify([...wanted.values()]), STALE_TARGET) : [];
+  const blocked = new Set(matches.map(row => identities[row.pos]));
+  return (target: ReplyTarget) => blocked.has(scopedKey(target));
+}
+
 export function wasSuperseded(db: Database, target: ReplyTarget): boolean {
-  if (!target.account) return false;
-  const id = bareMessageId(target.id);
-  const hash = digest(target.sourceId, key(target.account, id));
-  return db.query(`SELECT 1 FROM desk_mail_superseded WHERE target_hash = ?
-    UNION ALL SELECT 1 FROM desk_mail_handoffs WHERE message_id IN (?, ?) AND source_id = ? AND account = ? AND error = ? LIMIT 1`)
-    .get(hash, id, `<${id}>`, target.sourceId, target.account, STALE_TARGET) !== null;
+  return supersededLookup(db, [target])(target);
 }
 
 export function replyHistory(readings: readonly SourceReading[]) {

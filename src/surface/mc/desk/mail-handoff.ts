@@ -13,7 +13,7 @@ import { MAX_FINDING, MAX_FINDINGS } from "./mail-handoff-schema";
 import { handoffAction as act, handoffKey, HANDOFF_KEY_PREFIX, isLocalTask, LEGACY_ACTION_IDS, LEGACY_KEY_PREFIX, localTaskId, handoffWhen as when, MAX_INSTRUCTION, OPEN_STATES, type HandoffState, type HandoffView } from "./handoff";
 import { logMailDecision, mailFeatures, senderDomain, type MailFeatures } from "./mail-log";
 import type { MailForStudio } from "./mail-studio";
-import { wasSuperseded, bareMessageId, STALE_TARGET, HISTORY_NOTICE, refreshReplyHistory, type ReplyHistory, type ReplySources } from "./mail-reply-history";
+import { supersededLookup, wasSuperseded, INDIRECT_REPLY, bareMessageId, STALE_TARGET, HISTORY_NOTICE, refreshReplyHistory, type ReplyHistory, type ReplySources } from "./mail-reply-history";
 import { replySubject } from "./mail-triage";
 import { ago, mailLink } from "./rank";
 import { SingleFlight } from "./single-flight";
@@ -206,6 +206,7 @@ export async function handMailToAssistant(item: MailForStudio, input: HandInput,
   if (input.suspicious) return refuse(409, `This mail may be phishing, so the Desk does not hand it to ${name}. Look at it yourself first.`);
   const busy = openHandoffFor(db, item.mail);
   if (wasSuperseded(db, item.mail)) return refuse(409, HISTORY_NOTICE.superseded);
+  if (busy?.error === INDIRECT_REPLY) return refuse(409, HISTORY_NOTICE.indirect);
   if (busy && busy.state !== "failed") return refuse(409, busy.state === "working" ? `${name} is already working on this mail.` : `${name}'s draft for this mail is waiting for you in Catch-up.`);
   const asked = input.instruction?.trim().slice(0, MAX_INSTRUCTION) ?? "";
   const instruction = asked === "" ? null : asked;
@@ -303,7 +304,9 @@ export class MailHandoffWorker {
           continue;
         }
         if (next.account && history === "unknown") throw new Error(HISTORY_NOTICE.unknown);
-        if (readHandoff(db, next.id)?.state !== "working") continue;
+        const current = readHandoff(db, next.id);
+        if (current?.state !== "working") continue;
+        if (current.error === INDIRECT_REPLY) throw new Error(HISTORY_NOTICE.indirect);
         const answer = await this.owner(jobOf(next));
         const after = await refreshReplyHistory(handoffMail(next), sources, now());
         db.query("UPDATE desk_mail_handoffs SET state = 'ready', findings = ?, draft = ?, model = ?, error = COALESCE(error, ?), finished_at = ? WHERE id = ? AND state = 'working'")
@@ -434,12 +437,14 @@ export async function approveHandoff(id: string, body: string | undefined, { db,
   if (!row) return refuse(409, "The Desk no longer knows this hand-off.");
   if (row.state === "approved") return refuse(409, "This draft is already saved.");
   if (row.state !== "ready" || !row.draft) return refuse(409, row.state === "working" ? `${name} is still working on this mail.` : `There is no draft from ${name} to save.`);
+  if (row.error === INDIRECT_REPLY) return refuse(409, HISTORY_NOTICE.indirect);
   const history = wasSuperseded(db, handoffMail(row)) ? "superseded" : await refreshReplyHistory(handoffMail(row), sources, now);
   if (history === "superseded") db.query("UPDATE desk_mail_handoffs SET error = ? WHERE id = ? AND state = 'ready'").run(STALE_TARGET, row.id);
   if (history !== "incomplete" || body === undefined) return refuse(409, HISTORY_NOTICE[history]);
   const latest = readHandoff(db, id);
   if (latest?.state !== "ready") return refuse(409, "This hand-off has changed. Refresh the Desk.");
   if (latest.error === STALE_TARGET) return refuse(409, HISTORY_NOTICE.superseded);
+  if (latest.error === INDIRECT_REPLY) return refuse(409, HISTORY_NOTICE.indirect);
   const saved = await save(handoffMail(row), body);
   if (!saved.ok) return saved;
   db.query("UPDATE desk_mail_handoffs SET state = 'approved', draft = ?, closed_at = ? WHERE id = ? AND state = 'ready'").run(body, now, id);
@@ -459,6 +464,7 @@ export function discardHandoff(db: Database, id: string, now: number, name: stri
 export function retryHandoff(db: Database, id: string, name: string): HandoffResult {
   const row = readHandoff(db, id);
   if (row?.error === STALE_TARGET) return refuse(409, HISTORY_NOTICE.superseded);
+  if (row?.error === INDIRECT_REPLY) return refuse(409, HISTORY_NOTICE.indirect);
   if (row?.state !== "failed") return refuse(409, "Only a failed hand-off can be tried again.");
   db.query("UPDATE desk_mail_handoffs SET state = 'working', error = NULL, finished_at = NULL WHERE id = ? AND state = 'failed'").run(id);
   return { ok: true, message: `${name} tries again. The result comes back here as a card.` };
@@ -466,15 +472,19 @@ export function retryHandoff(db: Database, id: string, name: string): HandoffRes
 
 export type { HandoffView } from "./handoff";
 
-export function checkedHandoffs(db: Database, check: (target: ListedMail) => ReplyHistory): HandoffRow[] {
-  return openHandoffs(db).map(row => {
-    const history = wasSuperseded(db, handoffMail(row)) ? "superseded" : check(handoffMail(row));
-    return { ...row, history };
+export function checkedHandoffs(db: Database, check: (target: ListedMail) => ReplyHistory, listed: readonly ListedMail[] = [], enabled = true) {
+  const open = enabled ? openHandoffs(db) : [];
+  const superseded = supersededLookup(db, [...listed, ...open.map(handoffMail)]);
+  const rows = open.map((row): HandoffRow => {
+    const target = handoffMail(row);
+    const history = superseded(target) ? "superseded" : check(target);
+    return { ...row, history: history !== "superseded" && row.error === INDIRECT_REPLY ? "indirect" : history };
   });
+  return { rows, superseded };
 }
 
 export function handoffLine(row: HandoffRow, now: number, name: string): string {
-  if (row.history === "superseded") return HISTORY_NOTICE.superseded;
+  if (row.history === "superseded" || row.history === "indirect") return HISTORY_NOTICE[row.history];
   if (row.state === "working") return `With ${name} since ${when(row.createdAt, now)}`;
   if (row.state === "failed") return `${name} could not finish: ${row.error ?? "no reason given"}`;
   return HISTORY_NOTICE[row.history ?? "unknown"];
@@ -489,7 +499,7 @@ const retryAction = (name: string, target?: string): DeskAction => ({ ...act("as
 export function withHandoff(item: DeskItem, row: HandoffRow | undefined, now: number, name: string, superseded = false): DeskItem {
   const notAssistant = (a: DeskAction): boolean => a.id !== HAND_TO_ASSISTANT;
   const outdated = superseded || row?.history === "superseded";
-  if (outdated || row?.state === "ready") {
+  if (outdated || row?.history === "indirect" || row?.state === "ready") {
     const keep = (a: DeskAction) => notAssistant(a) && a.id !== "mail.draft";
     const { reply: _reply, suggestion: _suggestion, whyPhrase, ...rest } = item;
     return {
@@ -510,7 +520,7 @@ export function withHandoff(item: DeskItem, row: HandoffRow | undefined, now: nu
 export function handoffItems(rows: readonly HandoffRow[], listed: ReadonlySet<string>, now: number, name: string): DeskItem[] {
   return rows.flatMap((row): DeskItem[] => {
     if (row.state !== "ready" && row.state !== "failed") return [];
-    const stopped = row.state === "failed" && row.history === "superseded";
+    const stopped = row.state === "failed" && (row.history === "superseded" || row.history === "indirect");
     if (row.state === "failed" && !stopped && listed.has(handoffTarget(handoffMail(row)))) return [];
     const who = row.fromName ?? row.fromAddress;
     const subject = oneLine(row.subject) || "(no subject)";

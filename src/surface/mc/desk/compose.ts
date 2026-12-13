@@ -44,7 +44,7 @@ import { CHECK_FAILED, failingSourceChecks, type SourceChecks } from "./source-c
 import { snoozeTimesAt } from "./mail-snooze-schema";
 import { newlyUrgentIds, rememberOwnAddresses, backSnoozes, deferredMail as deferredMailList, hiddenMail, quietSnoozeReturns, snoozeFacts, wakeSnoozes, waitingMailIds, withSnoozeBack } from "./mail-snooze";
 import { AUTO_LINK_DONE, backLinks, followMeetingLinks, loseTaskLinks, meetingLinks, offDeskIds, type EventLink } from "./links";
-import { replyHistory, wasSuperseded } from "./mail-reply-history";
+import { replyHistory } from "./mail-reply-history";
 import { handoffTarget, handoffItems, handoffsByMail, checkedHandoffs, withHandoff, workMailNoLocalLane, type HandoffLanes, type MailHandoffWorker } from "./mail-handoff";
 import { taskHandoffItems, workingHandoffs, type TaskDispatchBus } from "./task-handoff";
 import { expireTaskHandoffs, openTaskHandoffs, type DispatchOptions } from "./task-handoff-store";
@@ -411,8 +411,6 @@ export async function composeDesk(
   const handing = desk.mailHandoff && deps.mailHandoff ? deps.mailHandoff : undefined;
   if (handing) void handing.kick(db, Date.now, { sources: desk.sources, cache });
   const checkReply = replyHistory(readings);
-  const handoffRows = handing ? checkedHandoffs(db, checkReply) : [];
-  const handoffOf = handoffsByMail(handoffRows);
   const invited = mail.filter((m) => m.invitation);
   const answers = invitationDecisions(db, invited.map((m) => m.id));
   const invitations = new Map(invited.flatMap((m): [string, InvitationView][] => {
@@ -450,18 +448,20 @@ export async function composeDesk(
   const interruptContext = { switches: interruptSwitches, vips: vipSet, today: todayCalendar, feedback: readFeedback(db, now) };
   const deferredIds = waitingMailIds(db);
   const deferredReadings = readings.flatMap((r) => r.mail.filter((m) => deferredIds.has(m.id)).map((m) => ({ ...m, area: r.area, sourceId: r.id })));
+  const listedMail = withoutAnsweredRead(mail, answers);
+  const { rows: handoffRows, superseded } = checkedHandoffs(db, checkReply, [...listedMail, ...deferredReadings], Boolean(handing));
+  const handoffOf = handoffsByMail(handoffRows);
   const withReplyStatus = (targets: typeof mail) => (item: DeskItem, index: number) => {
     const target = targets[index];
     if (!target) return item;
     const identity = handoffTarget(target);
-    return withHandoff(item, handoffOf.get(identity), now, assistantName, wasSuperseded(db, target) || checkReply(target) === "superseded");
+    return withHandoff(item, handoffOf.get(identity), now, assistantName, superseded(target) || checkReply(target) === "superseded");
   };
   const ratedDeferred = deferredReadings.length > 0 ? markInterrupts(mailItems({ ...mailItemOptions(deferredReadings), invitations: new Map() }).map(withReplyStatus(deferredReadings)), rules, readDeliveries(db), now, interruptContext) : [];
   const urgentIds = newlyUrgentIds(db, new Set(ratedDeferred.filter((item) => item.urgency === "now").map((item) => mailIdOf(item.key))));
   const urgentWoken = new Set(wakeSnoozes(db, { ...wakeFacts, urgentNow: new Set([...urgentIds].map((id) => `mail:${id}`)) }, now));
   const urgentBack = backSnoozes(db, now);
   const urgentCards = ratedDeferred.filter((item) => urgentWoken.has(mailIdOf(item.key))).map((item) => withSnoozeBack(item, urgentBack.get(mailIdOf(item.key))));
-  const listedMail = withoutAnsweredRead(mail, answers);
   const rated = markInterrupts([
     ...withAutonomyNotes(ranked, done, now),
     ...mailItems({ ...mailItemOptions(listedMail), invitations }).map(withReplyStatus(listedMail)).map(item => withSnoozeBack(item, snoozeBack.get(mailIdOf(item.key)))),

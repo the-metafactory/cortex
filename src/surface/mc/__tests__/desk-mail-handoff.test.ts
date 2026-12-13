@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { initDatabase } from "../db/init";
 import { handleDeskMail } from "../api/desk-mail";
@@ -236,22 +236,57 @@ describe("Reply target history", () => {
     expect(writes("draft-cmd")).toHaveLength(1);
   });
 
-  it("follows a Sent reply through another participant without keeping message content", async () => {
+  it("checks supersession once across cached mail and hand-offs", async () => {
     await readyHandoff();
-    const middle = mail("between@example.org", { from: { address: "second@example.net" }, receivedAt: "2026-11-02T08:15:00Z", headers: { inReplyTo: "<w1>" } });
-    items.work = [mail("w1"), middle, { ...sent, inReplyTo: middle.id, to: [middle.from] }];
+    items.work = Array.from({ length: 100 }, (_, i) => mail(`w${i}`));
     await runtime.sourceCache?.read(options.sources, NOW, true);
+    const queries = spyOn(db, "query");
+    try {
+      const cards = await compose();
+      expect(cards.some(card => card.kind === "mail-handoff")).toBe(true);
+      expect(queries.mock.calls.filter(([sql]) => sql.includes("desk_mail_superseded"))).toHaveLength(1);
+    } finally {
+      queries.mockRestore();
+    }
+  });
+
+  it("treats Sent references without a direct parent as temporary uncertainty", async () => {
+    await readyHandoff();
+    items.work = [mail("w1"), { ...sent, inReplyTo: undefined, references: ["w1"] }];
+    await expectTemporaryHold();
+  });
+
+  it.each(["listed", "absent", "absent during generation"])("holds only the existing draft across an indirect Sent reply with original %s", async listing => {
+    const middle = mail("between@example.org", { from: { address: "second@example.net" }, receivedAt: "2026-11-02T08:15:00Z", headers: { inReplyTo: "<w1>" } });
+    const evidence = [...(listing === "listed" ? [mail("w1")] : []), middle, { ...sent, inReplyTo: middle.id, to: [middle.from] }];
+    if (listing === "absent during generation") {
+      const answer = owner;
+      owner = job => { owner = answer; items.work = evidence; return answer(job); };
+    }
+    await readyHandoff();
+    if (listing !== "absent during generation") {
+      items.work = evidence;
+      await runtime.sourceCache?.read(options.sources, NOW, true);
+    }
     items.work = [mail("w1")];
     await runtime.sourceCache?.read(options.sources, NOW, true);
     expect((await reviewed()).status).toBe(409);
     expect(writes("draft-cmd")).toEqual([]);
+    const card = (await compose()).find(item => item.kind === "mail-handoff");
+    expect(card?.why).toContain("may be related");
+    expect(card?.handoff?.draft).toContain("Dear Ada");
+    expect(card?.actions.map(action => action.id)).toEqual(["assistant.discard"]);
+    expect((await act({ action: "assistant.discard", key: card?.key })).status).toBe(200);
+    expect((await hand("mail:w1", "hand-req-0002")).status).toBe(200);
+    await settle();
+    expect(readHandoff(db, "hand-req-0002")).toMatchObject({ state: "ready", error: null });
   });
 
-  it.each(["wrong recipient", "future", "ambiguous", "references only"])("refuses to retain an indirect Sent link through an unsafe hop: %s", async reason => {
+  it.each(["wrong recipient", "future", "ambiguous", "references only", "before original"])("refuses to retain an indirect Sent link through an unsafe hop: %s", async reason => {
     await readyHandoff();
     const bridge = mail("bridge@example.org", {
       from: { address: "second@example.net" },
-      receivedAt: reason === "future" ? "2026-11-02T08:30:00Z" : "2026-11-02T08:15:00Z",
+      receivedAt: reason === "before original" ? "2026-11-02T07:59:00Z" : reason === "future" ? "2026-11-02T08:30:00Z" : "2026-11-02T08:15:00Z",
       headers: reason === "references only" ? { references: ["w1"] } : { inReplyTo: "<w1>" },
     });
     const to = reason === "wrong recipient" ? sent.to : [bridge.from];

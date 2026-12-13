@@ -53,7 +53,7 @@ async function readAttention(db: Database, runtime: DeskRuntime, desk: DeskOptio
   if (desk.mailHandoff) {
     const readings = cachedReadings(runtime, desk, now);
     const listed = new Set(readings.flatMap(row => row.mail.map(mail => handoffTarget({ ...mail, sourceId: row.id }))));
-    ranked.push(...handoffItems(checkedHandoffs(db, replyHistory(readings)), listed, now, assistantNameOf(desk)).filter(item => item.attention === "action"));
+    ranked.push(...handoffItems(checkedHandoffs(db, replyHistory(readings)).rows, listed, now, assistantNameOf(desk)).filter(item => item.attention === "action"));
   }
   if (desk.dispatch) ranked.push(...taskHandoffItems(openTaskHandoffs(db), desk.dispatch, now));
   const deferred = new Set(deferredItems(db, now).map(row => row.key));
