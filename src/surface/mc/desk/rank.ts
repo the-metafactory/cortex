@@ -162,11 +162,14 @@ function rulingAction(n: RangerNeedsYou, url: string | undefined, rulingActions:
 
 export function missingWorkspace(entry: RangerNeedsYou): boolean {
   if (entry.queued) return false;
-  const report = agentQuestion(entry.reason?.detail)?.reason ?? "";
-  const fact = report.replace(/^(?:blocked|failed|error|setup):\s*/i, "").trim().replace(/\s+/g, " ");
-  const subject = fact.replace(/^(?:the |an? )?(?:assigned |local |required )?(?:worktree|checkout|working copy) /i, "");
-  if (subject !== fact) return /^(?:is |was )?(?:missing|absent|not found|does not exist)(?:[.:,]|$| (?:at|for|on|in)\b)/i.test(subject);
-  return /^(?:there is )?(?:missing|no) (?:assigned |local |required )?(?:worktree|checkout|working copy)(?:[.:,]|$| (?:found|for|available|at)\b)/i.test(fact);
+  const report = agentQuestion(entry.reason?.detail);
+  if (!report) return false;
+  if (report.condition && !/^restore (?:the )?(?:directory|worktree|checkout|working copy)\.?$/i.test(report.condition)) return false;
+  const fact = report.reason.replace(/^(?:blocked|failed|error|setup):\s*/i, "").trim().replace(/\s+/g, " ")
+    .replace(/\.$/, "").replace(/ (?:at \/[\w./-]+|for this task)$/i, "");
+  return /^(?:the )?(?:assigned |local |required )?(?:worktree|checkout|working copy) (?:is missing|is absent|not found|does not exist)$/i.test(fact)
+    || /^missing (?:worktree|checkout|working copy)$/i.test(fact)
+    || /^no (?:worktree|checkout|working copy) (?:found|available)$/i.test(fact);
 }
 
 const LATER_EFFECT = "Choosing later sets this card aside for now.";

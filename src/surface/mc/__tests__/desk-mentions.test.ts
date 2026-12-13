@@ -82,6 +82,27 @@ describe("GET /api/desk Ranger cards", () => {
     expect(requests).toEqual(["GET /api/state", "GET /api/state"]);
   });
 
+  it.each([
+    "No checkout for this task is required. Choose a format.",
+    "The worktree was missing. It has been restored. Choose CSV or JSON.",
+    "The worktree is missing. Should we create one or cancel?",
+    "resume once: choose CSV or JSON — The worktree is missing.",
+  ])("keeps the ruling action for an ambiguous report: %s", async detail => {
+    if (!runtime.options) throw new Error("Expected Desk options");
+    runtime.options.rangerCli = { bin: "unused", config: "" };
+    runtime.options.somaBin = "unused";
+    state.needsYou = [{
+      key: "example/app#9", repo: "example/app", nodeId: "1", title: "Select a format",
+      status: "blocked", actions: { resume: true }, reason: { class: "blocked", detail },
+      endedAt: new Date().toISOString(),
+    }];
+    const view = await read();
+    expect(view.items[0]?.actions[0]).toMatchObject({ id: "ranger.rule", wired: true });
+    expect(view.items[0]?.question).toBeDefined();
+    expect(view.today.find(e => e.key === "stop:ranger:example/app#1")?.title).toContain("ruling");
+    expect(requests).toEqual(["GET /api/state"]);
+  });
+
   it("keeps choices and queued work distinct from a current setup failure", async () => {
     const base = { key: "example/app#9", repo: "example/app", title: "Draft", status: "blocked" };
     const url = "https://example.test/issues/1";
