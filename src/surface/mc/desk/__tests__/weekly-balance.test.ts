@@ -1,17 +1,16 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import assert from "node:assert/strict";
 import type { DeskView, PortfolioPlanResponse } from "../../../../desk-api";
 import { DESK_PORTFOLIO_PLAN_PATH } from "../../../../desk-api/routes";
 import { loadBalanceState, saveBalanceState } from "../balance-store";
 import { enablePlanning } from "../fixtures/portfolio-plan";
 import { catalogFixture } from "../fixtures/wall-catalog";
-import { mirrorWeek } from "../mirror";
-import { localDay } from "../time";
 
 test("planning and Desk agree by area ID even when planning reads a reordered profile first", async () => {
   const areas = ["a", "b", "c"].map(id => ({ id, label: id.toUpperCase(), color: "blue", repos: [], goals: [] }));
   const fixture = await catalogFixture(areas);
   try {
+    setSystemTime(new Date(2026, 9, 26, 0, 1));
     await enablePlanning(fixture);
     async function read<T>(path: string) {
       const response = await fetch(new URL(path, fixture.projectsUrl()));
@@ -31,11 +30,10 @@ test("planning and Desk agree by area ID even when planning reads a reordered pr
     await read<DeskView>("/api/desk");
     const state = loadBalanceState(fixture.database());
     assert(state);
-    const week = mirrorWeek(Date.now());
-    const complete = (id: string, date = week.from) => state.log.push({
-      areaId: "area:" + id, taskId: "task-" + state.log.length, title: "Draft", effort: 1, date,
+    const complete = (id: string, date = "2026-10-26") => state.log.push({
+      areaId: "area:" + id, taskId: `task-${state.log.length}`, title: "Draft", effort: 1, date,
     });
-    complete("b", localDay(week.start - 1));
+    complete("b", "2026-10-25");
     saveBalanceState(fixture.database(), state);
     await compare({ "area:a": ["A", 0, 0], "area:b": ["B", 0, 0], "area:c": ["C", 0, 0] });
     complete("a");
@@ -55,6 +53,7 @@ test("planning and Desk agree by area ID even when planning reads a reordered pr
     const mirror = await compare({ "area:a": ["A", 1, 1 / 26], "area:b": ["B", 1, 1 / 26] });
     expect(mirror?.unallocatedEffortShare).toBe(24 / 26);
   } finally {
+    setSystemTime();
     await fixture.close();
   }
 });
