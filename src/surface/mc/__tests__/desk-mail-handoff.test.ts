@@ -186,6 +186,15 @@ async function readyHandoff() {
   expect(readHandoff(db, "hand-req-0001")?.state).toBe("ready");
 }
 
+async function expectTemporaryHold() {
+  expect((await reviewed()).status).toBe(409);
+  expect(readHandoff(db, "hand-req-0001")?.error).toBeNull();
+  expect(writes("draft-cmd")).toEqual([]);
+  items.work = [mail("w1")];
+  await runtime.sourceCache?.read(options.sources, NOW, true);
+  expect((await reviewed()).status).toBe(200);
+}
+
 const manual = () => act({ action: "draft", key: "mail:w1", body: "Manual" });
 
 describe("Reply target history", () => {
@@ -247,22 +256,14 @@ describe("Reply target history", () => {
     });
     const to = reason === "wrong recipient" ? sent.to : [bridge.from];
     items.work = [mail("w1"), bridge, ...(reason === "ambiguous" ? [bridge] : []), { ...sent, inReplyTo: bridge.id, to }];
-    expect((await reviewed()).status).toBe(409);
-    expect(readHandoff(db, "hand-req-0001")?.error).toBeNull();
-    items.work = [mail("w1")];
-    await runtime.sourceCache?.read(options.sources, NOW, true);
-    expect((await reviewed()).status).toBe(200);
+    await expectTemporaryHold();
   });
 
   it.each(["absent", "fail"])("does not retain a matching From with %s authentication", async result => {
     await readyHandoff();
     const auth = result === "fail" ? { authResults: { dmarc: "fail" } } : {};
     items.work = [mail("w1"), { ...followUp, headers: { ...auth, inReplyTo: "<w1>" } }];
-    expect((await reviewed()).status).toBe(409);
-    expect(readHandoff(db, "hand-req-0001")?.error).toBeNull();
-    items.work = [mail("w1")];
-    await runtime.sourceCache?.read(options.sources, NOW, true);
-    expect((await reviewed()).status).toBe(200);
+    await expectTemporaryHold();
   });
 
   it("bounds stored proofs by age and count", async () => {
@@ -297,11 +298,7 @@ describe("Reply target history", () => {
     await readyHandoff();
     const forged = { ...followUp, from: { address: "stranger@example.net" }, headers: { references: ["w1", sent.id] } };
     items.work = [mail("w1"), forged, { ...sent, inReplyTo: "other" }];
-    expect((await reviewed()).status).toBe(409);
-    expect(readHandoff(db, "hand-req-0001")?.error).toBeNull();
-    items.work = [mail("w1")];
-    await runtime.sourceCache?.read(options.sources, NOW, true);
-    expect((await reviewed()).status).toBe(200);
+    await expectTemporaryHold();
     expect(writes("draft-cmd")).toHaveLength(1);
   });
 
@@ -380,10 +377,7 @@ describe("Reply target history", () => {
     const card = (await compose()).find(i => i.kind === "mail-handoff");
     expect(card?.why).toContain("cannot verify");
     expect(offered(card)).not.toContain("assistant.edit");
-    expect((await reviewed()).status).toBe(409);
-    items.work = [mail("w1")];
-    await runtime.sourceCache?.read(options.sources, NOW, true);
-    expect((await reviewed()).status).toBe(200);
+    await expectTemporaryHold();
   });
 
   it.each([false, true])("waits for an older poll and checks both snapshots, superseded during poll = %s", async during => {
