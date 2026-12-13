@@ -1,3 +1,4 @@
+import type { DeskOptions } from "../compose";
 import { DEFAULT_SETTINGS } from "../../../../balance";
 import { saveBalanceState } from "../balance-store";
 import { DESK_PROJECTS_PATH } from "../../../../desk-api/routes";
@@ -13,7 +14,7 @@ import type { wallCatalog } from "../wall-catalog";
 type View = Extract<Awaited<ReturnType<typeof wallCatalog>>, { version: string }>;
 const principal = "owner@example.invalid";
 
-export async function catalogFixture() {
+export async function catalogFixture(areas: DeskOptions["areas"] = [{ id: "demo", label: "Demo", color: "blue", repos: [], goals: [] }]) {
   const root = await mkdtemp(join(await realpath(tmpdir()), "wall-catalog-"));
   const home = join(root, "soma");
   const somaBin = join(root, "soma-cli");
@@ -39,7 +40,7 @@ exec cat "$5/response"
     const db = initDatabase(join(root, "mc.db"));
     const server = startServer({
       ...DEFAULT_CONFIG, port: 0, governance: { principals, localPrincipal: principal },
-    }, db, { desk: { enabled: true, displayName: "", topN: 5, rangerUrl: "", areas: [{ id: "demo", label: "Demo", color: "blue", repos: [], goals: [] }], sources: [], somaBin, catalogHome, projectEdits } });
+    }, db, { desk: { enabled: true, displayName: "", topN: 5, rangerUrl: "", areas, sources: [], somaBin, catalogHome, projectEdits } });
     const url = `http://127.0.0.1:${server.port}${wallRoutes.catalog}`;
     const stop = () => { server.stop(true); db.close(); };
     return { db, url, stop };
