@@ -239,7 +239,82 @@ describe("Reply target history", () => {
     const cards = await compose();
     expect(cards.find(i => i.kind === "mail-handoff")?.why).toContain("later");
     expect(offered(cards.find(i => i.key === "mail:w1"))).not.toContain("mail.draft");
+    items.work = [mail("w1")];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect((await compose()).find(i => i.kind === "mail-handoff")?.why).toContain("later");
     expect((await reviewed()).status).toBe(409);
+  });
+
+  it.each([false, true])("waits for an older poll and checks both snapshots, superseded during poll = %s", async during => {
+    await hand("mail:w1");
+    await settle();
+    const pending = Promise.withResolvers<string>();
+    let reads = 0;
+    const listing = (changed: boolean) => JSON.stringify({ items: changed ? [mail("w1"), sent] : [mail("w1")] });
+    const cache = new SourceCache(async () => ++reads === 1 ? pending.promise : listing(!during));
+    runtime.sourceCache = cache;
+    const poll = cache.read(options.sources.slice(0, 1), NOW - 1);
+    const save = reviewed();
+    await Bun.sleep(1);
+    pending.resolve(listing(during));
+    await poll;
+    expect((await save).status).toBe(409);
+    expect(writes("draft-cmd")).toEqual([]);
+    if (!during) expect(reads).toBe(2);
+  });
+
+  it("refuses discard while the writer is saving the reviewed body", async () => {
+    await hand("mail:w1");
+    await settle();
+    const started = Promise.withResolvers<undefined>();
+    const finish = Promise.withResolvers<undefined>();
+    const key = "assistant:hand-req-0001";
+    const pending = handleDeskMail(post({ action: "draft", key, body: "Reviewed" }), db, runtime, { now: () => NOW, run: async (argv, input, timeout) => {
+      started.resolve(undefined);
+      await finish.promise;
+      return run(argv, input, timeout);
+    } });
+    await started.promise;
+    const discard = await act({ action: "assistant.discard", key });
+    finish.resolve(undefined);
+    expect((await pending).status).toBe(200);
+    expect(discard.status).toBe(409);
+    expect(readHandoff(db, "hand-req-0001")?.state).toBe("approved");
+    expect(writes("draft-cmd")).toHaveLength(1);
+  });
+
+  it.each(["none", "working", "failed"])("refuses direct drafts for superseded messages with hand-off state %s", async state => {
+    if (state !== "none") {
+      owner = () => state === "working" ? new Promise(() => undefined) : Promise.reject(new Error("Offline"));
+      await hand("mail:w1");
+      if (state === "failed") await settle();
+    }
+    items.work = [mail("w1"), sent, followUp];
+    expect((await act({ action: "draft", key: "mail:w1", body: "Manual" })).status).toBe(409);
+    expect(writes("draft-cmd")).toEqual([]);
+  });
+
+  it("does not restore reply actions when a deferred mail wakes urgently", async () => {
+    await hand("mail:w1");
+    await settle();
+    expect((await act({ action: "snooze", key: "mail:w1", until: { kind: "next-week" } })).status).toBe(200);
+    await compose();
+    db.query("INSERT INTO desk_deliveries (item_key, transport, status, title, error, created_at, updated_at) VALUES (?, 'fixture', 'failed', 'Subject', 'failure', ?, ?)").run("mail:w1", NOW, NOW);
+    const card = (await compose()).find(i => i.key === "mail:w1");
+    expect(card?.urgency).toBe("now");
+    expect(card?.handoff?.state).toBe("ready");
+    expect(offered(card)).not.toContain("mail.draft");
+    expect(offered(card)).not.toContain("mail.assistant");
+  });
+
+  it("matches the same target after the source wraps its Message-ID in brackets", async () => {
+    await hand("mail:w1");
+    await settle();
+    items.work = [mail("<w1>")];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    const card = (await compose()).find(i => i.key === "mail:<w1>");
+    expect(card?.handoff?.id).toBe("hand-req-0001");
+    expect((await act({ action: "draft", key: "mail:<w1>", body: "Manual" })).status).toBe(409);
   });
 
   it("follows siblings through a shared parent without crossing source or account boundaries", async () => {

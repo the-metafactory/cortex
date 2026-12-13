@@ -2,6 +2,7 @@ import { HOST_NAME_RE } from "../../../../common/host-name";
 import { z } from "zod";
 import { runCommand } from "../../common/spawn";
 import { DAY_MS } from "../time";
+import { rememberLaterReplies } from "../mail-reply-history";
 import { junkIdentity } from "./mail-identity";
 import { CalendarCoverageSchema, EventAvailabilitySchema, SourceCapabilitiesSchema, type CalendarCoverage, type SourceCapabilities } from "../calendar-contract";
 import type { Database } from "bun:sqlite";
@@ -394,13 +395,16 @@ export class SourceCache {
     private readonly onReading?: (prev: SourceReading | undefined, next: SourceReading) => unknown,
   ) {}
 
-  private calendarDb?: Database;
+  private historyDb?: Database;
 
-  withCalendarHistory(db: Database): this {
-    if (this.calendarDb === db) return this;
-    if (this.calendarDb) throw new Error("Cannot share a Desk source cache across databases.");
-    for (const reading of this.readings.values()) reading.events = rememberSeries(db, reading.id, reading.events);
-    this.calendarDb = db;
+  withSourceHistory(db: Database): this {
+    if (this.historyDb === db) return this;
+    if (this.historyDb) throw new Error("Cannot share a Desk source cache across databases.");
+    for (const reading of this.readings.values()) {
+      reading.events = rememberSeries(db, reading.id, reading.events);
+      rememberLaterReplies(db, reading);
+    }
+    this.historyDb = db;
     return this;
   }
 
@@ -410,6 +414,13 @@ export class SourceCache {
 
   async read(sources: DeskSourceConfig[], now: number, fresh = false): Promise<SourceReading[]> {
     return Promise.all(sources.map((s) => this.readOne(s, now, fresh)));
+  }
+
+  async refreshAfterPoll(source: DeskSourceConfig, now: number) {
+    const running = this.running.get(source.id);
+    const previous = running ? await running : undefined;
+    const fresh = await this.readOne(source, now, true);
+    return { previous, fresh };
   }
 
   private readOne(source: DeskSourceConfig, now: number, fresh: boolean): Promise<SourceReading> {
@@ -423,14 +434,15 @@ export class SourceCache {
     const next = this.run(source.command, source.timeoutSeconds * 1000)
       .then((stdout): SourceResult => {
         const parsed = parseSourceOutput(stdout, now);
-        if (this.calendarDb) parsed.events = rememberSeries(this.calendarDb, source.id, parsed.events);
+        if (this.historyDb) parsed.events = rememberSeries(this.historyDb, source.id, parsed.events);
         return { ...parsed, error: parsed.todos?.length && !source.area ? TODO_AREA_MISSING : null };
       })
       .catch((err: unknown): SourceResult => ({ events: cached?.events ?? [], mail: cached?.mail ?? [], sent: cached?.sent ?? [], junk: recentJunk(cached?.junk ?? [], now), dropped: 0, problems: [], ...(cached?.capabilities ? { capabilities: cached.capabilities } : {}), error: err instanceof Error ? err.message : String(err) }))
       .then((r): SourceReading => {
         const reading = { id: source.id, area: source.area ?? null, readAt: now, ...r, junkReadAt: r.error === null ? now : cached?.junkReadAt ?? cached?.readAt };
-        this.readings.set(source.id, reading);
         this.running.delete(source.id);
+        if (this.historyDb) rememberLaterReplies(this.historyDb, reading);
+        this.readings.set(source.id, reading);
         this.onReading?.(cached, reading);
         return reading;
       });

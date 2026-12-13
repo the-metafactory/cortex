@@ -13,7 +13,7 @@ import { MAX_FINDING, MAX_FINDINGS } from "./mail-handoff-schema";
 import { handoffAction as act, handoffKey, HANDOFF_KEY_PREFIX, isLocalTask, LEGACY_ACTION_IDS, LEGACY_KEY_PREFIX, localTaskId, handoffWhen as when, MAX_INSTRUCTION, OPEN_STATES, type HandoffState, type HandoffView } from "./handoff";
 import { logMailDecision, mailFeatures, senderDomain, type MailFeatures } from "./mail-log";
 import type { MailForStudio } from "./mail-studio";
-import { HISTORY_NOTICE, refreshReplyHistory, type ReplyHistory, type ReplySources } from "./mail-reply-history";
+import { bareMessageId, STALE_TARGET, HISTORY_NOTICE, refreshReplyHistory, type ReplyHistory, type ReplySources } from "./mail-reply-history";
 import { replySubject } from "./mail-triage";
 import { ago, mailLink } from "./rank";
 import { SingleFlight } from "./single-flight";
@@ -129,7 +129,7 @@ function openHandoffs(db: Database): HandoffRow[] {
   return db.query<RawRow, string[]>(`SELECT * FROM desk_mail_handoffs WHERE state IN (${OPEN_STATES.map(() => "?").join(", ")}) ORDER BY created_at DESC`).all(...OPEN_STATES).map(toRow);
 }
 
-export const handoffTarget = (m: ListedMail) => JSON.stringify([m.sourceId, m.account ?? null, m.id]);
+export const handoffTarget = (m: ListedMail) => JSON.stringify([m.sourceId, m.account ?? null, bareMessageId(m.id)]);
 
 export function handoffsByMail(rows: readonly HandoffRow[]): Map<string, HandoffRow> {
   const out = new Map<string, HandoffRow>();
@@ -205,6 +205,7 @@ export async function handMailToAssistant(item: MailForStudio, input: HandInput,
   if (replay) return handoffTarget(handoffMail(replay)) === handoffTarget(item.mail) ? { ok: true, id: replay.id, message: handedMessage(replay, name) } : refuse(409, "That request id belongs to another hand-off.");
   if (input.suspicious) return refuse(409, `This mail may be phishing, so the Desk does not hand it to ${name}. Look at it yourself first.`);
   const busy = openHandoffFor(db, item.mail);
+  if (busy?.error === STALE_TARGET) return refuse(409, HISTORY_NOTICE.superseded);
   if (busy && busy.state !== "failed") return refuse(409, busy.state === "working" ? `${name} is already working on this mail.` : `${name}'s draft for this mail is waiting for you in Catch-up.`);
   const asked = input.instruction?.trim().slice(0, MAX_INSTRUCTION) ?? "";
   const instruction = asked === "" ? null : asked;
@@ -297,20 +298,20 @@ export class MailHandoffWorker {
       tried.add(next.id);
       try {
         const history = await refreshReplyHistory(handoffMail(next), sources, now());
-        if (history === "superseded") {
-          db.query("UPDATE desk_mail_handoffs SET state = 'failed', error = ?, finished_at = ? WHERE id = ? AND state = 'working'").run(STALE_TARGET, now(), next.id);
+        if (history === "superseded" || readHandoff(db, next.id)?.error === STALE_TARGET) {
+          db.query("UPDATE desk_mail_handoffs SET state = 'failed', error = COALESCE(error, ?), finished_at = ? WHERE id = ? AND state = 'working'").run(STALE_TARGET, now(), next.id);
           continue;
         }
         if (next.account && history === "unknown") throw new Error(HISTORY_NOTICE.unknown);
         if (readHandoff(db, next.id)?.state !== "working") continue;
         const answer = await this.owner(jobOf(next));
         const after = await refreshReplyHistory(handoffMail(next), sources, now());
-        db.query("UPDATE desk_mail_handoffs SET state = 'ready', findings = ?, draft = ?, model = ?, error = ?, finished_at = ? WHERE id = ? AND state = 'working'")
+        db.query("UPDATE desk_mail_handoffs SET state = 'ready', findings = ?, draft = ?, model = ?, error = COALESCE(error, ?), finished_at = ? WHERE id = ? AND state = 'working'")
           .run(JSON.stringify(answer.findings), answer.reply, answer.model, after === "superseded" ? STALE_TARGET : null, now(), next.id);
       } catch (err) {
         const reason = oneLine(err instanceof Error ? err.message : String(err)).slice(0, MAX_ERROR) || NO_REASON;
         this.log(`desk: mail hand-off ${next.id}: ${reason}`);
-        db.query("UPDATE desk_mail_handoffs SET state = 'failed', error = ?, finished_at = ? WHERE id = ? AND state = 'working'").run(reason, now(), next.id);
+        db.query("UPDATE desk_mail_handoffs SET state = 'failed', error = COALESCE(error, ?), finished_at = ? WHERE id = ? AND state = 'working'").run(reason, now(), next.id);
       }
     }
     if (this.closer) await closePendingTasks(db, this.closer, now(), this.log);
@@ -456,8 +457,6 @@ export function retryHandoff(db: Database, id: string, name: string): HandoffRes
 }
 
 export type { HandoffView } from "./handoff";
-
-const STALE_TARGET = "reply-target-superseded";
 
 export function checkedHandoffs(db: Database, check: (target: ListedMail) => ReplyHistory): HandoffRow[] {
   return openHandoffs(db).map(row => {

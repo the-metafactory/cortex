@@ -1,5 +1,5 @@
 import type { ListedMail } from "./mail-actions";
-import { parentsOf } from "./mail-waiting";
+import type { Database } from "bun:sqlite";
 import type { DeskSourceConfig, SourceCache, SourceMail, SourceReading } from "./sources/command";
 
 export const HISTORY_NOTICE = {
@@ -14,8 +14,17 @@ export interface ReplySources {
   cache: SourceCache | undefined;
 }
 
-const bare = (id: string) => id.trim().replace(/^<|>$/g, "");
-const key = (account: string, id: string) => JSON.stringify([account, bare(id)]);
+const MESSAGE_ID = /<([^<>\s]{1,512})>/g;
+export const parentsOf = (inReplyTo: string | undefined, references: readonly string[] | undefined): string[] => {
+  const fromHeader = inReplyTo ? [...inReplyTo.matchAll(MESSAGE_ID)].flatMap((m) => (m[1] ? [m[1]] : [])) : [];
+  const bare = inReplyTo && fromHeader.length === 0 && /^[^\s<>]+$/.test(inReplyTo) ? [inReplyTo] : [];
+  return [...new Set([...fromHeader, ...bare, ...(references ?? [])])];
+};
+
+export const STALE_TARGET = "reply-target-superseded";
+
+export const bareMessageId = (id: string) => id.trim().replace(/^<|>$/g, "");
+const key = (account: string, id: string) => JSON.stringify([account, bareMessageId(id)]);
 
 function supersededIds(reading: SourceReading): Set<string> {
   const links = new Map<string, Set<string>>();
@@ -56,6 +65,18 @@ function supersededIds(reading: SourceReading): Set<string> {
   return older;
 }
 
+export function rememberLaterReplies(db: Database, reading: SourceReading): void {
+  if (reading.mail.length === 0 && !reading.sent?.length) return;
+  const rows = db.query<{ id: string; account: string; message_id: string }, [string, string]>(
+    "SELECT id, account, message_id FROM desk_mail_handoffs WHERE source_id = ? AND account IS NOT NULL AND state IN ('working', 'ready', 'failed') AND error IS NOT ?",
+  ).all(reading.id, STALE_TARGET);
+  if (!rows.length) return;
+  const superseded = supersededIds(reading);
+  for (const row of rows) {
+    if (superseded.has(key(row.account, row.message_id))) db.query("UPDATE desk_mail_handoffs SET error = ? WHERE id = ?").run(STALE_TARGET, row.id);
+  }
+}
+
 export function replyHistory(readings: readonly SourceReading[]) {
   const sources = new Map(readings.map(reading => {
     const originals = new Map<string, SourceMail | null>();
@@ -69,7 +90,7 @@ export function replyHistory(readings: readonly SourceReading[]) {
   }));
   return (target: ListedMail): ReplyHistory => {
     const source = sources.get(target.sourceId);
-    const id = bare(target.id);
+    const id = bareMessageId(target.id);
     if (!target.account?.trim() || !source || !id || /[\s<>]/.test(id)) return "unknown";
     const { reading, originals, older } = source;
     const identity = key(target.account, id);
@@ -83,8 +104,11 @@ export function replyHistory(readings: readonly SourceReading[]) {
 
 export async function refreshReplyHistory(target: ListedMail, context: ReplySources | undefined, now: number): Promise<ReplyHistory> {
   const sources = context?.sources.filter(s => s.id === target.sourceId);
-  if (!context?.cache || sources?.length !== 1) return "unknown";
+  const [source] = sources ?? [];
+  if (!context?.cache || sources?.length !== 1 || !source) return "unknown";
   const cached = context.cache.cached().filter(r => r.id === target.sourceId);
   if (replyHistory(cached)(target) === "superseded") return "superseded";
-  return replyHistory(await context.cache.read(sources, now, true))(target);
+  const { previous, fresh } = await context.cache.refreshAfterPoll(source, now);
+  if (previous && replyHistory([previous])(target) === "superseded") return "superseded";
+  return replyHistory([fresh])(target);
 }

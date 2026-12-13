@@ -244,7 +244,7 @@ export async function composeDesk(
         (err: unknown) => ({ state: null, error: err instanceof Error ? err.message : String(err) }),
       )
     : Promise.resolve(null);
-  const cache = (deps.sourceCache ?? new SourceCache()).withCalendarHistory(db);
+  const cache = (deps.sourceCache ?? new SourceCache()).withSourceHistory(db);
   const commandRead = cache.read(desk.sources, now);
   const statusRead = deps.goalStatuses?.read(desk.goals?.somaBin ?? "", now) ?? Promise.resolve(new Map<string, string>());
   const [vigilSubjects, rangerResult, sourceReadings, goalStatuses, routines] = await Promise.all([vigilRead, rangerRead, commandRead, statusRead, routineRead]);
@@ -410,7 +410,7 @@ export async function composeDesk(
   const waitingCards = waitingItems(db, now, { config: waitingConfig, draft: Boolean(desk.mailActions?.draft?.length), areaOf });
   const handing = desk.mailHandoff && deps.mailHandoff ? deps.mailHandoff : undefined;
   if (handing) void handing.kick(db, Date.now, { sources: desk.sources, cache });
-  const checkReply = replyHistory(handing ? readings : []);
+  const checkReply = replyHistory(readings);
   const handoffRows = handing ? checkedHandoffs(db, checkReply) : [];
   const handoffOf = handoffsByMail(handoffRows);
   const invited = mail.filter((m) => m.invitation);
@@ -450,7 +450,11 @@ export async function composeDesk(
   const interruptContext = { switches: interruptSwitches, vips: vipSet, today: todayCalendar, feedback: readFeedback(db, now) };
   const deferredIds = waitingMailIds(db);
   const deferredReadings = readings.flatMap((r) => r.mail.filter((m) => deferredIds.has(m.id)).map((m) => ({ ...m, area: r.area, sourceId: r.id })));
-  const ratedDeferred = deferredReadings.length > 0 ? markInterrupts(mailItems({ ...mailItemOptions(deferredReadings), invitations: new Map() }), rules, readDeliveries(db), now, interruptContext) : [];
+  const withReplyStatus = (targets: typeof mail) => (item: DeskItem, index: number) => {
+    const target = targets[index];
+    return target ? withHandoff(item, handoffOf.get(handoffTarget(target)), now, assistantName, checkReply(target) === "superseded") : item;
+  };
+  const ratedDeferred = deferredReadings.length > 0 ? markInterrupts(mailItems({ ...mailItemOptions(deferredReadings), invitations: new Map() }).map(withReplyStatus(deferredReadings)), rules, readDeliveries(db), now, interruptContext) : [];
   const urgentIds = newlyUrgentIds(db, new Set(ratedDeferred.filter((item) => item.urgency === "now").map((item) => mailIdOf(item.key))));
   const urgentWoken = new Set(wakeSnoozes(db, { ...wakeFacts, urgentNow: new Set([...urgentIds].map((id) => `mail:${id}`)) }, now));
   const urgentBack = backSnoozes(db, now);
@@ -458,11 +462,7 @@ export async function composeDesk(
   const listedMail = withoutAnsweredRead(mail, answers);
   const rated = markInterrupts([
     ...withAutonomyNotes(ranked, done, now),
-    ...mailItems({ ...mailItemOptions(listedMail), invitations }).map((item, index) => {
-      const target = listedMail[index];
-      const card = target && handing ? withHandoff(item, handoffOf.get(handoffTarget(target)), now, assistantName, checkReply(target) === "superseded") : item;
-      return withSnoozeBack(card, snoozeBack.get(mailIdOf(item.key)));
-    }),
+    ...mailItems({ ...mailItemOptions(listedMail), invitations }).map(withReplyStatus(listedMail)).map(item => withSnoozeBack(item, snoozeBack.get(mailIdOf(item.key)))),
     ...reminderItems(reminders, now),
     ...meetingItems(deskCalendar, now, rules.meetingMinutes),
     ...afterMeetingItems(afterMeetingEvents(db, readings, now), meetingDismissals, now),
