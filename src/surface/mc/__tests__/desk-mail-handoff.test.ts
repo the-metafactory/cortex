@@ -487,9 +487,26 @@ describe("Ivy's answer", () => {
 
   it("requires a separate signature decision and ignores a model-supplied name", () => {
     const body = { findings: ["x"], reply: "Yes." };
-    expect(readHandoffAnswer(JSON.stringify({ ...body, reply: "Yes.\n\nAnne" }), "Anne-Lise")).toBeNull();
+    expect(readHandoffAnswer(JSON.stringify(body), "Anne-Lise")).toBeNull();
     expect(readHandoffAnswer(JSON.stringify({ ...body, sign: false }), "Anne-Lise")).toEqual(body);
     expect(readHandoffAnswer(JSON.stringify({ ...body, sign: true, signature: "Anne" }))).toEqual(body);
+  });
+
+  it("keeps short acknowledgements and ordinary closing paragraphs", () => {
+    for (const reply of ["Thanks, confirmed.", "Thank you, understood.", "Thanks, Confirmed.", "Thanks, confirmed", "Yes.\n\nThanks", "Yes.\n\nThank you", "Yes.\n\nSee you tomorrow.", "Anne"]) {
+      const body = { findings: ["x"], reply };
+      expect(readHandoffAnswer(JSON.stringify({ ...body, sign: false }))).toEqual(body);
+    }
+  });
+
+  it("refuses a separate trailing name even without a closing", () => {
+    for (const sign of [true, false]) {
+      for (const reply of ["Yes.\n\nAnne", "Yes.\r\n \r\nAnne-Lise", "Yes.\n\nAnne de Lune"]) {
+        const raw = JSON.stringify({ findings: ["x"], reply, sign });
+        expect(readHandoffAnswer(raw, "Anne-Lise")).toBeNull();
+        expect(readHandoffAnswer(raw)).toBeNull();
+      }
+    }
   });
 
   it("refuses a sign-off embedded in the body regardless of the signature decision or account", () => {
