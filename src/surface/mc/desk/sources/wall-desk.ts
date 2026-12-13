@@ -11,8 +11,8 @@ import type { DeskOptions, DeskRuntime, DeskVigilSource } from "../compose";
 import { applyCorrections, readCorrections } from "../corrections";
 import { deferredItems } from "../item-defer";
 import type { LiveWorkAccess } from "../live-work";
-import { replyHistory } from "../mail-reply-history";
-import { handoffTarget, handoffItems, checkedHandoffs } from "../mail-handoff";
+import { replyHistory, replyTargetKey } from "../mail-reply-history";
+import { handoffItems, checkedHandoffs } from "../mail-handoff";
 import { AHEAD_DAYS } from "../mail-triage";
 import { movedKeys, readMyDay, sourceIdentity } from "../my-day";
 import { rankItems } from "../rank";
@@ -52,7 +52,7 @@ async function readAttention(db: Database, runtime: DeskRuntime, desk: DeskOptio
   const ranked = rankItems({ now, subjects, areas: desk.areas, ranger: filtered?.state ?? null, hidden: filtered?.hidden });
   if (desk.mailHandoff) {
     const readings = cachedReadings(runtime, desk, now);
-    const listed = new Set(readings.flatMap(row => row.mail.map(mail => handoffTarget({ ...mail, sourceId: row.id }))));
+    const listed = new Set(readings.flatMap(row => row.mail.map(mail => replyTargetKey({ ...mail, sourceId: row.id }))));
     ranked.push(...handoffItems(checkedHandoffs(db, replyHistory(readings)).rows, listed, now, assistantNameOf(desk)).filter(item => item.attention === "action"));
   }
   if (desk.dispatch) ranked.push(...taskHandoffItems(openTaskHandoffs(db), desk.dispatch, now));

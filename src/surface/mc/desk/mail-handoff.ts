@@ -13,7 +13,7 @@ import { MAX_FINDING, MAX_FINDINGS } from "./mail-handoff-schema";
 import { handoffAction as act, handoffKey, HANDOFF_KEY_PREFIX, isLocalTask, LEGACY_ACTION_IDS, LEGACY_KEY_PREFIX, localTaskId, handoffWhen as when, MAX_INSTRUCTION, OPEN_STATES, type HandoffState, type HandoffView } from "./handoff";
 import { logMailDecision, mailFeatures, senderDomain, type MailFeatures } from "./mail-log";
 import type { MailForStudio } from "./mail-studio";
-import { supersededLookup, wasSuperseded, INDIRECT_REPLY, bareMessageId, STALE_TARGET, HISTORY_NOTICE, refreshReplyHistory, type ReplyHistory, type ReplySources } from "./mail-reply-history";
+import { supersededLookup, wasSuperseded, INDIRECT_REPLY, replyTargetKey, STALE_TARGET, HISTORY_NOTICE, refreshReplyHistory, type ReplyHistory, type ReplySources } from "./mail-reply-history";
 import { replySubject } from "./mail-triage";
 import { ago, mailLink } from "./rank";
 import { SingleFlight } from "./single-flight";
@@ -129,19 +129,17 @@ function openHandoffs(db: Database): HandoffRow[] {
   return db.query<RawRow, string[]>(`SELECT * FROM desk_mail_handoffs WHERE state IN (${OPEN_STATES.map(() => "?").join(", ")}) ORDER BY created_at DESC`).all(...OPEN_STATES).map(toRow);
 }
 
-export const handoffTarget = (m: Pick<ListedMail, "sourceId" | "account" | "id">) => JSON.stringify([m.sourceId, m.account ?? null, bareMessageId(m.id)]);
-
 export function handoffsByMail(rows: readonly HandoffRow[]): Map<string, HandoffRow> {
   const out = new Map<string, HandoffRow>();
   for (const row of rows) {
-    const key = handoffTarget(handoffMail(row));
+    const key = replyTargetKey(handoffMail(row));
     if (!out.has(key)) out.set(key, row);
   }
   return out;
 }
 
 export function openHandoffFor(db: Database, mail: ListedMail): HandoffRow | undefined {
-  return handoffsByMail(openHandoffs(db)).get(handoffTarget(mail));
+  return handoffsByMail(openHandoffs(db)).get(replyTargetKey(mail));
 }
 
 export const workMailNoLocalLane = (name: string): string => `No local model is set up for ${name}, and this mail must stay on this machine, so the Desk does not hand it over.`;
@@ -202,7 +200,7 @@ export interface HandInput {
 export async function handMailToAssistant(item: MailForStudio, input: HandInput, deps: HandDeps): Promise<HandoffResult> {
   const { db, now, assistantName: name } = deps;
   const replay = readHandoff(db, input.requestId);
-  if (replay) return handoffTarget(handoffMail(replay)) === handoffTarget(item.mail) ? { ok: true, id: replay.id, message: handedMessage(replay, name) } : refuse(409, "That request id belongs to another hand-off.");
+  if (replay) return replyTargetKey(handoffMail(replay)) === replyTargetKey(item.mail) ? { ok: true, id: replay.id, message: handedMessage(replay, name) } : refuse(409, "That request id belongs to another hand-off.");
   if (input.suspicious) return refuse(409, `This mail may be phishing, so the Desk does not hand it to ${name}. Look at it yourself first.`);
   const busy = openHandoffFor(db, item.mail);
   if (wasSuperseded(db, item.mail)) return refuse(409, HISTORY_NOTICE.superseded);
@@ -521,7 +519,7 @@ export function handoffItems(rows: readonly HandoffRow[], listed: ReadonlySet<st
   return rows.flatMap((row): DeskItem[] => {
     if (row.state !== "ready" && row.state !== "failed") return [];
     const stopped = row.state === "failed" && (row.history === "superseded" || row.history === "indirect");
-    if (row.state === "failed" && !stopped && listed.has(handoffTarget(handoffMail(row)))) return [];
+    if (row.state === "failed" && !stopped && listed.has(replyTargetKey(handoffMail(row)))) return [];
     const who = row.fromName ?? row.fromAddress;
     const subject = oneLine(row.subject) || "(no subject)";
     const local = isLocalTask(row.taskId);

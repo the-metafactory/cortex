@@ -44,8 +44,8 @@ import { CHECK_FAILED, failingSourceChecks, type SourceChecks } from "./source-c
 import { snoozeTimesAt } from "./mail-snooze-schema";
 import { newlyUrgentIds, rememberOwnAddresses, backSnoozes, deferredMail as deferredMailList, hiddenMail, quietSnoozeReturns, snoozeFacts, wakeSnoozes, waitingMailIds, withSnoozeBack } from "./mail-snooze";
 import { AUTO_LINK_DONE, backLinks, followMeetingLinks, loseTaskLinks, meetingLinks, offDeskIds, type EventLink } from "./links";
-import { replyHistory } from "./mail-reply-history";
-import { handoffTarget, handoffItems, handoffsByMail, checkedHandoffs, withHandoff, workMailNoLocalLane, type HandoffLanes, type MailHandoffWorker } from "./mail-handoff";
+import { replyHistory, replyTargetKey } from "./mail-reply-history";
+import { handoffItems, handoffsByMail, checkedHandoffs, withHandoff, workMailNoLocalLane, type HandoffLanes, type MailHandoffWorker } from "./mail-handoff";
 import { taskHandoffItems, workingHandoffs, type TaskDispatchBus } from "./task-handoff";
 import { expireTaskHandoffs, openTaskHandoffs, type DispatchOptions } from "./task-handoff-store";
 import type { BalanceDayAccess } from "./balance-day";
@@ -454,7 +454,7 @@ export async function composeDesk(
   const withReplyStatus = (targets: typeof mail) => (item: DeskItem, index: number) => {
     const target = targets[index];
     if (!target) return item;
-    const identity = handoffTarget(target);
+    const identity = replyTargetKey(target);
     return withHandoff(item, handoffOf.get(identity), now, assistantName, superseded(target) || checkReply(target) === "superseded");
   };
   const ratedDeferred = deferredReadings.length > 0 ? markInterrupts(mailItems({ ...mailItemOptions(deferredReadings), invitations: new Map() }).map(withReplyStatus(deferredReadings)), rules, readDeliveries(db), now, interruptContext) : [];
@@ -472,7 +472,7 @@ export async function composeDesk(
     ...dmarcCards,
     ...waitingCards,
     ...junkReviewItems(db, readings, now, canMove),
-    ...handoffItems(handoffRows, new Set(mail.map(handoffTarget)), now, assistantName),
+    ...handoffItems(handoffRows, new Set(mail.map(replyTargetKey)), now, assistantName),
     ...(desk.dispatch ? taskHandoffItems(taskHandoffs, desk.dispatch, now) : []),
     ...adapterRows,
   ], rules, readDeliveries(db), now, interruptContext);

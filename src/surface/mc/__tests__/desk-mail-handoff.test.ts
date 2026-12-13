@@ -178,6 +178,7 @@ describe("Hand a mail to Ivy", () => {
 
 const reviewed = (body = "Reviewed reply") => act({ action: "draft", key: "assistant:hand-req-0001", body });
 const sent = { kind: "sent", id: "sent@example.org", from: { address: "me@example.org" }, to: [{ address: "ada@example.org" }], subject: "Re: Engines w1", sentAt: "2026-11-02T08:20:00Z", account: "work", inReplyTo: "<w1>" };
+const olderSent = { ...sent, id: "older@example.org", sentAt: "2026-11-02T08:59:59+01:00" };
 const followUp = mail("next@example.org", { subject: "Changed subject", receivedAt: "2026-11-02T08:45:00Z", headers: { inReplyTo: "<sent@example.org>" } });
 
 async function readyHandoff() {
@@ -234,6 +235,36 @@ describe("Reply target history", () => {
     await runtime.sourceCache?.read(options.sources, NOW, true);
     expect((await manual()).status).toBe(409);
     expect(writes("draft-cmd")).toHaveLength(1);
+  });
+
+  it.each(["current", "previous", "hand-off only", "same instant", "changed listing"])("does not retain a Sent entry dated before or at the original: %s", async listing => {
+    await readyHandoff();
+    if (listing === "hand-off only") {
+      items.work = [];
+      await runtime.sourceCache?.read(options.sources, NOW, true);
+    }
+    const original = listing === "changed listing" ? mail("w1", { receivedAt: "2026-11-02T07:00:00Z" }) : mail("w1");
+    const reply = listing === "same instant" ? { ...sent, sentAt: original.receivedAt } : olderSent;
+    items.work = listing === "current" || listing === "changed listing" ? [original, reply] : [reply];
+    await expectTemporaryHold();
+    expect(db.query("SELECT target_hash FROM desk_mail_superseded").all()).toEqual([]);
+  });
+
+  it("does not remember an earlier reply to the previous listing before any hand-off", async () => {
+    items.work = [olderSent];
+    expect((await hand("mail:w1")).status).toBe(409);
+    items.work = [mail("w1")];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect((await manual()).status).toBe(200);
+    expect(db.query("SELECT target_hash FROM desk_mail_superseded").all()).toEqual([]);
+  });
+
+  it("keeps the latest direct reply even when an older Sent entry appears last", async () => {
+    await readyHandoff();
+    items.work = [sent, olderSent];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect(readHandoff(db, "hand-req-0001")?.error).toBe("reply-target-superseded");
+    expect(db.query("SELECT target_hash FROM desk_mail_superseded").all()).toHaveLength(1);
   });
 
   it("checks supersession once across cached mail and hand-offs", async () => {
