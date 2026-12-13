@@ -92,7 +92,9 @@ export async function loadDiscoveryPage(db: Database, desk: DeskOptions, source:
       const hints = labels.filter(label => label.startsWith("path:")).map(label => label.slice(5));
       const paths = hints.filter(path => discoveryPath.safeParse(path).success);
       const parent = item.parent?.repository.nameWithOwner === repo ? String(item.parent.number) : null;
-      partial ||= hints.length !== paths.length || item.labels.pageInfo.hasNextPage || (item.parent !== null && !parent);
+      const unknownParent = item.parent !== null && parent === null &&
+        !discoveryRepository.safeParse(GITHUB_REF_PREFIX + item.parent.repository.nameWithOwner).success;
+      partial ||= hints.length !== paths.length || item.labels.pageInfo.hasNextPage || unknownParent;
       rows.set(key, { key, title: item.title, parent, labels, paths, completed: item.state === "CLOSED" });
     }
     const cursor = hasNextPage ? endCursor : null;

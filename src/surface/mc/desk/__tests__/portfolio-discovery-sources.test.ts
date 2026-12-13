@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { GRAPH_REPOSITORY_SQL } from "../graph-repository-schema";
 import { setGraphRepositoryEnabled, type GraphRepositoryRunner } from "../graph-repositories";
+import { reconcileDiscovery } from "../portfolio-discovery";
 import { loadDiscoveryPage } from "../portfolio-discovery-sources";
 import type { DeskOptions } from "../compose";
 import { DEFAULT_SETTINGS } from "../../../../balance";
@@ -48,6 +49,42 @@ test("one scoped metadata read per page, opaque continuation and overlap by issu
     expect(args).toContain("name=media");
     expect(args.join(" ")).not.toContain("body");
   }
+});
+
+test("a foreign parent leaves coverage complete without matching the same issue number in a local map", async () => {
+  using db = fixture();
+  setGraphRepositoryEnabled(db, ref, true, 12);
+  const child = (number: number, nameWithOwner: string) => ({
+    ...issue(number), parent: { number: 1, repository: { nameWithOwner } },
+  });
+  const source = await loadDiscoveryPage(db, desk, ref, 50, async () =>
+    page([issue(1), child(2, "other/media"), child(3, "example/media")]));
+  if (!source) throw new Error("Missing discovery page");
+  expect(source.rows.map(row => row.parent)).toEqual([null, null, "1"]);
+  expect(JSON.stringify(source)).not.toContain("other/media");
+  const view = reconcileDiscovery({
+    sources: [source], rules: [{ source: ref, project: "Pfilm", map: 1 }], overrides: [], decisions: [],
+  }, [{ id: "Pfilm", title: "Film", lifecycle: "active" }]);
+  expect(view.work?.find(row => row.title === "Media 2")?.projects).toEqual([]);
+  expect(view.work?.find(row => row.title === "Media 3")?.projects).toEqual(["Pfilm"]);
+  expect(view.sources).toMatchObject([{ status: "ready", canContinue: false }]);
+});
+
+test("incomplete parent metadata, labels, paths and pending pages still limit coverage", async () => {
+  using db = fixture();
+  setGraphRepositoryEnabled(db, ref, true, 12);
+  const foreign = { ...issue(2), parent: { number: 1, repository: { nameWithOwner: "other/media" } } };
+  const load = (node: unknown, cursor: string | null = null) =>
+    loadDiscoveryPage(db, desk, ref, 50, async () => page([node], cursor));
+  expect(await load({ ...foreign, parent: { number: 1, repository: null } })).toBeUndefined();
+  expect(await load({ ...foreign, parent: { number: 1, repository: { nameWithOwner: "" } } })).toMatchObject({ partial: true });
+  for (const labels of [
+    { ...foreign.labels, pageInfo: { hasNextPage: true } },
+    { ...foreign.labels, nodes: [{ name: "path:../private" }] },
+  ]) expect(await load({ ...foreign, labels })).toMatchObject({ partial: true });
+  const first = await load(foreign, "next");
+  expect(first?.cursor).toBe("next");
+  expect(await loadDiscoveryPage(db, desk, ref, 51, async () => page([foreign], "next"), first)).toBeUndefined();
 });
 
 test("refuse unticked, withdrawn and wrong-source data without retaining or echoing evidence", async () => {
