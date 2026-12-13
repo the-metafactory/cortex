@@ -57,7 +57,7 @@ function viewOf(storedState: AppState, meta: MyDayMeta, desk: DeskOptions, date:
   const studioStatus = !desk.studio ? "disabled" : studio ? "synced" : "unavailable";
   const missingStudio = studioStatus === "unavailable" || studioProjects.some(project => project.state === null);
   const hidden = new Set(studioProjects.filter(project => project.state !== "active").map(project => project.id));
-  if (missingStudio) for (const task of studioTasks) hidden.add(task.id);
+  if (studioStatus === "unavailable") for (const task of studioTasks) hidden.add(task.id);
   const partial = missingStudio || (projection && projection.status !== "fresh");
   return {
     priority: {

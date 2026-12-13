@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { MyDayResponse } from "../../../desk-api";
 import type { OutlineNode } from "../../../balance";
+import { loadMeta, saveMeta } from "../desk/balance-sync";
 import { saveBalanceState } from "../desk/balance-store";
 import { changeMyDay } from "../desk/my-day";
 import type { MyDayCommand } from "../desk/my-day-schema";
@@ -67,4 +68,28 @@ test("My Day ranks actionable tasks past both caps without touching the plan or 
     await server.stop(true);
     await stack.close();
   }
+});
+
+test("an unknown project hides its own descendants but preserves a separate linked manual choice", async () => {
+  const stack = await balanceSyncFixture();
+  try {
+    delete stack.runtime.options.studio;
+    const state = syncFixtureState();
+    const id = "studio-response:detached";
+    state.outline.children = [leaf("area:work", { children: [
+      leaf("project", { children: [leaf("hidden")] }), leaf(id), leaf("due", { dueDate: SYNC_DATE }),
+    ] })];
+    saveBalanceState(stack.db, state);
+    const meta = loadMeta(stack.db);
+    meta.selection = { date: SYNC_DATE, id };
+    meta.studio = [{ namespace: "old", source: "path:old", slug: "old", projectId: "project", response: 0, pending: { id, at: SYNC_NOW } }];
+    saveMeta(stack.db, meta);
+    const day = await stack.read();
+    expect(day.studioStatus).toBe("disabled");
+    expect(day.studioProjects).toMatchObject([{ id: "project", state: null }]);
+    expect(day.studioTasks).toEqual([{ id, slug: "old" }]);
+    expect(day.work.selection).toEqual({ kind: "manual", id });
+    expect(day.priority?.coverage).toBe("partial");
+    expect(day.priority?.items).toEqual([{ id, reason: "manual" }, { id: "due", reason: "due" }]);
+  } finally { await stack.close(); }
 });
