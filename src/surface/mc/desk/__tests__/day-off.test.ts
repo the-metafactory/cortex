@@ -21,7 +21,8 @@ const node = (id: string, fields: Partial<OutlineNode> = {}): OutlineNode => ({
   id, title: id, weight: 50, ordering: "parallel", children: [], ...fields,
 });
 
-function fixture() {
+function fixture(at = new Date(2026, 11, 13, 12)) {
+  setSystemTime(at);
   const decisions = Array.from({ length: 20 }, (_, i) => ({
     id: String(i), title: `Question ${i}`, approvalVersion: "a".repeat(64), staleForVersion: "a".repeat(64),
   }));
@@ -56,12 +57,17 @@ function fixture() {
     expect(response.status).toBe(200);
     return await response.json() as DeskView;
   }
-  return { db, decisions, source, desk, read, close() { server.stop(true); void ranger.stop(true); db.close(); setSystemTime(); } };
+  function homePlan() {
+    const state = loadBalanceState(db);
+    const home = state?.outline.children.find(area => area.id === "area:home");
+    assert(state && home && desk.myDay?.dayOff);
+    return { state, home, policy: desk.myDay.dayOff };
+  }
+  return { db, decisions, source, desk, read, homePlan, close() { server.stop(true); void ranger.stop(true); db.close(); setSystemTime(); } };
 }
 
 test("Sunday keeps a manual pin, a deadline outside office hours and a personal repeat before 21 set-aside rows", async () => {
-  setSystemTime(new Date(2026, 11, 13, 23, 59));
-  const f = fixture();
+  const f = fixture(new Date(2026, 11, 13, 23, 59));
   try {
     const view = await f.read();
     const order = view.dayOff;
@@ -94,7 +100,6 @@ test("Sunday keeps a manual pin, a deadline outside office hours and a personal 
 });
 
 test("changed and unknown prompts return, failure stays visible and an absent policy retains the normal plan", async () => {
-  setSystemTime(new Date(2026, 11, 13, 12));
   const f = fixture();
   try {
     const [changed, unknown, invalid] = f.decisions;
@@ -116,16 +121,12 @@ test("changed and unknown prompts return, failure stays visible and an absent po
 });
 
 test("explicit urgent beats routine and a date alone does not promote a task or mail", async () => {
-  setSystemTime(new Date(2026, 11, 13, 12));
   const f = fixture();
   try {
-    const state = loadBalanceState(f.db);
-    const home = state?.outline.children.find(area => area.id === "area:home");
-    assert(state && home && f.desk.myDay?.dayOff);
+    const { state, home, policy } = f.homePlan();
     home.children.push(node("date", { dueDate: date }), node("urgent"));
     state.dayState = { date, confirmed: ["date", "pin", "urgent"], closed: false };
     saveBalanceState(f.db, state);
-    const policy = f.desk.myDay.dayOff;
     policy.areas = { office: "routine" };
     policy.tasks = { ...policy.tasks, urgent: "urgent" };
     const view = await f.read();
@@ -144,12 +145,9 @@ test("explicit urgent beats routine and a date alone does not promote a task or 
 });
 
 test("personal commitments beyond the plan cap are inspectable on their date without listing the backlog", async () => {
-  setSystemTime(new Date(2026, 11, 13, 12));
   const f = fixture();
   try {
-    const state = loadBalanceState(f.db);
-    const home = state?.outline.children.find(area => area.id === "area:home");
-    assert(state && home);
+    const { state, home } = f.homePlan();
     const weekly = { mode: "calendar" as const, unit: "week" as const, interval: 2, anchor: "2026-11-29" };
     home.children.push(
       node("unscheduled"), node("later", { dueDate: "2026-12-18" }), node("due", { dueDate: date }),
