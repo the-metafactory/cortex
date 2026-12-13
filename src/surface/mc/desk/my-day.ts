@@ -10,7 +10,7 @@ import { applyBalanceCommand, completeOutlineLeaf, reopenOutlineLeaf, fileBalanc
 import { stampCreated, stampTouched } from "./balance-touch";
 import { applyBalanceDayProjection, type BalanceDayProjection } from "./balance-day";
 import type { Database } from "bun:sqlite";
-import { applyDayToHistory, findNode, rankAll, recurrenceProjection, selectToday, shiftDays, todayPlanIds, type AppState, type OutlineNode, type TodayItem } from "../../../balance";
+import { ancestorIndex, applyDayToHistory, findNode, rankAll, recurrenceProjection, selectToday, shiftDays, todayPlanIds, type AppState, type OutlineNode, type TodayItem } from "../../../balance";
 import { saveBalanceState } from "./balance-store";
 import { taskHandoffLines } from "./task-handoff-store";
 import type { MyDayCommand, MyDayMeta } from "./my-day-schema";
@@ -29,6 +29,18 @@ function withRecurrence(node: OutlineNode): MyDayOutlineNode {
   const recurrence = recurrenceProjection(node);
   return { ...node, children: node.children.map(withRecurrence), ...(recurrence ? { recurrence } : {}) };
 }
+
+function priorityItems(all: TodayItem[], manual: string | null, outline: OutlineNode, hidden: ReadonlySet<string>) {
+  const ancestors = hidden.size ? ancestorIndex(outline) : null;
+  const items: NonNullable<MyDayView["priority"]>["items"] = [];
+  for (const { task, reason } of all) {
+    if (hidden.has(task.id) || ancestors?.get(task.id)?.some(parent => hidden.has(parent.id))) continue;
+    if (task.id === manual) items.unshift({ id: task.id, reason: "manual" });
+    else items.push({ id: task.id, reason });
+  }
+  return items;
+}
+
 const withHandoffs = (view: MyDayView, db: Database, desk: DeskOptions, now: number): MyDayView => (desk.dispatch ? { ...view, handoffs: taskHandoffLines(db, desk.dispatch, now) } : view);
 function viewOf(storedState: AppState, meta: MyDayMeta, desk: DeskOptions, date: string, studio?: StudioProjection, projection?: BalanceDayProjection): Omit<MyDayView, "links"> {
   const state = configuredState(storedState, desk);
@@ -40,14 +52,23 @@ function viewOf(storedState: AppState, meta: MyDayMeta, desk: DeskOptions, date:
   const selected = meta.selection?.date === date ? meta.selection : null;
   const available = selected && visibleIds.includes(selected.id) && byId.has(selected.id);
   const dayUndo = liveDayUndo({ state, meta, date });
+  const studioProjects = studioProjectLinks(meta, desk.studio ? studio : undefined);
+  const studioTasks = studioLinks(meta);
+  const studioStatus = !desk.studio ? "disabled" : studio ? "synced" : "unavailable";
+  const missingStudio = studioStatus === "unavailable" || studioProjects.some(project => project.state === null);
+  const hidden = new Set(studioProjects.filter(project => project.state !== "active").map(project => project.id));
+  if (missingStudio) for (const task of studioTasks) hidden.add(task.id);
+  const partial = missingStudio || (projection && projection.status !== "fresh");
   return {
+    priority: {
+      date, revision: meta.revision, coverage: partial ? "partial" : "complete",
+      items: priorityItems(all, available ? selected.id : null, state.outline, hidden),
+    },
     work: {
       confirmedIds: day?.confirmed ?? [],
       selection: !selected ? { kind: "automatic" } : available ? { kind: "manual", id: selected.id } : { kind: "unavailable", id: selected.id, reason: "Your chosen task is no longer actionable in this day. Choose another task or return to the recommendation." },
     },
-    studioStatus: !desk.studio ? "disabled" : studio ? "synced" : "unavailable",
-    studioTasks: studioLinks(meta),
-    studioProjects: studioProjectLinks(meta, desk.studio ? studio : undefined),
+    studioStatus, studioTasks, studioProjects,
     configuredCaps: { cap: desk.myDay?.cap ?? 5, topN: desk.topN }, capsOverridden: meta.caps !== null,
     revision: meta.revision, inbox: meta.inbox,
     date, phase: day ? day.closed ? "closed" : "started" : "proposed", cap: state.settings.todayCap, topN: meta.caps?.topN ?? desk.topN,

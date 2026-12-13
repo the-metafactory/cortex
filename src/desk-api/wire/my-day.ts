@@ -28,6 +28,12 @@ interface MyDaySource {
 export type MyDayOutlineNode = Omit<OutlineNode, "children"> & { children: MyDayOutlineNode[]; recurrence?: RecurrenceProjection };
 
 export interface MyDayView {
+  priority?: {
+    date: string;
+    revision: number;
+    coverage: "complete" | "partial";
+    items: { id: string; reason: "manual" | TodayItem["reason"] }[];
+  };
   work: {
     confirmedIds: string[];
     selection: { kind: "automatic" } | { kind: "manual"; id: string } | { kind: "unavailable"; id: string; reason: string };
