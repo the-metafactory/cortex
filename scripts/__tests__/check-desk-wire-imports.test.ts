@@ -83,7 +83,7 @@ describe("the wire barrel", () => {
   test("dts-bundle-generator emits a self-contained .d.ts for it", () => {
     const out = join(mkdtempSync(join(tmpdir(), "desk-wire-dts-")), "desk-wire.d.ts");
     scratch.push(dirname(out));
-    const run = spawnSync("node", [join(ROOT, "node_modules/.bin/dts-bundle-generator"), "--no-check", "--no-banner", "--silent", "-o", out, "--", BARREL], { cwd: ROOT, encoding: "utf8" });
+    const run = spawnSync("node", [join(ROOT, "node_modules/.bin/dts-bundle-generator"), "--project", "tsconfig.desk-wire.json", "--no-check", "--no-banner", "--silent", "-o", out, "--", BARREL], { cwd: ROOT, encoding: "utf8" });
     expect(run.stderr).toBe("");
     expect(run.status).toBe(0);
     const dts = readFileSync(out, "utf8");
