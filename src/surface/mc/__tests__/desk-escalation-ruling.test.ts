@@ -143,6 +143,45 @@ describe("Vigil escalation explanations and answers", () => {
     expect(models).toBe(9);
   });
 
+  it.each(["replace", "remove"])("settles obsolete queued decisions before a slot opens on %s", async change => {
+    const entry = (await entries())[0]!;
+    const item = (id: string) => ({ ...entry, nodeId: id, itemKey: `vigil:queue-${id}` });
+    const busy = ["1", "2", "3", "4"].map(item);
+    const changing = item("5");
+    const steady = item("6");
+    const first = Promise.withResolvers<string>();
+    const rest = Promise.withResolvers<string>();
+    const reads: string[] = [];
+    const prompts: string[] = [];
+    const loop = new RulingExplainLoop(async prompt => {
+      prompts.push(JSON.parse(prompt).title);
+      return EXPLANATION;
+    }, async (_repo, id) => {
+      reads.push(id);
+      return id === "1" ? first.promise : rest.promise;
+    });
+    let settled = 0;
+    const enqueue = (title: string) => loop.warm([{ ...changing, title }]).then(() => { settled++; });
+    const jobs = [loop.warm(busy), enqueue("Initial"), loop.warm([steady])];
+    try {
+      for (let i = 1; i <= 20; i++) jobs.push(enqueue(`Update ${i}`));
+      if (change === "remove") await loop.read([...busy, steady]);
+      await Bun.sleep(0);
+      expect(settled).toBe(change === "remove" ? 21 : 20);
+      expect(reads).toEqual(["1", "2", "3", "4"]);
+      first.resolve(BODY);
+      await Bun.sleep(0);
+      expect(reads).toEqual(["1", "2", "3", "4", "6"]);
+    } finally {
+      first.resolve(BODY);
+      rest.resolve(BODY);
+      await Promise.all(jobs);
+    }
+    expect(settled).toBe(21);
+    expect(reads.filter(id => id === "5")).toHaveLength(change === "remove" ? 0 : 1);
+    expect(prompts.filter(title => title !== entry.title)).toEqual(change === "remove" ? [] : ["Update 20"]);
+  });
+
   it("names missing models, unreadable bodies, model failures and ungrounded answers", async () => {
     const entry = (await entries())[0]!;
     const cases = [
@@ -164,22 +203,175 @@ describe("Vigil escalation explanations and answers", () => {
     expect(explainerSources(unreadable)).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_BODY_UNREADABLE }]);
   });
 
-  it("reports only the first explainer problem across multiple escalation cards", async () => {
+  function twoDecisions() {
     const secondRef = "example/app#13";
     writeVigilSubject(db, { subject_key: `state:escalation:default:${secondRef}`, subject_kind: "state", vocab: "escalation", ref: secondRef, value: "needs-principal", healthy: 0, goal_id: null, producer: "soma", stack: "default", run_kind: null, last_run_id: "run-2", last_ended_at: NOW, last_seen_at: NOW }, NOW);
     const tasks = new Map(TASKS);
     tasks.set(secondRef, { kind: "open", labels: [], node: null, title: "Choose a format", question: "Which format? Keep both exports available.", body: BODY, url: "https://github.com/example/app/issues/13" });
-    const loop = new RulingExplainLoop(async () => ({ ...EXPLANATION, sentence: "Edit /invented/path in example/app." }), async (_repo, id) => id === "12" ? BODY : null);
-    await loop.warm(escalationEntries(await listVigilSubjects(db), tasks));
-    const view = await composeDesk(db, DESK, { enabled: true }, { rulingExplain: loop, now: NOW, waitingTasks: { read: async () => tasks } });
+    return tasks;
+  }
+
+  const mixedView = async (tasks: Map<string, WaitingTask>, loop: RulingExplainLoop) => {
+    const escalationRulings = new EscalationRulings(DESK.somaBin!, async argv => node(true, "open", argv[3]));
+    await escalationRulings.warm([...tasks.keys()]);
+    return composeDesk(db, DESK, { enabled: true }, { escalationRulings, rulingExplain: loop, now: NOW, waitingTasks: { read: async () => tasks } });
+  };
+
+  const ungrounded = { ...EXPLANATION, sentence: "Edit /invented/path in example/app." };
+
+  it.each(["declined", "ungrounded"])("keeps the %s explanation local and the other decision usable", async reason => {
+    const tasks = twoDecisions();
+    const refusal = reason === "declined" ? { explain: false } : ungrounded;
+    const loop = new RulingExplainLoop(async prompt => JSON.parse(prompt).node === "13" ? EXPLANATION : refusal, async () => BODY);
+    const both = escalationEntries(await listVigilSubjects(db), tasks);
+    await loop.warm(both);
+    const view = await mixedView(tasks, loop);
+    expect(explainerSources(view)).toEqual([]);
+    expect(view.items.find(item => item.key !== KEY)?.explanation).toEqual(EXPLANATION);
+    const manual = view.items.find(item => item.key === KEY)!;
+    expect(manual.explanation).toBeUndefined();
+    expect(manual.detail.summary).toContain("CSV or JSON?");
+    expect(manual.detail.links[0]?.url).toBe("https://github.com/example/app/issues/12");
+    expect(manual.actions[0]).toMatchObject({ id: "ranger.rule", wired: true });
+    expect(JSON.stringify(view)).not.toContain("/invented/path");
+  });
+
+  it.each(["pending", "rejected"])("keeps unreadable bodies visible behind a %s explanation", async first => {
+    const tasks = twoDecisions();
+    const loop = new RulingExplainLoop(async () => ungrounded, async (_repo, id) => id === "12" ? BODY : null);
+    const both = escalationEntries(await listVigilSubjects(db), tasks);
+    await loop.warm(both.filter(entry => first !== "pending" || entry.nodeId === "13"));
+    const view = await mixedView(tasks, loop);
     expect(view.items).toHaveLength(2);
-    expect(explainerSources(view)).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_NOT_GROUNDED }]);
+    expect(explainerSources(view)).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_BODY_UNREADABLE }]);
     for (const card of view.items) {
       for (const problem of [RULING_NOT_GROUNDED, RULING_BODY_UNREADABLE]) {
         expect(card.why).not.toContain(problem);
         expect(card.detail.summary).not.toContain(problem);
       }
     }
+  });
+
+  it("rechecks the body without repeating rejected inference, including through an outage", async () => {
+    const current = await entries();
+    let now = NOW;
+    let body: string | null = BODY;
+    let reads = 0;
+    let calls = 0;
+    const loop = new RulingExplainLoop(async () => { calls++; return { explain: false }; }, async () => { reads++; return body; }, () => now);
+    const poll = async () => {
+      now += 121_000;
+      await loop.read(current);
+      await Bun.sleep(0);
+    };
+    await loop.warm(current);
+    for (let i = 0; i < 4; i++) await poll();
+    expect(calls).toBe(1);
+    expect(reads).toBe(5);
+    body = null;
+    await poll();
+    expect(explainerSources(await compose(async () => node(), loop))[0]?.error).toBe(RULING_BODY_UNREADABLE);
+    body = "  " + BODY + "\n";
+    await poll();
+    expect(explainerSources(await compose(async () => node(), loop))).toEqual([]);
+    expect(calls).toBe(1);
+    body = BODY + " The decision is now due.";
+    await poll();
+    expect(calls).toBe(2);
+    const changed = [{ ...current[0]!, title: "Decide which export to build first" }];
+    await loop.read(changed);
+    await Bun.sleep(0);
+    expect(calls).toBe(3);
+  });
+
+  it.each(["body", "model", "failure"])("forgets a removed decision despite a late %s result", async stage => {
+    const current = await entries();
+    const pending = Promise.withResolvers<undefined>();
+    let reads = 0;
+    let calls = 0;
+    const loop = new RulingExplainLoop(async () => {
+      calls++;
+      await pending.promise;
+      return { explain: false };
+    }, async () => {
+      if (++reads === 1 && stage !== "model") {
+        await pending.promise;
+        if (stage === "failure") throw new Error("Stale read");
+      }
+      return BODY;
+    }, () => NOW, () => undefined);
+    const old = loop.warm(current);
+    await Bun.sleep(0);
+    await loop.read([]);
+    pending.resolve(undefined);
+    await old;
+    expect(calls).toBe(stage === "model" ? 1 : 0);
+    const returning = await loop.read(current);
+    expect(returning.get(KEY)).toMatchObject({ kind: "unexplained", reason: "pending" });
+    await Bun.sleep(0);
+    expect(reads).toBe(2);
+    expect(calls).toBe(stage === "model" ? 2 : 1);
+  });
+
+  it.each(["changed", "re-added"])("keeps a newer %s refresh running when an old one finishes", async change => {
+    const current = await entries();
+    const next = change === "changed" ? [{ ...current[0]!, title: "New question" }] : current;
+    const oldAnswer = Promise.withResolvers<unknown>();
+    const newAnswer = Promise.withResolvers<unknown>();
+    let calls = 0;
+    const loop = new RulingExplainLoop(() => ++calls === 1 ? oldAnswer.promise : newAnswer.promise, async () => BODY);
+    const old = loop.warm(current);
+    await Bun.sleep(0);
+    if (change === "re-added") await loop.read([]);
+    const fresh = loop.warm(next);
+    await Bun.sleep(0);
+    expect(calls).toBe(2);
+    oldAnswer.resolve(ungrounded);
+    await old;
+    expect((await loop.read(next)).get(KEY)).toMatchObject({ reason: "pending" });
+    const joined = loop.warm(next);
+    newAnswer.resolve(EXPLANATION);
+    await Promise.all([fresh, joined]);
+    expect(calls).toBe(2);
+    expect((await loop.explain(next)).get(KEY)).toEqual(EXPLANATION);
+  });
+
+  it("does not replace a new explanation with an obsolete failure", async () => {
+    const current = await entries();
+    const pending = Promise.withResolvers<string>();
+    let reads = 0;
+    const loop = new RulingExplainLoop(async () => EXPLANATION, async () => ++reads === 1 ? pending.promise : BODY, () => NOW, () => undefined);
+    const old = loop.warm(current);
+    await loop.read([]);
+    await loop.read(current);
+    await Bun.sleep(0);
+    pending.reject(new Error("Offline"));
+    await old;
+    expect((await loop.explain(current)).get(KEY)).toEqual(EXPLANATION);
+    expect(reads).toBe(2);
+  });
+
+  it("retries only the unavailable model call in a mixed batch", async () => {
+    const tasks = twoDecisions();
+    const both = escalationEntries(await listVigilSubjects(db), tasks);
+    const calls: string[] = [];
+    let now = NOW;
+    const loop = new RulingExplainLoop(async prompt => {
+      const { node: id } = JSON.parse(prompt) as { node: string };
+      calls.push(id);
+      if (id === "12") return ungrounded;
+      if (now === NOW) throw new Error("Unavailable");
+      return EXPLANATION;
+    }, async () => BODY, () => now);
+    await loop.warm(both);
+    expect(explainerSources(await mixedView(tasks, loop))[0]?.error).toBe(RULING_MODEL_FAILED);
+    now += 121_000;
+    await loop.read(both);
+    await Bun.sleep(0);
+    const recovered = await mixedView(tasks, loop);
+    expect(explainerSources(recovered)).toEqual([]);
+    expect(recovered.items.find(item => item.key !== KEY)?.explanation).toEqual(EXPLANATION);
+    expect(calls.sort()).toEqual(["12", "13", "13"]);
   });
 
   it("only links the issue when the node is untyped, closed or unreadable", async () => {

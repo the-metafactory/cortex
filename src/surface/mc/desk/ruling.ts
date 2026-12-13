@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { RULING_FALLBACK } from "./wording";
 import { z } from "zod";
 import type { Database } from "bun:sqlite";
@@ -185,14 +186,19 @@ export const RULING_POLICY_REFUSED = "The ruling explainer's source policy does 
 export const RULING_PENDING = "The issue explanation is being prepared.";
 const RULING_MAX_TOKENS = 2400;
 
-export type RulingExplain = { kind: "explained"; explanation: RulingExplanation } | { kind: "unexplained"; line: string };
+interface ExplainedRuling { kind: "explained"; explanation: RulingExplanation }
+export type RulingExplain = ExplainedRuling | { kind: "unexplained"; line: string };
+type RulingResult = ExplainedRuling | { kind: "unexplained"; line: string; reason: "pending" | "rejected" | "unavailable" };
 
-export function splitExplanations(results: ReadonlyMap<string, RulingExplain> = new Map()): { explanations: Map<string, RulingExplanation>; problems: Map<string, string> } {
+const rejected = (): RulingResult => ({ kind: "unexplained", line: RULING_NOT_GROUNDED, reason: "rejected" });
+const unavailable = (line: string): RulingResult => ({ kind: "unexplained", line, reason: "unavailable" });
+
+export function splitExplanations(results: ReadonlyMap<string, RulingResult> = new Map()): { explanations: Map<string, RulingExplanation>; problems: Map<string, string> } {
   const explanations = new Map<string, RulingExplanation>();
   const problems = new Map<string, string>();
   for (const [key, result] of results) {
     if (result.kind === "explained") explanations.set(key, result.explanation);
-    else problems.set(key, result.line);
+    else if (result.reason === "unavailable") problems.set(key, result.line);
   }
   return { explanations, problems };
 }
@@ -239,7 +245,7 @@ const pathsIn = (text: string): string[] =>
 
 const nodeKey = (entry: RulingEntry): string => entry.itemKey ?? rangerItemKey(`${entry.repo}#${entry.nodeId}`);
 const reportOf = (entry: RulingEntry): string => entry.reason?.detail ?? "";
-const entryStamp = (entry: RulingEntry): string => JSON.stringify([entry.repo, entry.nodeId, entry.title, entry.status, reportOf(entry)]);
+const entryStamp = (entry: RulingEntry): string => rulingRequest(entry, "");
 
 function rulingRequest(entry: RulingEntry, nodeBody: string): string {
   return JSON.stringify({ source: entry.itemKey ? "escalation" : "ranger", repo: entry.repo, node: entry.nodeId, title: entry.title, status: entry.status, report: reportOf(entry), body: nodeBody });
@@ -251,7 +257,7 @@ const namesTarget = (text: string, entry: RulingEntry): boolean =>
 const groundedIn = (texts: string[], sources: string[]): boolean =>
   texts.every((text) => pathsIn(text).every((path) => sources.some((source) => source.includes(path))));
 
-function readExplanation(answer: unknown, entry: RulingEntry, nodeBody: string): RulingExplain | null {
+function readExplanation(answer: unknown, entry: RulingEntry, nodeBody: string): ExplainedRuling | null {
   const parsed = AnswerSchema.safeParse(answer);
   if (!parsed.success || "explain" in parsed.data) return null;
   const { sentence, choices } = parsed.data;
@@ -264,19 +270,21 @@ function readExplanation(answer: unknown, entry: RulingEntry, nodeBody: string):
   return { kind: "explained", explanation: { sentence, choices } };
 }
 
-/** One blocked node's plain explanation, or the fallback line; never a fact the inputs do not carry. */
-export async function explainRuling(entry: RulingEntry, nodeBody: string | null, explainer: RulingExplainer | null): Promise<RulingExplain> {
-  const unexplained = (line: string): RulingExplain => ({ kind: "unexplained", line: entry.itemKey ? line : RULING_FALLBACK });
-  const body = nodeBody?.trim() ?? "";
-  if (!explainer) return unexplained(RULING_NO_MODEL);
-  if (!body) return unexplained(RULING_BODY_UNREADABLE);
+async function evaluateRuling(entry: RulingEntry, body: string, explainer: RulingExplainer | null): Promise<RulingResult> {
+  if (!explainer) return unavailable(RULING_NO_MODEL);
+  if (!body) return unavailable(RULING_BODY_UNREADABLE);
   let answer: unknown;
   try {
     answer = await explainer(rulingRequest(entry, body));
   } catch {
-    return unexplained(RULING_MODEL_FAILED);
+    return unavailable(RULING_MODEL_FAILED);
   }
-  return readExplanation(answer, entry, body) ?? unexplained(RULING_NOT_GROUNDED);
+  return readExplanation(answer, entry, body) ?? rejected();
+}
+
+export async function explainRuling(entry: RulingEntry, nodeBody: string | null, explainer: RulingExplainer | null): Promise<RulingExplain> {
+  const result = await evaluateRuling(entry, nodeBody?.trim() ?? "", explainer);
+  return result.kind === "explained" ? result : { kind: "unexplained", line: entry.itemKey ? result.line : RULING_FALLBACK };
 }
 
 /** The configured explainer: a command that prints the answer as JSON, or a chat endpoint, as mail classification has. */
@@ -319,10 +327,10 @@ const EXPLAIN_RETRY_MS = 2 * 60_000;
 const EXPLAIN_CONCURRENCY = 4;
 const explainable = (entry: RulingEntry): boolean => entry.itemKey !== undefined || isBlocked(entry);
 
-interface Explained {
-  at: number;
+interface DecisionExplanation {
   stamp: string;
-  result: RulingExplain;
+  known?: { at: number; result: RulingResult; rejectedBody?: string };
+  running?: Promise<void>;
 }
 
 /**
@@ -331,10 +339,9 @@ interface Explained {
  * served while it refreshes.
  */
 export class RulingExplainLoop {
-  private readonly cache = new Map<string, Explained>();
-  private readonly running = new Map<string, Promise<RulingExplain>>();
+  private readonly cache = new Map<string, DecisionExplanation>();
   private active = 0;
-  private readonly pending: (() => void)[] = [];
+  private readonly pending = new Map<string, (granted: boolean) => void>();
 
   constructor(
     private readonly explainer: RulingExplainer,
@@ -347,59 +354,78 @@ export class RulingExplainLoop {
     return splitExplanations(await this.read(entries)).explanations;
   }
 
-  read(entries: RulingEntry[]): Promise<Map<string, RulingExplain>> {
+  read(entries: RulingEntry[]): Promise<Map<string, RulingResult>> {
     const now = this.clock();
     const blocked = entries.filter(explainable);
     const live = new Set(blocked.map(nodeKey));
-    for (const key of this.cache.keys()) if (!live.has(key)) this.cache.delete(key);
-    const out = new Map<string, RulingExplain>();
+    for (const key of this.cache.keys()) if (!live.has(key)) this.retire(key);
+    const out = new Map<string, RulingResult>();
     for (const entry of blocked) {
-      const known = this.lookup(entry, now);
-      out.set(nodeKey(entry), known.result);
-      if (known.refresh) void this.refresh(entry, now);
+      const decision = this.decisionFor(entry);
+      const known = decision.known;
+      out.set(nodeKey(entry), known?.result ?? { kind: "unexplained", line: RULING_PENDING, reason: "pending" });
+      if (!known || now - known.at >= (known.result.kind === "explained" ? EXPLAIN_REFRESH_MS : EXPLAIN_RETRY_MS)) {
+        void this.refresh(entry, decision, now);
+      }
     }
     return Promise.resolve(out);
   }
 
   async warm(entries: RulingEntry[]): Promise<void> {
     const now = this.clock();
-    await Promise.all(entries.filter(explainable).map((entry) => this.refresh(entry, now)));
+    await Promise.all(entries.filter(explainable).map(entry => this.refresh(entry, this.decisionFor(entry), now)));
   }
 
-  private lookup(entry: RulingEntry, now: number): { result: RulingExplain; refresh: boolean } {
-    const hit = this.cache.get(nodeKey(entry));
-    if (hit?.stamp !== entryStamp(entry)) return { result: { kind: "unexplained", line: RULING_PENDING }, refresh: true };
-    const age = now - hit.at;
-    return { result: hit.result, refresh: age >= (hit.result.kind === "explained" ? EXPLAIN_REFRESH_MS : EXPLAIN_RETRY_MS) };
+  private retire(key: string): void {
+    this.cache.delete(key);
+    this.pending.get(key)?.(false);
+    this.pending.delete(key);
   }
 
-  private refresh(entry: RulingEntry, at: number): Promise<RulingExplain> {
+  private decisionFor(entry: RulingEntry): DecisionExplanation {
     const key = nodeKey(entry);
-    const running = this.running.get(key);
-    if (running) return running;
-    const job = this.compute(entry, key, entryStamp(entry), at);
-    this.running.set(key, job);
-    return job;
+    const stamp = entryStamp(entry);
+    const current = this.cache.get(key);
+    if (current?.stamp === stamp) return current;
+    if (current) this.retire(key);
+    const decision = { stamp };
+    this.cache.set(key, decision);
+    return decision;
   }
 
-  private async compute(entry: RulingEntry, key: string, stamp: string, at: number): Promise<RulingExplain> {
-    if (this.active >= EXPLAIN_CONCURRENCY) await new Promise<void>(resolve => this.pending.push(resolve));
-    else this.active++;
+  private refresh(entry: RulingEntry, decision: DecisionExplanation, at: number): Promise<void> {
+    decision.running ??= this.compute(entry, decision, at).finally(() => { decision.running = undefined; });
+    return decision.running;
+  }
+
+  private async compute(entry: RulingEntry, decision: DecisionExplanation, at: number): Promise<void> {
+    const key = nodeKey(entry);
+    const current = () => this.cache.get(key) === decision;
+    if (this.active >= EXPLAIN_CONCURRENCY) {
+      const granted = await new Promise<boolean>(resolve => this.pending.set(key, resolve));
+      if (!granted) return;
+    } else this.active++;
+    const rejectedBody = decision.known?.rejectedBody;
     try {
-      const body = await this.readBody(entry.repo, entry.nodeId);
-      const result = await explainRuling(entry, body, this.explainer);
-      this.cache.set(key, { at, stamp, result });
-      return result;
+      if (!current()) return;
+      const body = (await this.readBody(entry.repo, entry.nodeId))?.trim() ?? "";
+      if (!current()) return;
+      const hash = createHash("sha256").update(body).digest("hex");
+      const result = hash === rejectedBody ? rejected() : await evaluateRuling(entry, body, this.explainer);
+      if (!current()) return;
+      const remember = result.kind === "explained" ? undefined : result.reason === "rejected" ? hash : rejectedBody;
+      decision.known = { at, result, rejectedBody: remember };
     } catch (err) {
+      if (!current()) return;
       this.log(`desk: ruling explainer failed for ${key}: ${err instanceof Error ? err.message : String(err)}`);
-      const result: RulingExplain = { kind: "unexplained", line: RULING_BODY_UNREADABLE };
-      this.cache.set(key, { at, stamp, result });
-      return result;
+      decision.known = { at, result: unavailable(RULING_BODY_UNREADABLE), rejectedBody };
     } finally {
-      this.running.delete(key);
-      const next = this.pending.shift();
-      if (next) next();
-      else this.active--;
+      const next = this.pending.entries().next().value;
+      if (next) {
+        const [waitingKey, grant] = next;
+        this.pending.delete(waitingKey);
+        grant(true);
+      } else this.active--;
     }
   }
 }
