@@ -102,8 +102,10 @@ export function latestAttention(measurements: PlanObservation[], now: number, en
 
 function readings(period: PlanPeriod, measurements: PlanObservation[], now: number) {
   const events: PlanObservation[] = [];
-  for (const { attentionMinutes: _debt, ...event } of measurements) {
-    if (event.at >= period.startAt && event.at <= now && event.at < period.endAt) events.push(event);
+  for (const item of measurements) {
+    if (item.at < period.startAt || item.at > now || item.at >= period.endAt) continue;
+    const { attentionMinutes: _debt, ...event } = item;
+    events.push(event);
   }
   if (now >= period.startAt) events.push(...latestAttention(measurements, now, period.endAt).values());
   return events;

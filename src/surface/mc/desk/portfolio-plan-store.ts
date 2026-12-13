@@ -70,11 +70,17 @@ function history(db: Database, scope: string, replay?: Approval) {
   return recent.map(({ kind, requestId, at, subject }) => ({ kind, requestId, at, subject }));
 }
 
-function observations(db: Database, scope: string, at: number, start?: number) {
-  const previous = db.query<{ body: string }, [string, number]>(
-    `SELECT body, MAX(at) FROM desk_portfolio_plan_observations
-     WHERE scope = ? AND attention IS NOT NULL AND at <= ? GROUP BY work_id`,
-  ).all(scope, start === undefined ? at : Math.min(at, start - 1));
+function observations(db: Database, scope: string, ids: Iterable<string>, at: number, start?: number) {
+  const latest = db.query<{ body: string }, [string, string, number]>(
+    `SELECT body FROM desk_portfolio_plan_observations
+     WHERE scope = ? AND work_id = ? AND attention IS NOT NULL AND at <= ? ORDER BY at DESC LIMIT 1`,
+  );
+  const before = start === undefined ? at : Math.min(at, start - 1);
+  const previous: { body: string }[] = [];
+  for (const id of ids) {
+    const reading = latest.get(scope, id, before);
+    if (reading) previous.push(reading);
+  }
   const events = start === undefined ? [] : db.query<{ body: string }, [string, number, number]>(
     "SELECT body FROM desk_portfolio_plan_observations WHERE scope = ? AND at BETWEEN ? AND ?",
   ).all(scope, start, at);
@@ -107,7 +113,7 @@ function view(context: Current, at: number, scenario: PortfolioPlan | null = nul
   const approved = state.plan && valid(state.plan) ? state.plan : null;
   const periods = [...(approved?.periods ?? []), ...(scenario?.periods ?? [])].filter(row => row.startAt <= at);
   const through = Math.min(at, Math.max(...periods.map(row => row.endAt)) - 1);
-  const events = periods.length ? observations(db, scope, through, Math.min(...periods.map(row => row.startAt))) : [];
+  const events = periods.length ? observations(db, scope, members.keys(), through, Math.min(...periods.map(row => row.startAt))) : [];
   const actuals = approved ? evaluatePlan(approved, members, events, at) : null;
   const comparison = scenario ? evaluatePlan(scenario, members, events, at) : null;
   const handoff = complete && binding === state.membership && approved && state.approvalId && actuals
@@ -179,7 +185,7 @@ export function releasedPlanAttention(db: Database, context: Context, at: number
   const current = new Set(state?.plan?.periods.filter(period => period.startAt <= at && at < period.endAt)
     .flatMap(period => period.allocations.map(row => row.projectId)));
   const approved = new Map(state?.assignments);
-  const debt = latestAttention(scope && current.size ? observations(db, scope, at) : [], at);
+  const debt = latestAttention(scope && current.size ? observations(db, scope, approved.keys(), at) : [], at);
   return (projectId: string, ids: ReadonlySet<string>): number | null => {
     if (!current.has(projectId)) return null;
     let total: number | null = null;
