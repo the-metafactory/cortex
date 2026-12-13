@@ -1,4 +1,4 @@
-import type { PortfolioPlanRequest, PortfolioPlanResponse, PortfolioDiscoveryRequest, PortfolioDiscoveryResponse, WallApproval, WallAudience, StrategicEdit, StrategicResult, WallCatalog, WallCatalogEdit, WallCommand, WallDisplays, WallSelection, WallSignal, WallSnapshot, WallLayoutRequest, WallLayoutResponse, ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
+import type { OutcomeRequest, OutcomeWorkspace, PortfolioPlanRequest, PortfolioPlanResponse, PortfolioDiscoveryRequest, PortfolioDiscoveryResponse, WallApproval, WallAudience, StrategicEdit, StrategicResult, WallCatalog, WallCatalogEdit, WallCommand, WallDisplays, WallSelection, WallSignal, WallSnapshot, WallLayoutRequest, WallLayoutResponse, ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
 
 declare const BODY: unique symbol;
 
@@ -67,6 +67,8 @@ export interface ConversationWrittenResponse {
 
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
 export interface DeskApiRouteTypes {
+  "GET /api/desk/portfolio/outcomes": { response: OutcomeWorkspace };
+  "POST /api/desk/portfolio/outcomes": { request: OutcomeRequest; response: OutcomeWorkspace };
   "GET /api/desk/portfolio/plan": { response: PortfolioPlanResponse };
   "POST /api/desk/portfolio/plan": { request: PortfolioPlanRequest; response: PortfolioPlanResponse };
   "POST /api/desk/portfolio/discovery": { request: PortfolioDiscoveryRequest; response: PortfolioDiscoveryResponse };

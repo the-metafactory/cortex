@@ -114,6 +114,9 @@ export const TABLE_NAMES = [
   "wall_observations",
   "wall_metric_grants",
   "wall_catalog",
+  "desk_portfolio_outcomes",
+  "desk_portfolio_outcome_reviews",
+  "desk_portfolio_outcome_receipts",
   "desk_portfolio_plans",
   "desk_portfolio_plan_receipts",
   "desk_portfolio_plan_observations",
@@ -228,6 +231,21 @@ export const SCHEMA_SQL: string[] = [
   ...SWEEP_SQL,
   ...TRUST_SQL,
   ...DISCOVERY_SQL,
+  `CREATE TABLE IF NOT EXISTS desk_portfolio_outcomes (
+    scope TEXT NOT NULL, id TEXT NOT NULL, goal TEXT NOT NULL, title TEXT NOT NULL,
+    criterion TEXT NOT NULL, trial TEXT NOT NULL, PRIMARY KEY(scope, id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS desk_portfolio_outcome_reviews (
+    sequence INTEGER PRIMARY KEY, scope TEXT NOT NULL, outcome TEXT NOT NULL, at INTEGER NOT NULL,
+    result TEXT NOT NULL, note TEXT NOT NULL, saved_minutes INTEGER, upkeep_minutes INTEGER,
+    FOREIGN KEY(scope, outcome) REFERENCES desk_portfolio_outcomes(scope, id)
+  )`,
+  "CREATE INDEX IF NOT EXISTS desk_outcome_recent ON desk_portfolio_outcome_reviews(scope, sequence)",
+  `CREATE TABLE IF NOT EXISTS desk_portfolio_outcome_receipts (
+    sequence INTEGER PRIMARY KEY, scope TEXT NOT NULL, request_id TEXT NOT NULL, operation TEXT NOT NULL,
+    UNIQUE(scope, request_id)
+  )`,
+  "CREATE INDEX IF NOT EXISTS desk_outcome_latest ON desk_portfolio_outcome_receipts(scope, sequence)",
   "CREATE TABLE IF NOT EXISTS desk_portfolio_plans(scope TEXT PRIMARY KEY, body TEXT NOT NULL)",
   `CREATE TABLE IF NOT EXISTS desk_portfolio_plan_receipts (
     sequence INTEGER PRIMARY KEY, scope TEXT NOT NULL, request_id TEXT NOT NULL, operation TEXT NOT NULL,

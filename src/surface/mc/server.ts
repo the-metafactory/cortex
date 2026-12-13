@@ -1,9 +1,10 @@
+import { handlePortfolioOutcomes } from "./api/portfolio-outcomes";
 import { handlePortfolioPlan } from "./api/portfolio-plan";
 import { handleDiscovery } from "./api/portfolio-discovery";
 import { wallRoutes } from "./api/wall-routes";
 import { displayRequest, layoutInput, manageDisplays, startWall } from "./api/wall";
 import { handleProjectEdit } from "./api/portfolio-projects";
-import { DESK_PORTFOLIO_PLAN_PATH, DESK_DISCOVERY_PATH, DESK_PROJECTS_PATH, DESK_LIVE_WORK_PATH, DESK_PLACEMENT_PATH } from "../../desk-api/routes";
+import { DESK_OUTCOMES_PATH, DESK_PORTFOLIO_PLAN_PATH, DESK_DISCOVERY_PATH, DESK_PROJECTS_PATH, DESK_LIVE_WORK_PATH, DESK_PLACEMENT_PATH } from "../../desk-api/routes";
 import { handleWallCatalog } from "./api/wall-catalog";
 import { handleDeskLiveWork, handleDeskPlacement, type PlacementAccess } from "./api/desk-live-work";
 import type { LiveWorkAccess } from "./desk/live-work";
@@ -711,6 +712,7 @@ async function handleApi(
   if (pathname === "/api/conversations" || pathname.startsWith("/api/conversations/")) return handleConversations(req, url, guard, conversations, { db, runtime: desk });
 
   if (pathname === DESK_PLACEMENT_PATH) return handleDeskPlacement(req, guard, views.placement);
+  if (pathname === DESK_OUTCOMES_PATH) return handlePortfolioOutcomes(req, guard, db, desk?.options);
   if (pathname === DESK_PORTFOLIO_PLAN_PATH || pathname === DESK_DISCOVERY_PATH ||
       pathname === DESK_PROJECTS_PATH || pathname === wallRoutes.catalog) {
     const handle = pathname === DESK_PORTFOLIO_PLAN_PATH ? handlePortfolioPlan

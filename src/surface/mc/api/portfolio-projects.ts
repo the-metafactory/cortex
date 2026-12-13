@@ -37,6 +37,15 @@ export async function approvedPortfolioRequest<T>(req: Request, guard: MutationG
   return { principal, desk, edit, requestId: id.data.toLowerCase() };
 }
 
+export async function portfolioRequest<T>(req: Request, guard: MutationGuardContext, schema: z.ZodType<T>, desk?: DeskOptions) {
+  if (req.method !== "GET") return approvedPortfolioRequest(req, guard, schema, desk);
+  const principal = await catalogPrincipal(req, guard, desk);
+  if (principal instanceof Response) return principal;
+  if (desk?.projectEdits !== true) return fail(403, "Project edits disabled.");
+  if (new URL(req.url).search) return fail(400, "Unexpected parameters.");
+  return { principal, desk };
+}
+
 export async function handleProjectEdit(req: Request, guard: MutationGuardContext, db: Database, options?: DeskOptions) {
   const approved = await approvedPortfolioRequest(req, guard, change, options);
   if (approved instanceof Response) return approved;
