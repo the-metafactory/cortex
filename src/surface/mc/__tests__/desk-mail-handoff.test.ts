@@ -492,26 +492,25 @@ describe("Ivy's answer", () => {
     expect(readHandoffAnswer(JSON.stringify({ ...body, sign: true, signature: "Anne" }))).toEqual(body);
   });
 
+  function expectUnsignedBody(reply: string): void {
+    const body = { findings: ["x"], reply };
+    expect(readHandoffAnswer(JSON.stringify({ ...body, sign: false }))).toEqual(body);
+    expect(readHandoffAnswer(JSON.stringify({ ...body, sign: true }), "Anne-Lise")?.reply).toBe(`${reply}\n\nAnne-Lise`);
+  }
+
   it("keeps short acknowledgements and ordinary closing paragraphs", () => {
     const replies = [
       "Thanks, confirmed.", "Thank you, understood.", "Thanks, Confirmed.", "Thanks, confirmed", "Thanks, Confirmed", "Thank you, Understood",
       "Thanks,\nConfirmed", "Thanks,\n\nConfirmed.", "Thank you,\r\nYes.", "All set.\nOK", "Hi Anne,\nAgreed.", "Hallo,\nDanke.",
       "Yes.\n\nThanks", "Yes.\n\nThank you", "Yes.\n\nSee you tomorrow.", "Anne",
     ];
-    for (const reply of replies) {
-      const body = { findings: ["x"], reply };
-      expect(readHandoffAnswer(JSON.stringify({ ...body, sign: false }))).toEqual(body);
-      expect(readHandoffAnswer(JSON.stringify({ ...body, sign: true }), "Anne-Lise")?.reply).toBe(`${reply}\n\nAnne-Lise`);
-    }
+    for (const reply of replies) expectUnsignedBody(reply);
   });
 
   it("treats the only line after a greeting as the answer", () => {
     for (const greeting of ["", "Hi Anne,\n", "Hello, Anne!\r\n \r\n", "Guten Tag Anne\n"]) {
       for (const answer of ["Absolutely.", "Certainly.", "Wednesday", "Paris"]) {
-        const reply = greeting + answer;
-        const body = { findings: ["x"], reply };
-        expect(readHandoffAnswer(JSON.stringify({ ...body, sign: false }))).toEqual(body);
-        expect(readHandoffAnswer(JSON.stringify({ ...body, sign: true }), "Anne-Lise")?.reply).toBe(`${reply}\n\nAnne-Lise`);
+        expectUnsignedBody(greeting + answer);
       }
     }
   });
