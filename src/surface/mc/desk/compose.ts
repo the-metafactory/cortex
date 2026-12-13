@@ -45,7 +45,7 @@ import { snoozeTimesAt } from "./mail-snooze-schema";
 import { newlyUrgentIds, rememberOwnAddresses, backSnoozes, deferredMail as deferredMailList, hiddenMail, quietSnoozeReturns, snoozeFacts, wakeSnoozes, waitingMailIds, withSnoozeBack } from "./mail-snooze";
 import { AUTO_LINK_DONE, backLinks, followMeetingLinks, loseTaskLinks, meetingLinks, offDeskIds, type EventLink } from "./links";
 import { replyHistory } from "./mail-reply-history";
-import { handoffTarget, handoffItems, handoffsByMail, checkedHandoffs, withHandoff, workMailNoLocalLane, type HandoffLanes, type MailHandoffWorker } from "./mail-handoff";
+import { supersededTargets, handoffTarget, handoffItems, handoffsByMail, checkedHandoffs, withHandoff, workMailNoLocalLane, type HandoffLanes, type MailHandoffWorker } from "./mail-handoff";
 import { taskHandoffItems, workingHandoffs, type TaskDispatchBus } from "./task-handoff";
 import { expireTaskHandoffs, openTaskHandoffs, type DispatchOptions } from "./task-handoff-store";
 import type { BalanceDayAccess } from "./balance-day";
@@ -410,6 +410,7 @@ export async function composeDesk(
   const waitingCards = waitingItems(db, now, { config: waitingConfig, draft: Boolean(desk.mailActions?.draft?.length), areaOf });
   const handing = desk.mailHandoff && deps.mailHandoff ? deps.mailHandoff : undefined;
   if (handing) void handing.kick(db, Date.now, { sources: desk.sources, cache });
+  const superseded = supersededTargets(db);
   const checkReply = replyHistory(readings);
   const handoffRows = handing ? checkedHandoffs(db, checkReply) : [];
   const handoffOf = handoffsByMail(handoffRows);
@@ -452,7 +453,9 @@ export async function composeDesk(
   const deferredReadings = readings.flatMap((r) => r.mail.filter((m) => deferredIds.has(m.id)).map((m) => ({ ...m, area: r.area, sourceId: r.id })));
   const withReplyStatus = (targets: typeof mail) => (item: DeskItem, index: number) => {
     const target = targets[index];
-    return target ? withHandoff(item, handoffOf.get(handoffTarget(target)), now, assistantName, checkReply(target) === "superseded") : item;
+    if (!target) return item;
+    const identity = handoffTarget(target);
+    return withHandoff(item, handoffOf.get(identity), now, assistantName, superseded.has(identity) || checkReply(target) === "superseded");
   };
   const ratedDeferred = deferredReadings.length > 0 ? markInterrupts(mailItems({ ...mailItemOptions(deferredReadings), invitations: new Map() }).map(withReplyStatus(deferredReadings)), rules, readDeliveries(db), now, interruptContext) : [];
   const urgentIds = newlyUrgentIds(db, new Set(ratedDeferred.filter((item) => item.urgency === "now").map((item) => mailIdOf(item.key))));

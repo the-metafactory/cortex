@@ -180,6 +180,14 @@ const reviewed = (body = "Reviewed reply") => act({ action: "draft", key: "assis
 const sent = { kind: "sent", id: "sent@example.org", from: { address: "me@example.org" }, to: [{ address: "ada@example.org" }], subject: "Re: Engines w1", sentAt: "2026-11-02T08:20:00Z", account: "work", inReplyTo: "<w1>" };
 const followUp = mail("next@example.org", { subject: "Changed subject", receivedAt: "2026-11-02T08:45:00Z", headers: { inReplyTo: "<sent@example.org>" } });
 
+async function readyHandoff() {
+  expect((await hand("mail:w1")).status).toBe(200);
+  await settle();
+  expect(readHandoff(db, "hand-req-0001")?.state).toBe("ready");
+}
+
+const manual = () => act({ action: "draft", key: "mail:w1", body: "Manual" });
+
 describe("Reply target history", () => {
   it("refuses the original before filing or drafting even when the source cache predates the reply", async () => {
     items.work = [followUp, sent, mail("w1")];
@@ -189,9 +197,63 @@ describe("Reply target history", () => {
     expect(commands).toEqual([]);
   });
 
-  it("keeps a ready draft for inspection after a Sent reply and later inbound, even after the evidence rolls off", async () => {
+  it.each(["missing", "changed", "ambiguous"])("blocks a direct draft after a fresh listing makes the original %s", async reason => {
+    const changed = mail("w1", { from: { address: "other@example.org" } });
+    items.work = reason === "missing" ? [] : reason === "changed" ? [changed] : [mail("w1"), changed];
+    expect((await manual()).status).toBe(409);
+    expect(writes("draft-cmd")).toEqual([]);
+  });
+
+  it("keeps manual drafts available when no hand-off history check is configured", async () => {
+    delete options.mailHandoff;
+    items.work = [];
+    expect((await manual()).status).toBe(200);
+    expect(writes("draft-cmd")).toHaveLength(1);
+  });
+
+  it("does not persist an unrelated sender's forged references, even when they also reference Sent", async () => {
+    await readyHandoff();
+    const forged = { ...followUp, from: { address: "stranger@example.net" }, headers: { references: ["w1", sent.id] } };
+    items.work = [mail("w1"), forged, { ...sent, inReplyTo: "other" }];
+    expect((await reviewed()).status).toBe(409);
+    expect(readHandoff(db, "hand-req-0001")?.error).toBeNull();
+    items.work = [mail("w1")];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect((await reviewed()).status).toBe(200);
+    expect(writes("draft-cmd")).toHaveLength(1);
+  });
+
+  it("leaves the original failure on a previously discarded hand-off", async () => {
+    owner = () => Promise.reject(new Error("Offline"));
     await hand("mail:w1");
     await settle();
+    expect((await act({ action: "assistant.discard", key: "assistant:hand-req-0001" })).status).toBe(200);
+    items.work = [mail("w1"), sent];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "discarded", error: "Offline" });
+  });
+
+  it("keeps a superseded target blocked after discard, scoped to the account and source", async () => {
+    await readyHandoff();
+    items.work = [mail("w1"), sent];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect((await act({ action: "assistant.discard", key: "assistant:hand-req-0001" })).status).toBe(200);
+    items.work = [mail("w1")];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    const card = (await compose()).find(i => i.key === "mail:w1");
+    expect(offered(card)).not.toContain("mail.assistant");
+    expect(offered(card)).not.toContain("mail.draft");
+    expect((await manual()).status).toBe(409);
+    expect((await hand("mail:w1", "hand-req-0002")).status).toBe(409);
+    expect(writes("draft-cmd")).toEqual([]);
+    expect(writes("task-writer")).toHaveLength(1);
+    items.work = [mail("w1", { account: "other" })];
+    await runtime.sourceCache?.read(options.sources, NOW, true);
+    expect((await manual()).status).toBe(200);
+  });
+
+  it("keeps a ready draft for inspection after a Sent reply and later inbound, even after the evidence rolls off", async () => {
+    await readyHandoff();
     items.work = [mail("w1"), followUp, sent];
     expect((await reviewed()).status).toBe(409);
     items.work = [mail("w1")];
@@ -211,8 +273,7 @@ describe("Reply target history", () => {
       items.work = [mail("w1"), sent, followUp];
       return { findings: ["Provisional"], reply: "Saved for inspection.", model: "local" };
     };
-    await hand("mail:w1");
-    await settle();
+    await readyHandoff();
     items.work = [mail("w1")];
     await runtime.sourceCache?.read(options.sources, NOW, true);
     const card = (await compose()).find(i => i.kind === "mail-handoff");
@@ -224,16 +285,14 @@ describe("Reply target history", () => {
   });
 
   it("rejects a refresh with unreadable Sent items", async () => {
-    await hand("mail:w1");
-    await settle();
+    await readyHandoff();
     items.work = [mail("w1"), { kind: "sent", id: "damaged" }];
     expect((await reviewed()).status).toBe(409);
     expect(writes("draft-cmd")).toEqual([]);
   });
 
   it("checks References on display before any save attempt", async () => {
-    await hand("mail:w1");
-    await settle();
+    await readyHandoff();
     items.work = [mail("w1"), { ...followUp, headers: { references: ["w1"] } }];
     await runtime.sourceCache?.read(options.sources, NOW, true);
     const cards = await compose();
@@ -246,8 +305,7 @@ describe("Reply target history", () => {
   });
 
   it.each([false, true])("waits for an older poll and checks both snapshots, superseded during poll = %s", async during => {
-    await hand("mail:w1");
-    await settle();
+    await readyHandoff();
     const pending = Promise.withResolvers<string>();
     let reads = 0;
     const listing = (changed: boolean) => JSON.stringify({ items: changed ? [mail("w1"), sent] : [mail("w1")] });
@@ -264,8 +322,7 @@ describe("Reply target history", () => {
   });
 
   it("refuses discard while the writer is saving the reviewed body", async () => {
-    await hand("mail:w1");
-    await settle();
+    await readyHandoff();
     const started = Promise.withResolvers<undefined>();
     const finish = Promise.withResolvers<undefined>();
     const key = "assistant:hand-req-0001";
@@ -290,7 +347,7 @@ describe("Reply target history", () => {
       if (state === "failed") await settle();
     }
     items.work = [mail("w1"), sent, followUp];
-    expect((await act({ action: "draft", key: "mail:w1", body: "Manual" })).status).toBe(409);
+    expect((await manual()).status).toBe(409);
     expect(writes("draft-cmd")).toEqual([]);
   });
 
@@ -312,8 +369,7 @@ describe("Reply target history", () => {
   });
 
   it("does not restore reply actions when a deferred mail wakes urgently", async () => {
-    await hand("mail:w1");
-    await settle();
+    await readyHandoff();
     expect((await act({ action: "snooze", key: "mail:w1", until: { kind: "next-week" } })).status).toBe(200);
     await compose();
     db.query("INSERT INTO desk_deliveries (item_key, transport, status, title, error, created_at, updated_at) VALUES (?, 'fixture', 'failed', 'Subject', 'failure', ?, ?)").run("mail:w1", NOW, NOW);
@@ -325,8 +381,7 @@ describe("Reply target history", () => {
   });
 
   it("matches the same target after the source wraps its Message-ID in brackets", async () => {
-    await hand("mail:w1");
-    await settle();
+    await readyHandoff();
     items.work = [mail("<w1>")];
     await runtime.sourceCache?.read(options.sources, NOW, true);
     const card = (await compose()).find(i => i.key === "mail:<w1>");
@@ -349,8 +404,7 @@ describe("Reply target history", () => {
 
   it("keeps unrelated subjects and other accounts separate, and requires review of incomplete history", async () => {
     items.work = [mail("w1"), { ...sent, account: "home" }, { ...sent, id: "other", inReplyTo: "unrelated" }];
-    await hand("mail:w1");
-    await settle();
+    await readyHandoff();
     const card = (await compose()).find(i => i.kind === "mail-handoff");
     expect(card?.why).toContain("incomplete");
     expect(card).toMatchObject({ attention: "update", urgency: "waiting" });
@@ -361,8 +415,7 @@ describe("Reply target history", () => {
   });
 
   it("refuses missing, ambiguous and changed original identities even after review", async () => {
-    await hand("mail:w1");
-    await settle();
+    await readyHandoff();
     for (const listing of [[], [mail("w1"), mail("w1")], [mail("w1", { account: "home" })], [mail("w1", { from: { address: "other@example.org" } })]]) {
       items.work = listing;
       expect((await reviewed()).status).toBe(409);

@@ -27,7 +27,16 @@ export const STALE_TARGET = "reply-target-superseded";
 export const bareMessageId = (id: string) => id.trim().replace(/^<|>$/g, "");
 const key = (account: string, id: string) => JSON.stringify([account, bareMessageId(id)]);
 
-function supersededIds(reading: SourceReading): Set<string> {
+function indexReading(reading: SourceReading) {
+  const originals = new Map<string, SourceMail | null>();
+  const sent = Symbol("Sent");
+  type Participant = string | typeof sent;
+  const witnesses = new Map<string, Map<Participant, number>>();
+  const witness = (parent: string, address: Participant, date: number) => {
+    const senders = witnesses.get(parent) ?? new Map<Participant, number>();
+    senders.set(address, Math.max(senders.get(address) ?? -Infinity, date));
+    witnesses.set(parent, senders);
+  };
   const links = new Map<string, Set<string>>();
   const times = new Map<string, number>();
   const older = new Set<string>();
@@ -36,22 +45,30 @@ function supersededIds(reading: SourceReading): Set<string> {
     edges.add(b);
     links.set(a, edges);
   };
-  const record = (account: string | undefined, message: string, date: string, parents: string[]) => {
+  const record = (account: string | undefined, message: string, date: string, parents: string[], address: Participant) => {
     if (!account?.trim()) return;
     const child = key(account, message);
     times.set(child, Math.max(times.get(child) ?? 0, Date.parse(date)));
     for (const parent of parents) {
       const ancestor = key(account, parent);
       if (child === ancestor) continue;
+      witness(ancestor, address, Date.parse(date));
       older.add(ancestor);
       link(ancestor, child);
       link(child, ancestor);
     }
   };
-  for (const m of reading.mail) record(m.account, m.id, m.receivedAt, parentsOf(m.headers?.inReplyTo, m.headers?.references));
+  for (const m of reading.mail) {
+    if (!m.account) continue;
+    const identity = key(m.account, m.id);
+    originals.set(identity, originals.has(identity) ? null : m);
+    record(m.account, m.id, m.receivedAt, parentsOf(m.headers?.inReplyTo, m.headers?.references), m.from.address);
+  }
   for (const m of reading.sent ?? []) {
-    record(m.account, m.id, m.sentAt, parentsOf(m.inReplyTo, m.references));
-    for (const reply of m.replies ?? []) record(m.account, reply.id, reply.at, [m.id]);
+    if (!m.account) continue;
+    originals.delete(key(m.account, m.id));
+    record(m.account, m.id, m.sentAt, parentsOf(m.inReplyTo, m.references), sent);
+    for (const reply of m.replies ?? []) record(m.account, reply.id, reply.at, [m.id], reply.from.address);
   }
   for (const id of links.keys()) {
     const thread = new Set([id]);
@@ -63,39 +80,45 @@ function supersededIds(reading: SourceReading): Set<string> {
     }
     for (const member of thread) if ((times.get(member) ?? 0) < latest) older.add(member);
   }
-  return older;
+  const corroborated = (account: string, id: string, address: string, receivedAt: string) => {
+    const identity = key(account, id);
+    const direct = witnesses.get(identity);
+    const received = Date.parse(receivedAt);
+    if (direct?.has(sent) || (direct?.get(address) ?? -Infinity) >= received) return true;
+    const original = originals.get(identity);
+    if (original?.from.address !== address || Date.parse(original.receivedAt) !== received) return false;
+    return parentsOf(original.headers?.inReplyTo, original.headers?.references).some(parent => {
+      const replies = witnesses.get(key(account, parent));
+      return Math.max(replies?.get(sent) ?? -Infinity, replies?.get(address) ?? -Infinity) > received;
+    });
+  };
+  return { originals, older, corroborated };
 }
+
+const snapshots = new WeakMap<SourceReading, ReturnType<typeof indexReading>>();
 
 export function rememberLaterReplies(db: Database, reading: SourceReading): void {
   if (reading.mail.length === 0 && !reading.sent?.length) return;
-  const rows = db.query<{ id: string; account: string; message_id: string }, [string, string]>(
-    "SELECT id, account, message_id FROM desk_mail_handoffs WHERE source_id = ? AND account IS NOT NULL AND state IN ('working', 'ready', 'failed') AND error IS NOT ?",
+  const index = indexReading(reading);
+  snapshots.set(reading, index);
+  if (!index.older.size) return;
+  const rows = db.query<{ id: string; account: string; message_id: string; from_address: string; received_at: string }, [string, string]>(
+    "SELECT id, account, message_id, from_address, received_at FROM desk_mail_handoffs WHERE source_id = ? AND account IS NOT NULL AND state IN ('working', 'ready', 'failed') AND error IS NOT ?",
   ).all(reading.id, STALE_TARGET);
-  if (!rows.length) return;
-  const superseded = supersededIds(reading);
   for (const row of rows) {
-    if (superseded.has(key(row.account, row.message_id))) db.query("UPDATE desk_mail_handoffs SET error = ? WHERE id = ?").run(STALE_TARGET, row.id);
+    if (index.corroborated(row.account, row.message_id, row.from_address, row.received_at)) db.query("UPDATE desk_mail_handoffs SET error = ? WHERE id = ?").run(STALE_TARGET, row.id);
   }
 }
 
 export function replyHistory(readings: readonly SourceReading[]) {
-  const sources = new Map(readings.map(reading => {
-    const originals = new Map<string, SourceMail | null>();
-    for (const mail of reading.mail) {
-      if (!mail.account) continue;
-      const identity = key(mail.account, mail.id);
-      originals.set(identity, originals.has(identity) ? null : mail);
-    }
-    for (const mail of reading.sent ?? []) if (mail.account) originals.delete(key(mail.account, mail.id));
-    return [reading.id, { reading, originals, older: supersededIds(reading) }] as const;
-  }));
+  const sources = new Map(readings.map(reading => [reading.id, { reading, ...(snapshots.get(reading) ?? indexReading(reading)) }]));
   return (target: ReplyTarget): ReplyHistory => {
     const source = sources.get(target.sourceId);
     const id = bareMessageId(target.id);
     if (!target.account?.trim() || !source || !id || /[\s<>]/.test(id)) return "unknown";
     const { reading, originals, older } = source;
     const identity = key(target.account, id);
-    if (older.has(identity)) return "superseded";
+    if (older.has(identity)) return source.corroborated(target.account, id, target.from.address, target.receivedAt) ? "superseded" : "unknown";
     const match = originals.get(identity);
     if (reading.error !== null || reading.dropped || reading.problems.length ||
         match?.from.address !== target.from.address || Date.parse(match.receivedAt) !== Date.parse(target.receivedAt)) return "unknown";

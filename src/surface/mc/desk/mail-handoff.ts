@@ -129,7 +129,14 @@ function openHandoffs(db: Database): HandoffRow[] {
   return db.query<RawRow, string[]>(`SELECT * FROM desk_mail_handoffs WHERE state IN (${OPEN_STATES.map(() => "?").join(", ")}) ORDER BY created_at DESC`).all(...OPEN_STATES).map(toRow);
 }
 
-export const handoffTarget = (m: ListedMail) => JSON.stringify([m.sourceId, m.account ?? null, bareMessageId(m.id)]);
+export const handoffTarget = (m: Pick<ListedMail, "sourceId" | "account" | "id">) => JSON.stringify([m.sourceId, m.account ?? null, bareMessageId(m.id)]);
+
+export function supersededTargets(db: Database): Set<string> {
+  const rows = db.query<{ sourceId: string; account: string; id: string }, [string]>(
+    "SELECT DISTINCT source_id AS sourceId, account, message_id AS id FROM desk_mail_handoffs WHERE error = ? AND account IS NOT NULL",
+  ).all(STALE_TARGET);
+  return new Set(rows.map(handoffTarget));
+}
 
 export function handoffsByMail(rows: readonly HandoffRow[]): Map<string, HandoffRow> {
   const out = new Map<string, HandoffRow>();
@@ -205,7 +212,7 @@ export async function handMailToAssistant(item: MailForStudio, input: HandInput,
   if (replay) return handoffTarget(handoffMail(replay)) === handoffTarget(item.mail) ? { ok: true, id: replay.id, message: handedMessage(replay, name) } : refuse(409, "That request id belongs to another hand-off.");
   if (input.suspicious) return refuse(409, `This mail may be phishing, so the Desk does not hand it to ${name}. Look at it yourself first.`);
   const busy = openHandoffFor(db, item.mail);
-  if (busy?.error === STALE_TARGET) return refuse(409, HISTORY_NOTICE.superseded);
+  if (supersededTargets(db).has(handoffTarget(item.mail))) return refuse(409, HISTORY_NOTICE.superseded);
   if (busy && busy.state !== "failed") return refuse(409, busy.state === "working" ? `${name} is already working on this mail.` : `${name}'s draft for this mail is waiting for you in Catch-up.`);
   const asked = input.instruction?.trim().slice(0, MAX_INSTRUCTION) ?? "";
   const instruction = asked === "" ? null : asked;

@@ -23,10 +23,10 @@ import { addMailToStudio, mailForStudio, MAX_MAIL_REASON, proposeMailThread } fr
 import type { CaptureModel } from "../desk/studio/capture";
 import { STUDIO_SLUG } from "../desk/studio/format";
 import { STUDIO_REQUEST_ID } from "../desk/studio/writer";
-import { openHandoffFor, approveHandoff, discardHandoff, HAND_ACTION, handMailToAssistant, HANDOFF_KEY_PREFIX, HANDOFF_OPS, handoffIdOf, withCurrentActionId, isHandoffOp, MAX_INSTRUCTION, retryHandoff, type HandoffOp } from "../desk/mail-handoff";
+import { handoffTarget, supersededTargets, openHandoffFor, approveHandoff, discardHandoff, HAND_ACTION, handMailToAssistant, HANDOFF_KEY_PREFIX, HANDOFF_OPS, handoffIdOf, withCurrentActionId, isHandoffOp, MAX_INSTRUCTION, retryHandoff, type HandoffOp } from "../desk/mail-handoff";
 import { handoffSetupError } from "../desk/compose";
 import { assistantNameOf } from "../desk/assistant-name";
-import { refreshReplyHistory, replyHistory, STALE_TARGET, HISTORY_NOTICE } from "../desk/mail-reply-history";
+import { refreshReplyHistory, replyHistory, HISTORY_NOTICE } from "../desk/mail-reply-history";
 import { closeHandoffTask } from "../desk/mail-handoff-close";
 import { cancelSnooze, hideMail, readingEvents, undoHide, snoozeMail } from "../desk/mail-snooze";
 import { actOnWaiting, nudgeMail, readWaiting, waitingFeatures, waitingIdOf, WAITING_OPS, type WaitingOp } from "../desk/mail-waiting";
@@ -182,11 +182,12 @@ export async function handleDeskMail(req: Request, db: Database, runtime: DeskRu
   if (body.action === "draft") {
     const handoff = openHandoffFor(db, mail);
     if (handoff?.state === "ready") return fail(409, "Review the existing hand-off and its conversation history before saving a reply.");
-    const history = handoff || runtime.options.mailHandoff
+    const verify = Boolean(handoff ?? runtime.options.mailHandoff);
+    const history = verify
       ? await refreshReplyHistory(mail, { sources: runtime.options.sources, cache: runtime.sourceCache }, now)
       : replyHistory(runtime.sourceCache?.cached() ?? [])(mail);
-    if (history === "superseded" || handoff?.error === STALE_TARGET) return fail(409, HISTORY_NOTICE.superseded);
-    if (handoff && history === "unknown") return fail(409, HISTORY_NOTICE.unknown);
+    if (history === "superseded" || supersededTargets(db).has(handoffTarget(mail))) return fail(409, HISTORY_NOTICE.superseded);
+    if (verify && history === "unknown") return fail(409, HISTORY_NOTICE.unknown);
     const features = mailFeatures(db, mail);
     const saved = decision ? await saveDecisionDraft({ db, desk: runtime.options, mail, body: body.body, decision, now, save: () => draftReply(mail, body.body, moveDeps) }) : await draftReply(mail, body.body, moveDeps);
     if (!saved.ok) return answer(saved);
