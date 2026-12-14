@@ -8,11 +8,11 @@ export const CARD_BLOCK_ACTIONS = [BLOCKS_LINK, BLOCKS_UNLINK] as const;
 
 export const NOT_A_DEVELOPMENT_CARD = "Only a development card can block a task.";
 export const TASK_IS_GONE = "That task no longer exists in My day.";
+export const TASK_IS_DONE = "That task is done.";
 
 const actionFor = (linked: boolean): DeskAction => ({ id: linked ? BLOCKS_UNLINK : BLOCKS_LINK, role: "secondary", wired: true });
 
-/** A task the principal may name as blocked: it exists in the outline or the inbox and is not done. */
-export function openTaskIn(day: OutlineDay, taskId: string) {
+function openTaskIn(day: OutlineDay, taskId: string) {
   const task = outlineTaskIn(day, taskId);
   return task && task.done !== true ? task : null;
 }
