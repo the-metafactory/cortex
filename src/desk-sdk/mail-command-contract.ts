@@ -7,6 +7,7 @@ const moveTarget = z.enum(["archive", "junk", "trash"]);
 export const MailMoveCommandRequestSchema = mailReference.extend({ action: z.literal("move"), target: moveTarget });
 export const MailRestoreCommandRequestSchema = mailReference.extend({ action: z.literal("restore"), from: moveTarget });
 export const MailTrashCommandRequestSchema = mailReference.extend({ action: z.literal("trash") });
+export const MailHistoryCommandRequestSchema = mailReference.extend({ action: z.literal("history") });
 export const MailLocateCommandRequestSchema = mailReference.extend({ action: z.literal("locate") });
 export const MailDraftCommandRequestSchema = mailReference.extend({ action: z.literal("draft"), to: z.string(), subject: z.string(), body: z.string() });
 export const MailReportCommandRequestSchema = mailReference.extend({ action: z.literal("report"), to: z.string().optional() });
@@ -28,6 +29,7 @@ export const MailMoveCommandResultSchema = z.preprocess(commandJson, z.object({ 
 export const MailRestoreCommandResultSchema = MailMoveCommandResultSchema;
 export const MailTrashCommandResultSchema = MailMoveCommandResultSchema;
 export const MailLocateCommandResultSchema = z.preprocess(commandJson, z.object({ place: z.enum(["inbox", "archive", "junk", "trash", "gone"]), folder: optionalFolder, unread: z.unknown().transform(unread => unread === true) }));
+export const MailHistoryCommandResultSchema = z.preprocess(commandJson, z.object({ found: z.boolean(), place: z.enum(["inbox", "archive", "junk", "trash"]).optional(), receivedAt: z.string().optional(), from: z.string().optional(), laterAt: z.string().optional() }));
 export const MailDraftCommandResultSchema = z.preprocess(commandJson, z.object({ id: z.string().trim().catch("") }).catch({ id: "" }));
 export const MailReportCommandResultSchema = z.preprocess(commandJson, z.object({ message: optionalMessage }).catch({ message: "" }));
 export const MailInvitationReplyCommandResultSchema = z.preprocess(commandJson, z.object({ message: z.string().max(300).refine(message => message.trim().length > 0).catch("") }).catch({ message: "" }));

@@ -13,7 +13,7 @@ import { MAX_FINDING, MAX_FINDINGS } from "./mail-handoff-schema";
 import { handoffAction as act, handoffKey, HANDOFF_KEY_PREFIX, isLocalTask, LEGACY_ACTION_IDS, LEGACY_KEY_PREFIX, localTaskId, handoffWhen as when, MAX_INSTRUCTION, OPEN_STATES, type HandoffState, type HandoffView } from "./handoff";
 import { logMailDecision, mailFeatures, senderDomain, type MailFeatures } from "./mail-log";
 import type { MailForStudio } from "./mail-studio";
-import { supersededLookup, wasSuperseded, INDIRECT_REPLY, replyTargetKey, STALE_TARGET, HISTORY_NOTICE, refreshReplyHistory, type ReplyHistory, type ReplySources } from "./mail-reply-history";
+import { supersededLookup, wasSuperseded, INDIRECT_REPLY, replyTargetKey, STALE_TARGET, HISTORY_NOTICE, isUnverified, refreshReplyHistory, type ReplyHistory, type ReplySources } from "./mail-reply-history";
 import { replySubject } from "./mail-triage";
 import { ago, mailLink } from "./rank";
 import { SingleFlight } from "./single-flight";
@@ -301,7 +301,7 @@ export class MailHandoffWorker {
           db.query("UPDATE desk_mail_handoffs SET state = 'failed', error = COALESCE(error, ?), finished_at = ? WHERE id = ? AND state = 'working'").run(STALE_TARGET, now(), next.id);
           continue;
         }
-        if (next.account && history === "unknown") throw new Error(HISTORY_NOTICE.unknown);
+        if (next.account && isUnverified(history)) throw new Error(HISTORY_NOTICE[history]);
         const current = readHandoff(db, next.id);
         if (current?.state !== "working") continue;
         if (current.error === INDIRECT_REPLY) throw new Error(HISTORY_NOTICE.indirect);

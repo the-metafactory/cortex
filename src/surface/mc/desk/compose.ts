@@ -58,6 +58,7 @@ import { rangerActionsReady, withoutHandled, type HandledLedger, type RangerCli 
 import { escalationEntries, RULING_NO_MODEL, RULING_POLICY_REFUSED, splitExplanations, type EscalationRulings, type RulingExplainLoop, type RulingLedger } from "./ruling";
 import type { ParserPermissions } from "../../../common/types/desk-parser";
 import type { AskMap } from "./ask";
+import { replySourcesFor } from "./mail-history-lookup";
 import { writableKinds, type DeskWriterLabels, type DeskWriterOwners, type DeskWriters, type RecentCalendarWrites } from "./create";
 import { listOpenNotes, type DeskNote } from "./notes";
 import { markInterrupts, quietAdapterInterrupts, meetingItems, NO_INTERRUPTIONS, readDeliveries, type InterruptLoop, type InterruptRules } from "./interrupt";
@@ -410,7 +411,7 @@ export async function composeDesk(
   if (deps.waitingClassifier) void deps.waitingClassifier.kick(db, readings, localSources, now, waitingConfig.maxPerPass);
   const waitingCards = waitingItems(db, now, { config: waitingConfig, draft: Boolean(desk.mailActions?.draft?.length), areaOf });
   const handing = desk.mailHandoff && deps.mailHandoff ? deps.mailHandoff : undefined;
-  if (handing) void handing.kick(db, Date.now, { sources: desk.sources, cache });
+  if (handing) void handing.kick(db, Date.now, replySourcesFor(desk, cache));
   const checkReply = replyHistory(readings);
   const invited = mail.filter((m) => m.invitation);
   const answers = invitationDecisions(db, invited.map((m) => m.id));

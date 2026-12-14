@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { DAY_MS } from "./time";
 import type { Database } from "bun:sqlite";
+import type { HistoryLookup } from "./mail-history-lookup";
 import type { DeskSourceConfig, SourceCache, SourceMail, SourceReading, SourceSent } from "./sources/command";
 
 type ReplyTarget = Pick<SourceMail, "account" | "id" | "from" | "receivedAt"> & { sourceId: string };
@@ -9,6 +10,9 @@ export const HISTORY_NOTICE = {
   superseded: "This conversation has later correspondence. Check the latest message in Mail. This reply target is out of date.",
   indirect: "A Sent reply may be related through another message. Check the conversation in Mail and discard this hand-off before starting again.",
   unknown: "The Desk cannot verify the original message in this account. Check the conversation in Mail.",
+  gone: "The original message is no longer in this account. Check the conversation in Mail.",
+  removed: "The original message was deleted or moved to Junk in Mail, so the Desk will not hand it over. Restore it in Mail to try again.",
+  lookupFailed: "The Desk could not look up the original message in this account. Try again later, or check the conversation in Mail.",
   incomplete: "Conversation history may be incomplete. Check the original, later replies and Sent in Mail before saving.",
 };
 export type ReplyHistory = keyof typeof HISTORY_NOTICE;
@@ -16,7 +20,10 @@ export type ReplyHistory = keyof typeof HISTORY_NOTICE;
 export interface ReplySources {
   sources: readonly DeskSourceConfig[];
   cache: SourceCache | undefined;
+  lookup?: HistoryLookup | undefined;
 }
+
+export const isUnverified = (history: ReplyHistory): boolean => history === "unknown" || history === "gone" || history === "removed" || history === "lookupFailed";
 
 const MESSAGE_ID = /<([^<>\s]{1,512})>/g;
 export const parentsOf = (inReplyTo: string | undefined, references: readonly string[] | undefined): string[] => {
@@ -197,5 +204,20 @@ export async function refreshReplyHistory(target: ReplyTarget, context: ReplySou
   if (replyHistory(cached)(target) === "superseded") return "superseded";
   const { previous, fresh } = await context.cache.refreshAfterPoll(source, now);
   if (previous && replyHistory([previous])(target) === "superseded") return "superseded";
-  return replyHistory([fresh])(target);
+  const read = replyHistory([fresh])(target);
+  if (read !== "unknown" || !context.lookup || !target.account?.trim()) return read;
+  const identity = key(target.account, target.id);
+  if (indexReading(fresh).originals.has(identity)) return read;
+  return judgeLookup(await context.lookup({ account: target.account, id: bareMessageId(target.id) }), target);
+}
+
+const RECEIVED_TOLERANCE_MS = 2 * 60_000;
+
+function judgeLookup(found: Awaited<ReturnType<HistoryLookup>>, target: ReplyTarget): ReplyHistory {
+  if (found.kind === "gone") return "gone";
+  if (found.kind === "removed") return "removed";
+  if (found.kind === "failed") return "lookupFailed";
+  const delta = found.receivedAt ? Math.abs(Date.parse(found.receivedAt) - Date.parse(target.receivedAt)) : NaN;
+  if (found.from?.toLowerCase() !== target.from.address.toLowerCase() || !Number.isFinite(delta) || delta > RECEIVED_TOLERANCE_MS) return "unknown";
+  return laterThan(found.laterAt ? Date.parse(found.laterAt) : undefined, target.receivedAt) ? "superseded" : "incomplete";
 }

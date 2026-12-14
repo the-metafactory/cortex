@@ -19,7 +19,7 @@
 
 import { z } from 'zod';
 
-export declare const DESK_ADAPTER_SDK_VERSION = "1.23.0";
+export declare const DESK_ADAPTER_SDK_VERSION = "1.24.0";
 declare const AUTH_VERDICTS: readonly [
 	"pass",
 	"fail",
@@ -37,34 +37,34 @@ export declare const MailHeadersSchema: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.Zod
 	listUnsubscribePost: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>, z.ZodString>>>;
 	authResults: z.ZodCatch<z.ZodOptional<z.ZodObject<{
 		spf: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodEnum<{
+			none: "none";
+			policy: "policy";
 			pass: "pass";
 			fail: "fail";
-			softfail: "softfail";
 			neutral: "neutral";
-			none: "none";
+			softfail: "softfail";
 			temperror: "temperror";
 			permerror: "permerror";
-			policy: "policy";
 		}>>>>;
 		dkim: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodEnum<{
+			none: "none";
+			policy: "policy";
 			pass: "pass";
 			fail: "fail";
-			softfail: "softfail";
 			neutral: "neutral";
-			none: "none";
+			softfail: "softfail";
 			temperror: "temperror";
 			permerror: "permerror";
-			policy: "policy";
 		}>>>>;
 		dmarc: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodEnum<{
+			none: "none";
+			policy: "policy";
 			pass: "pass";
 			fail: "fail";
-			softfail: "softfail";
 			neutral: "neutral";
-			none: "none";
+			softfail: "softfail";
 			temperror: "temperror";
 			permerror: "permerror";
-			policy: "policy";
 		}>>>>;
 		dkimDomains: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.ZodArray<z.ZodUnknown>, z.ZodTransform<string[], unknown[]>>>>;
 		spfDomain: z.ZodCatch<z.ZodOptional<z.ZodString>>;
@@ -77,9 +77,9 @@ export declare const MailHeadersSchema: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.Zod
 	listUnsubscribe?: string | undefined;
 	listUnsubscribePost?: string | undefined;
 	authResults?: {
-		spf?: "pass" | "fail" | "softfail" | "neutral" | "none" | "temperror" | "permerror" | "policy" | undefined;
-		dkim?: "pass" | "fail" | "softfail" | "neutral" | "none" | "temperror" | "permerror" | "policy" | undefined;
-		dmarc?: "pass" | "fail" | "softfail" | "neutral" | "none" | "temperror" | "permerror" | "policy" | undefined;
+		spf?: "none" | "policy" | "pass" | "fail" | "neutral" | "softfail" | "temperror" | "permerror" | undefined;
+		dkim?: "none" | "policy" | "pass" | "fail" | "neutral" | "softfail" | "temperror" | "permerror" | undefined;
+		dmarc?: "none" | "policy" | "pass" | "fail" | "neutral" | "softfail" | "temperror" | "permerror" | undefined;
 		dkimDomains?: string[] | undefined;
 		spfDomain?: string | undefined;
 	} | undefined;
@@ -156,34 +156,34 @@ export declare const SourceMailSchema: z.ZodObject<{
 		listUnsubscribePost: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>, z.ZodString>>>;
 		authResults: z.ZodCatch<z.ZodOptional<z.ZodObject<{
 			spf: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodEnum<{
+				none: "none";
+				policy: "policy";
 				pass: "pass";
 				fail: "fail";
-				softfail: "softfail";
 				neutral: "neutral";
-				none: "none";
+				softfail: "softfail";
 				temperror: "temperror";
 				permerror: "permerror";
-				policy: "policy";
 			}>>>>;
 			dkim: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodEnum<{
+				none: "none";
+				policy: "policy";
 				pass: "pass";
 				fail: "fail";
-				softfail: "softfail";
 				neutral: "neutral";
-				none: "none";
+				softfail: "softfail";
 				temperror: "temperror";
 				permerror: "permerror";
-				policy: "policy";
 			}>>>>;
 			dmarc: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodEnum<{
+				none: "none";
+				policy: "policy";
 				pass: "pass";
 				fail: "fail";
-				softfail: "softfail";
 				neutral: "neutral";
-				none: "none";
+				softfail: "softfail";
 				temperror: "temperror";
 				permerror: "permerror";
-				policy: "policy";
 			}>>>>;
 			dkimDomains: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.ZodArray<z.ZodUnknown>, z.ZodTransform<string[], unknown[]>>>>;
 			spfDomain: z.ZodCatch<z.ZodOptional<z.ZodString>>;
@@ -196,9 +196,9 @@ export declare const SourceMailSchema: z.ZodObject<{
 		listUnsubscribe?: string | undefined;
 		listUnsubscribePost?: string | undefined;
 		authResults?: {
-			spf?: "pass" | "fail" | "softfail" | "neutral" | "none" | "temperror" | "permerror" | "policy" | undefined;
-			dkim?: "pass" | "fail" | "softfail" | "neutral" | "none" | "temperror" | "permerror" | "policy" | undefined;
-			dmarc?: "pass" | "fail" | "softfail" | "neutral" | "none" | "temperror" | "permerror" | "policy" | undefined;
+			spf?: "none" | "policy" | "pass" | "fail" | "neutral" | "softfail" | "temperror" | "permerror" | undefined;
+			dkim?: "none" | "policy" | "pass" | "fail" | "neutral" | "softfail" | "temperror" | "permerror" | undefined;
+			dmarc?: "none" | "policy" | "pass" | "fail" | "neutral" | "softfail" | "temperror" | "permerror" | undefined;
 			dkimDomains?: string[] | undefined;
 			spfDomain?: string | undefined;
 		} | undefined;
@@ -254,8 +254,8 @@ export declare const SourceEventSchema: z.ZodObject<{
 	availability: z.ZodOptional<z.ZodObject<{
 		status: z.ZodEnum<{
 			unknown: "unknown";
-			busy: "busy";
 			free: "free";
+			busy: "busy";
 		}>;
 		provenance: z.ZodString;
 	}, z.core.$strip>>;
@@ -452,8 +452,8 @@ export declare const MailMoveCommandRequestSchema: z.ZodObject<{
 	messageId: z.ZodString;
 	action: z.ZodLiteral<"move">;
 	target: z.ZodEnum<{
-		junk: "junk";
 		archive: "archive";
+		junk: "junk";
 		trash: "trash";
 	}>;
 }, z.core.$strip>;
@@ -462,8 +462,8 @@ export declare const MailRestoreCommandRequestSchema: z.ZodObject<{
 	messageId: z.ZodString;
 	action: z.ZodLiteral<"restore">;
 	from: z.ZodEnum<{
-		junk: "junk";
 		archive: "archive";
+		junk: "junk";
 		trash: "trash";
 	}>;
 }, z.core.$strip>;
@@ -471,6 +471,11 @@ export declare const MailTrashCommandRequestSchema: z.ZodObject<{
 	account: z.ZodString;
 	messageId: z.ZodString;
 	action: z.ZodLiteral<"trash">;
+}, z.core.$strip>;
+export declare const MailHistoryCommandRequestSchema: z.ZodObject<{
+	account: z.ZodString;
+	messageId: z.ZodString;
+	action: z.ZodLiteral<"history">;
 }, z.core.$strip>;
 export declare const MailLocateCommandRequestSchema: z.ZodObject<{
 	account: z.ZodString;
@@ -497,8 +502,8 @@ export declare const MailInvitationReplyCommandRequestSchema: z.ZodObject<{
 	action: z.ZodLiteral<"invite-reply">;
 	uid: z.ZodString;
 	reply: z.ZodEnum<{
-		decline: "decline";
 		accept: "accept";
+		decline: "decline";
 	}>;
 	requestId: z.ZodString;
 }, z.core.$strip>;
@@ -516,14 +521,26 @@ export declare const MailTrashCommandResultSchema: z.ZodPipe<z.ZodTransform<unkn
 }, z.core.$strip>>>;
 export declare const MailLocateCommandResultSchema: z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodObject<{
 	place: z.ZodEnum<{
-		junk: "junk";
 		archive: "archive";
+		junk: "junk";
 		trash: "trash";
-		gone: "gone";
 		inbox: "inbox";
+		gone: "gone";
 	}>;
 	folder: z.ZodCatch<z.ZodPipe<z.ZodString, z.ZodTransform<string | null, string>>>;
 	unread: z.ZodPipe<z.ZodUnknown, z.ZodTransform<boolean, unknown>>;
+}, z.core.$strip>>;
+export declare const MailHistoryCommandResultSchema: z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodObject<{
+	found: z.ZodBoolean;
+	place: z.ZodOptional<z.ZodEnum<{
+		archive: "archive";
+		junk: "junk";
+		trash: "trash";
+		inbox: "inbox";
+	}>>;
+	receivedAt: z.ZodOptional<z.ZodString>;
+	from: z.ZodOptional<z.ZodString>;
+	laterAt: z.ZodOptional<z.ZodString>;
 }, z.core.$strip>>;
 export declare const MailDraftCommandResultSchema: z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodCatch<z.ZodObject<{
 	id: z.ZodCatch<z.ZodString>;
@@ -1356,15 +1373,15 @@ declare const MailJudgementInputSchema: z.ZodDiscriminatedUnion<[
 			canonicalId: z.ZodString;
 		}, z.core.$strict>;
 		said: z.ZodEnum<{
-			todo: "todo";
-			junk: "junk";
 			archive: "archive";
+			junk: "junk";
 			trash: "trash";
 			reply: "reply";
 			plan: "plan";
+			todo: "todo";
 			keep: "keep";
-			"not-bulk": "not-bulk";
 			matters: "matters";
+			"not-bulk": "not-bulk";
 		}>;
 	}, z.core.$strict>,
 	z.ZodObject<{
