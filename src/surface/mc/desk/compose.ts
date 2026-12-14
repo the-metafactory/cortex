@@ -27,7 +27,7 @@ import { calendarEvents, type CalendarEvent } from "./calendar-events";
 import { afterMeetingEvents, afterMeetingItems, readMeetingDismissals } from "./meeting-after";
 import { listSenders, listVips } from "./vips";
 import type { MailActionsConfig, MailReportConfig } from "./mail-actions";
-import { suspicionContext } from "./mail-suspicion";
+import { suspicionContext, type MailIdentity } from "./mail-suspicion";
 import { TRUST_DONE, trustedViews } from "./mail-trust";
 import { junkReviewItems } from "./mail-junk";
 import { listKey, offerContext, unsubscribeOffers, unsubscribeView, type UnsubscribeConfig, type UnsubscribeOffer } from "./mail-unsubscribe";
@@ -173,7 +173,7 @@ export interface DeskOptions {
   mailInvitations?: InvitationsConfig;
   mailHandoff?: { lanes: HandoffLanes; pi: PiSettings; senderNames?: Readonly<Record<string, string>> };
   dispatch?: DispatchOptions;
-  mailOwnDomains?: string[];
+  mailIdentity?: MailIdentity;
   mailLinks?: EvidenceLinks;
   voice?: VoiceOptions;
 }
@@ -306,7 +306,7 @@ export async function composeDesk(
   const mail = roundMail.filter((m) => !held.has(m.id));
   const vips = listVips(db);
   const vipSet = new Set(vips.map((v) => v.address));
-  const suspicion = suspicionContext(db, desk.mailOwnDomains);
+  const suspicion = suspicionContext(db, desk.mailIdentity);
   const ruleBound = pendingRuleMail(db, mail, suspicion);
   const unimportant = listSenders(db, "unimportant").map((s) => s.address);
   const corrections = readCorrections(db);

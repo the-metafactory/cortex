@@ -8,7 +8,7 @@ import { movedTarget, refuse } from "./mail-move";
 import { digestedIds } from "./mail-rules";
 import { textHash } from "./mail-similar";
 import { SingleFlight } from "./single-flight";
-import { suspicionContext, suspicionOf, type SuspicionContext } from "./mail-suspicion";
+import { suspicionContext, suspicionOf, type MailIdentity, type SuspicionContext } from "./mail-suspicion";
 import { byAge, commonArea, listSweeps, senderOf, sweepContext, sweepView, SWEEP_LIMITS, type SweepGroup, type SweepMember, type SweepOptions } from "./mail-sweep";
 import type { ListedMail } from "./mail-actions";
 import type { SourceMail, SourceReading } from "./sources/command";
@@ -147,7 +147,7 @@ export function readKept(db: Database, ids: readonly string[]): Set<string> {
 export interface DigestContext {
   config: DigestConfig;
   handled?: { has(key: string): boolean };
-  ownDomains?: string[];
+  identity?: MailIdentity;
 }
 
 /** The digests over the sources' last reading. Mail already moved by the Desk or still moving is left out. */
@@ -161,7 +161,7 @@ export function listDigests(db: Database, readings: readonly SourceReading[], ct
     classified: readClassifications(db, ids),
     ruleHeld: digestedIds(db, ids),
     kept: readKept(db, ids),
-    suspicion: suspicionContext(db, ctx.ownDomains),
+    suspicion: suspicionContext(db, ctx.identity),
   });
 }
 
@@ -219,7 +219,7 @@ export type MailGroupOptions = SweepOptions & { mailDigest?: DigestConfig };
 export function listMailGroups(db: Database, listed: readonly SourceReading[], desk: MailGroupOptions, handled: { has(key: string): boolean } | undefined, now: number): MailGroups {
   const readings = withoutSnoozed(listed, offDeskIds(db));
   const digests = desk.mailDigest
-    ? listDigests(db, readings, { config: desk.mailDigest, ...(handled ? { handled } : {}), ...(desk.mailOwnDomains ? { ownDomains: desk.mailOwnDomains } : {}) }, now)
+    ? listDigests(db, readings, { config: desk.mailDigest, ...(handled ? { handled } : {}), ...(desk.mailIdentity ? { identity: desk.mailIdentity } : {}) }, now)
     : { groups: [], held: new Set<string>(), kept: new Set<string>() };
   return { digests, sweeps: listSweeps(db, readings, { ...sweepContext(desk, handled), held: new Set([...digests.held, ...digests.kept]) }, now) };
 }

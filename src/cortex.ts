@@ -5062,7 +5062,7 @@ export async function startCortex(
               }
             : {}),
           ...(deskDispatch ? { dispatch: deskDispatch } : {}),
-          mailOwnDomains: config.mc.desk.mail.suspicion?.ownDomains ?? config.mc.desk.mail.dmarc?.domains ?? [],
+          mailIdentity: { ownDomains: config.mc.desk.mail.suspicion?.ownDomains ?? config.mc.desk.mail.dmarc?.domains ?? [], ownNames: Object.values(config.mc.desk.mail.senderNames ?? {}) },
           ...(config.mc.desk.mail.links ? { mailLinks: config.mc.desk.mail.links } : {}),
           ...(config.mc.desk.ruling?.explainer
             ? {

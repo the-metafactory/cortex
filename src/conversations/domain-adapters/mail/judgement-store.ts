@@ -5,7 +5,7 @@ import { CORRECTION_MOVES } from "../../../surface/mc/desk/mail-correction-schem
 import { logMailDecision, mailFeatures, senderDomain } from "../../../surface/mc/desk/mail-log";
 import { UNDO_WINDOW_MS, type MoveTarget } from "../../../surface/mc/desk/mail-move";
 import { cancelSnooze, snoozeMail } from "../../../surface/mc/desk/mail-snooze";
-import { suspicionContext, suspicionOf } from "../../../surface/mc/desk/mail-suspicion";
+import { suspicionContext, suspicionOf, type MailIdentity } from "../../../surface/mc/desk/mail-suspicion";
 import { dismissSuspicion, undoDismissal } from "../../../surface/mc/desk/mail-trust";
 import { actOnWaiting, readWaiting, waitingKey } from "../../../surface/mc/desk/mail-waiting";
 import { isVip, listVips, normalizeVip } from "../../../surface/mc/desk/vips";
@@ -37,7 +37,7 @@ export interface MailJudgementStoreOptions {
   readings(): readonly SourceReading[];
   authorize(binding: MailConnectionBinding, request: DispatchRequest): Promise<boolean>;
   moves?: MailJudgementMoves;
-  ownDomains?: readonly string[];
+  identity?: MailIdentity;
   now?: () => number;
 }
 
@@ -197,7 +197,7 @@ export class MailJudgementStore {
         })();
         message = `${entry} is unimportant.`;
       } else if (input.action === "not-phishing") {
-        const reasons = suspicionOf(mail, suspicionContext(this.db, this.options.ownDomains), readClassifications(this.db, [id]).get(id)?.suspicious);
+        const reasons = suspicionOf(mail, suspicionContext(this.db, this.options.identity), readClassifications(this.db, [id]).get(id)?.suspicious);
         const result = dismissSuspicion(this.db, mail, reasons, now);
         if (!result.ok) return refuse("judgement_conflict", result.error);
         if (result.undo) undo = { kind: "trust", dismissal: result.undo };
