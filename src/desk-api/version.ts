@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEFER_ACTIONS } from "../surface/mc/api/desk-items-defer";
+import { CARD_BLOCK_ACTIONS } from "../surface/mc/desk/card-blocks";
 import { ADAPTER_CAPABILITY_ACTION, STUDIO_RESPOND_ACTION } from "../surface/mc/desk/adapter-actions";
 import { FIELD_SCHEMAS } from "../surface/mc/desk/ask";
 import { HANDOFF_KEY_PREFIX, MAX_INSTRUCTION } from "../surface/mc/desk/handoff";
@@ -42,6 +43,7 @@ export function deskContract() {
       RULE_MATCHES,
       SNOOZE_TIMES,
       DEFER_ACTIONS,
+      CARD_BLOCK_ACTIONS,
       DEFERRABLE_ITEM_KINDS,
       SWEEP_WORDS,
       WAITING_OPS,

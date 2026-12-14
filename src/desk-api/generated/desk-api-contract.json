@@ -1,5 +1,5 @@
 {
-  "version": "2.19.0",
+  "version": "2.20.0",
   "routes": [
     "DELETE /api/conversations/grants/{grantId}",
     "DELETE /api/desk/corrections",
@@ -90,6 +90,7 @@
     "POST /api/desk/autonomy",
     "POST /api/desk/balance/read",
     "POST /api/desk/capture/undo",
+    "POST /api/desk/card-blocks",
     "POST /api/desk/connections",
     "POST /api/desk/connections/{id}/disable",
     "POST /api/desk/connections/{id}/enable",
@@ -326,6 +327,8 @@
     "BRIEF_SYNTHESIS_UNAVAILABLE_REASONS: \"no-local-model\"",
     "BRIEF_SYNTHESIS_UNAVAILABLE_REASONS: \"not-configured\"",
     "BRIEF_SYNTHESIS_UNAVAILABLE_REASONS: \"not-prepared\"",
+    "CARD_BLOCK_ACTIONS: \"blocks.link\"",
+    "CARD_BLOCK_ACTIONS: \"blocks.unlink\"",
     "CORRECTION_MOVES: archive",
     "CORRECTION_MOVES: junk",
     "CORRECTION_MOVES: trash",

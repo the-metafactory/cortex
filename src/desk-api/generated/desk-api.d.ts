@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.19.0";
+export declare const DESK_API_VERSION = "2.20.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2205,6 +2205,13 @@ export interface DeskItem {
 	dueAt?: string;
 	dueFrom?: DeadlineSource;
 	lane?: DeskLane;
+	crossesDay?: {
+		task: {
+			key: string;
+			title: string;
+			dueDate: string;
+		};
+	};
 	conversationSource?: DeskCardSource;
 	deadlineEvidence?: DeadlineEvidenceLink[];
 	sourceRevision?: string;

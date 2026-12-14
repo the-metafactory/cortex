@@ -82,14 +82,14 @@ export interface OutlineDay {
   inbox: readonly OutlineNode[];
 }
 
-const nodeIn = (day: OutlineDay, id: string): OutlineNode | null => {
+export const outlineTaskIn = (day: OutlineDay, id: string): OutlineNode | null => {
   if (id === day.outline.id) return null;
   return findNode(day.outline, id) ?? day.inbox.map((n) => findNode(n, id)).find((n) => n !== null) ?? null;
 };
 
 /** Every active link to or from a task the day still has, for My day. */
 export function taskLinks(db: Database, day: OutlineDay): DeskLinkView[] {
-  const kept = (r: LinkRow): boolean => (r.toKind !== "task" || nodeIn(day, r.toKey) !== null) && (r.fromKind !== "task" || nodeIn(day, taskIdOf(r.fromKey)) !== null);
+  const kept = (r: LinkRow): boolean => (r.toKind !== "task" || outlineTaskIn(day, r.toKey) !== null) && (r.fromKind !== "task" || outlineTaskIn(day, taskIdOf(r.fromKey)) !== null);
   return rows(db, "state = 'linked' AND (to_kind = 'task' OR from_kind = 'task')").filter(kept).map(viewOf);
 }
 
@@ -146,14 +146,14 @@ export function taskTarget(day: OutlineDay, id: string): LinkTarget | null {
 
 /** A task as a link target, or why it cannot take mail: "is done" or "is gone". */
 export function taskTargetOrWhy(day: OutlineDay, id: string): LinkTarget | "is done" | "is gone" {
-  const node = nodeIn(day, id);
+  const node = outlineTaskIn(day, id);
   if (!node) return "is gone";
   return node.done ? "is done" : { kind: "task", key: node.id, title: node.title };
 }
 
 /** A task that may be linked to a meeting: it only has to exist in the synced outline or the Balance inbox. */
 export function taskSubject(day: OutlineDay, id: string): LinkSubject | null {
-  const node = nodeIn(day, id);
+  const node = outlineTaskIn(day, id);
   return node ? { kind: "task", key: taskKey(node.id), title: node.title, mail: null } : null;
 }
 
@@ -302,8 +302,8 @@ function markAutoLinkUndone(db: Database, linkId: string, message: string, now: 
 
 /** Marks every active link to or from a task the outline no longer has as lost: a mail attached to it comes back with the reason, and a meeting stops listing it. */
 export function loseTaskLinks(db: Database, day: OutlineDay, now: number): void {
-  const toGone = rows(db, "state = 'linked' AND to_kind = 'task'").filter((row) => !nodeIn(day, row.toKey));
-  const fromGone = rows(db, "state = 'linked' AND from_kind = 'task'").filter((row) => !nodeIn(day, taskIdOf(row.fromKey)));
+  const toGone = rows(db, "state = 'linked' AND to_kind = 'task'").filter((row) => !outlineTaskIn(day, row.toKey));
+  const fromGone = rows(db, "state = 'linked' AND from_kind = 'task'").filter((row) => !outlineTaskIn(day, taskIdOf(row.fromKey)));
   db.transaction(() => {
     for (const row of toGone) endLink(db, row.id, "lost", `${quoted(row.toTitle)} was removed`, now);
     for (const row of fromGone) endLink(db, row.id, "lost", `${quoted(row.fromTitle)} was removed`, now);
