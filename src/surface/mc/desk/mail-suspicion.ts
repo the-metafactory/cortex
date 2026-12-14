@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { HOST_NAME_RE as HOST } from "../../../common/host-name";
+import { priorMailFrom } from "./mail-log";
 import type { SourceMail } from "./sources/command";
 import { isVip, listVips } from "./vips";
 import type { SuspicionCode } from "../../../desk-api/wire/mail";
@@ -216,14 +217,13 @@ const MIN_VIP_NAME = 5;
 /** The VIP list and its names, from the Desk's VIP table, plus the stack's own domains and the principal's own sender names. */
 export function suspicionContext(db: Database, identity: MailIdentity = {}): SuspicionContext {
   const { ownDomains = [], ownNames = [] } = identity;
-  const priorMail = db.query<{ found: number }, [string, string]>("SELECT 1 AS found FROM desk_mail_log WHERE sender = ?1 AND message_id <> ?2 LIMIT 1");
   const vips = listVips(db);
   const vipNames = new Map<string, string>();
   for (const v of vips) {
     const key = v.label ? nameKey(v.label) : "";
     if (v.label && key.replace(/\s/g, "").length >= MIN_VIP_NAME) vipNames.set(key, v.label);
   }
-  return { vips: new Set(vips.map((v) => v.address)), vipNames, ownDomains: ownDomains.map((d) => d.toLowerCase()), ownNames: new Set(ownNames.map(nameKey)), seenBefore: (address, messageId) => priorMail.get(address, messageId ?? "") !== null, dismissed: readDismissals(db) };
+  return { vips: new Set(vips.map((v) => v.address)), vipNames, ownDomains: ownDomains.map((d) => d.toLowerCase()), ownNames: new Set(ownNames.map(nameKey)), seenBefore: priorMailFrom(db), dismissed: readDismissals(db) };
 }
 
 function readDismissals(db: Database): Dismissals {
