@@ -8,6 +8,7 @@ import { piToolBridge } from "./tools/pi-bridge";
 import { activityOf } from "./tools/capabilities";
 import { CODEX_SIGN_IN_NEEDED, isCodexAuthExpiry, type RefreshOutcome } from "./codex-auth";
 import { PI_DEFAULTS, PI_FILE_TOOLS, type DeskConversations, type PiReadTool } from "../common/types/desk-conversations";
+import { PI_NO_ANSWER } from "./types";
 import type { ChatTurn, ToolActivity, ToolSpec, TurnCall, TurnReply, TurnRequest } from "./model";
 
 export interface PiSettings {
@@ -250,7 +251,7 @@ function piTurnOnce(settings: PiSettings): TurnCall {
     const bridge = request.tools ? piToolBridge(request.tools, signal, halt, request.started) : null;
     try { child = spawnPi({ ...settings, env: { ...settings.env, ...bridge?.env } }, piArguments(settings, request, session)); }
     catch (error) { stopped.abort(); await bridge?.close(); throw error; }
-    const timer = setTimeout(() => { halt(`pi did not answer within ${settings.timeoutSeconds} seconds`); }, settings.timeoutSeconds * 1000);
+    const timer = setTimeout(() => { halt(`${PI_NO_ANSWER} within ${settings.timeoutSeconds} seconds`); }, settings.timeoutSeconds * 1000);
     const abort = (): void => { halt("the turn was cancelled"); };
     request.signal.addEventListener("abort", abort, { once: true });
     if (request.signal.aborted) abort();
@@ -268,7 +269,7 @@ function piTurnOnce(settings: PiSettings): TurnCall {
       const unfed = await fed;
       if (unfed) throw new Error(`the prompt could not be sent to pi: ${unfed.message}. ${NO_FALLBACK}`, { cause: unfed });
       if (!answer) throw new Error(`pi finished without an answer. ${NO_FALLBACK}`);
-      if (answer.stopReason === "error" || answer.stopReason === "aborted") throw new Error(`pi did not answer: ${answer.errorMessage ?? answer.stopReason}. ${NO_FALLBACK}`);
+      if (answer.stopReason === "error" || answer.stopReason === "aborted") throw new Error(`${PI_NO_ANSWER}: ${answer.errorMessage ?? answer.stopReason}. ${NO_FALLBACK}`);
       const text = textOf(answer.content).trim();
       if (!text) throw new Error(`pi sent an empty answer. ${NO_FALLBACK}`);
       await request.tools?.validate();

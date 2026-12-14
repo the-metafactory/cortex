@@ -16,6 +16,7 @@ export type ModelRoute = Policy | `cloud:${string}`;
 export const ROUTE = new RegExp(`^(?:local|cloud|cloud:${CLOUD_LANE_ID})$`);
 export const isModelRoute = (value: unknown): value is ModelRoute => typeof value === "string" && ROUTE.test(value);
 export const routePolicy = (route: ModelRoute): Policy => routeResidency(route);
+export const PI_NO_ANSWER = "pi did not answer";
 export const laneName = (lane: { provider: string; model: string }): string => `${lane.provider}/${lane.model}`;
 export const routeLabel = (route: string): string => route.startsWith("cloud:") ? `${route.slice("cloud:".length)} cloud` : route;
 

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { cloudLanes, type CloudConfig, type ConversationLane } from "../../../common/types/desk-conversations";
 import type { TurnCall } from "../../../conversations/model";
-import type { Policy } from "../../../conversations/types";
+import { PI_NO_ANSWER, type Policy } from "../../../conversations/types";
 import type { AskMap } from "./ask";
 import { createFromCard, type DeskWriters, type WriterRunner } from "./create";
 import { MAX_REPLY_CHARS, type ListedMail, type MailActionResult } from "./mail-actions";
@@ -274,22 +274,48 @@ const jobOf = (row: HandoffRow): HandoffJob => ({
 
 const MAX_ERROR = 300;
 const NO_REASON = "No reason was given.";
+const PROBE_EVERY_MS = 5 * 60_000;
 
-/** Works open hand-offs one at a time, oldest first. A failure keeps the hand-off with its reason for Retry; nothing is lost. */
+/** Asks the hand-off's local lane for one trivial answer; true when it answers. The same lane, never another engine. */
+export type HandoffProbe = () => Promise<boolean>;
+
+/**
+ * Works open hand-offs one at a time, oldest first. A failure keeps the hand-off with its reason for Retry; nothing is lost.
+ * A hand-off that failed because the local model did not answer is tried once more on its own when the model answers again:
+ * after a later successful answer from this worker, or when a probe (at most one per five minutes) gets one.
+ */
 export class MailHandoffWorker {
   private readonly flight = new SingleFlight();
+  private answeredAt = -Infinity;
+  private probedAt = -Infinity;
 
   constructor(
     private readonly owner: HandoffOwner,
     private readonly log: (message: string) => void = console.error,
     readonly closer?: TaskCloser,
+    private readonly probe?: HandoffProbe,
   ) {}
+
+  private async reviveUnanswered(db: Database, now: () => number): Promise<void> {
+    const failed = db.query<{ id: string; finished_at: number | null }, [string]>("SELECT id, finished_at FROM desk_mail_handoffs WHERE state = 'failed' AND route = 'local' AND auto_retried = 0 AND error LIKE ? ORDER BY created_at").all(`${PI_NO_ANSWER}%`);
+    if (failed.length === 0) return;
+    const answered = (since: number | null): boolean => this.answeredAt > (since ?? -Infinity);
+    if (!failed.some((row) => answered(row.finished_at)) && this.probe && now() - this.probedAt >= PROBE_EVERY_MS) {
+      this.probedAt = now();
+      if (await this.probe()) this.answeredAt = now();
+    }
+    for (const row of failed) {
+      if (!answered(row.finished_at)) continue;
+      db.query("UPDATE desk_mail_handoffs SET state = 'working', error = NULL, finished_at = NULL, auto_retried = 1 WHERE id = ? AND state = 'failed' AND auto_retried = 0").run(row.id);
+    }
+  }
 
   kick(db: Database, now: () => number = Date.now, sources?: ReplySources): Promise<void> {
     return this.flight.run(() => this.pass(db, now, sources), (message) => { this.log(`desk: mail hand-off: ${message}`); });
   }
 
   private async pass(db: Database, now: () => number, sources?: ReplySources): Promise<void> {
+    await this.reviveUnanswered(db, now);
     const tried = new Set<string>();
     for (;;) {
       const next = db.query<RawRow, []>("SELECT * FROM desk_mail_handoffs WHERE state = 'working' ORDER BY created_at").all().map(toRow).find((r) => !tried.has(r.id));
@@ -306,6 +332,7 @@ export class MailHandoffWorker {
         if (current?.state !== "working") continue;
         if (current.error === INDIRECT_REPLY) throw new Error(HISTORY_NOTICE.indirect);
         const answer = await this.owner(jobOf(next));
+        this.answeredAt = now();
         const after = await refreshReplyHistory(handoffMail(next), sources, now());
         db.query("UPDATE desk_mail_handoffs SET state = 'ready', findings = ?, draft = ?, model = ?, error = COALESCE(error, ?), finished_at = ? WHERE id = ? AND state = 'working'")
           .run(JSON.stringify(answer.findings), answer.reply, answer.model, after === "superseded" ? STALE_TARGET : null, now(), next.id);
@@ -405,6 +432,24 @@ export function piHandoffOwner(turns: TurnCall, lanes: HandoffLanes, assistantNa
     const answer = readHandoffAnswer(reply.text, senderName);
     if (!answer) throw new Error(`${assistantName} answered in a form the Desk cannot read.`);
     return { ...answer, model: `${lane.provider}/${lane.model}` };
+  };
+}
+
+/** The production probe: one trivial turn on the local lane. A lane that is not set up, or does not answer, is not back. */
+export function piHandoffProbe(turns: TurnCall, lanes: HandoffLanes): HandoffProbe {
+  return async () => {
+    const lane = lanes.local;
+    if (!lane) return false;
+    try {
+      await turns({
+        conversationId: "mail-handoff:probe", route: "local", lane, instructions: "Answer with the single word OK.", prompt: "Are you there?",
+        linked: null, history: [], resume: null, session: randomUUID(), signal: AbortSignal.timeout(60_000), activity: () => Promise.resolve(),
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof Error) return false;
+      throw error;
+    }
   };
 }
 
