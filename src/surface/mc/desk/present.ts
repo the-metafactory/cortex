@@ -9,15 +9,21 @@ export interface DeskSelection {
   needsYou: DeskItem[];
   rest: DeskItem[];
   groups: DeskFoldedGroup[];
+  day: { needsYou: DeskItem[]; rest: DeskItem[] };
+}
+
+function cut(open: DeskItem[], topN: number): { needsYou: DeskItem[]; rest: DeskItem[] } {
+  const eligible = open.filter((item) => item.kind !== "adapter" || item.dueAt !== undefined);
+  const needsYou = eligible.filter((item, index) => index < topN || item.kind === "agent-blocked" || item.kind === "agent-failed");
+  const visible = new Set(needsYou.map(item => item.key));
+  return { needsYou, rest: open.filter(item => !visible.has(item.key)) };
 }
 
 export function selectItems(view: DeskView, area: string, snoozed: ReadonlySet<string>): DeskSelection {
   const open = view.items.filter((i) => !snoozed.has(i.key) && (area === ALL_AREAS || i.area === area));
-  const eligible = open.filter((item) => item.kind !== "adapter" || item.dueAt !== undefined);
-  const needsYou = eligible.filter((item, index) => index < view.topN || item.kind === "agent-blocked" || item.kind === "agent-failed");
-  const visible = new Set(needsYou.map(item => item.key));
-  const rest = open.filter(item => !visible.has(item.key));
-  return { needsYou, rest, groups: fold(rest) };
+  const whole = cut(open, view.topN);
+  const day = cut(open.filter((i) => deskLane(i) === "personal"), view.topN);
+  return { ...whole, groups: fold(whole.rest), day };
 }
 
 export function openGroup(selection: DeskSelection, kind: DeskItemKind): { label: string; items: DeskItem[] } {
@@ -38,10 +44,8 @@ export function partOfDay(now: number): string {
 
 const count = (n: number, one: string, many: string): string => `${n === 0 ? "No" : n} ${n === 1 ? one : many}`;
 
-const personal = (items: DeskItem[]): DeskItem[] => items.filter((item) => deskLane(item) === "personal");
-
 function reactiveBriefing(view: DeskView, whole: DeskSelection, areaLabel: string | null): { greeting: string; lines: string[] } {
-  const selection = { ...whole, needsYou: personal(whole.needsYou), rest: personal(whole.rest) };
+  const selection = { ...whole, ...whole.day };
   const greeting = `${partOfDay(view.generatedAt)}${view.displayName ? `, ${view.displayName}` : ""}.`;
   const lines: string[] = [];
   const scope = areaLabel ? ` in ${areaLabel}` : "";
@@ -104,7 +108,7 @@ const sentence = (s: string): string => {
 export function spokenBriefing(view: DeskView, selection: DeskSelection, areaLabel: string | null): string {
   const brief = reactiveBriefing(view, selection, areaLabel);
   const rest = brief.lines.slice(1);
-  const needsYou = personal(selection.needsYou);
+  const needsYou = selection.day.needsYou;
   const top = needsYou.slice(0, SPOKEN_ITEMS);
   const parts = [brief.greeting];
   if (top.length === 0) parts.push(...brief.lines.map(sentence));

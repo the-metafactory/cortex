@@ -3,7 +3,7 @@ import { McSchema } from "../../../common/types/config";
 import { handleDeskSpeak, handleDeskTranscribe } from "../api/desk-voice";
 import type { DeskOptions, DeskRuntime } from "../desk/compose";
 import { HandledLedger } from "../desk/actions";
-import { isBriefingRequest, selectItems, spokenBriefing } from "../desk/present";
+import { briefing, isBriefingRequest, selectItems, spokenBriefing } from "../desk/present";
 import type { DeskItem, DeskView } from "../desk/types";
 import { envFileValue, KEY_REFUSED, resolveVoice, NO_KEY, NO_QUOTA, readVoiceKey, UNREACHABLE, type ElevenLabsOptions } from "../desk/voice";
 
@@ -170,6 +170,20 @@ describe("spoken briefing", () => {
     expect(text).toContain("First: the work task 1 is blocked. It waited since 1 o'clock.");
     expect(text).toContain("Second: the home task 2 is blocked.");
     expect(text).toContain("1 agent working, 2 waiting on you.");
+  });
+
+  it("fills the day's slots from personal cards when development cards rank first", () => {
+    const development = [10, 11].map((n) => ({ ...item(n, "work"), kind: "decision", title: `Decision ${n} waits.` }));
+    const personal = [1, 2, 3].map((n) => item(n, "work"));
+    const view = { ...VIEW, topN: 2, items: [...development, ...personal] } as unknown as DeskView;
+    const selection = selectItems(view, "all", new Set());
+    expect(selection.day.needsYou.map((i) => i.key)).toEqual(["k1", "k2"]);
+    const text = spokenBriefing(view, selection, null);
+    expect(text).toContain("2 things need you.");
+    expect(text).toContain("First: the work task 1 is blocked.");
+    expect(text).toContain("Second: the work task 2 is blocked.");
+    expect(text).not.toContain("Decision");
+    expect(briefing(view, selection, null).lines.join(" ")).toContain("1 more can wait.");
   });
 
   it("says so when nothing in the area needs the person", () => {
