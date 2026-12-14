@@ -82,7 +82,7 @@ export interface OutlineDay {
   inbox: readonly OutlineNode[];
 }
 
-const nodeIn = (day: OutlineDay, id: string): OutlineNode | null => {
+export const nodeIn = (day: OutlineDay, id: string): OutlineNode | null => {
   if (id === day.outline.id) return null;
   return findNode(day.outline, id) ?? day.inbox.map((n) => findNode(n, id)).find((n) => n !== null) ?? null;
 };

@@ -2205,6 +2205,13 @@ export interface DeskItem {
 	dueAt?: string;
 	dueFrom?: DeadlineSource;
 	lane?: DeskLane;
+	crossesDay?: {
+		task: {
+			key: string;
+			title: string;
+			dueDate: string;
+		};
+	};
 	conversationSource?: DeskCardSource;
 	deadlineEvidence?: DeadlineEvidenceLink[];
 	sourceRevision?: string;
