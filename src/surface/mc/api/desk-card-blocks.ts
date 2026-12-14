@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { answer, failResponse } from "../desk/act-result";
-import { CARD_BLOCK_ACTIONS, linkCardBlock, NOT_A_DEVELOPMENT_CARD, openTaskIn, TASK_IS_GONE, unlinkCardBlock } from "../desk/card-blocks";
+import { BLOCKS_LINK, BLOCKS_UNLINK, linkCardBlock, NOT_A_DEVELOPMENT_CARD, openTaskIn, TASK_IS_GONE, unlinkCardBlock } from "../desk/card-blocks";
 import { composeCurrentDay, type DeskRuntime, type DeskVigilSource } from "../desk/compose";
 import { readMyDay } from "../desk/my-day";
 import { deskLane } from "../desk/types";
@@ -9,8 +9,8 @@ import type { Database } from "bun:sqlite";
 const key = z.string().min(1).max(1000);
 
 const CardBlocksRequestSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal(CARD_BLOCK_ACTIONS[0]), key, taskId: z.string().min(1).max(300) }).strict(),
-  z.object({ action: z.literal(CARD_BLOCK_ACTIONS[1]), key }).strict(),
+  z.object({ action: z.literal(BLOCKS_LINK), key, taskId: z.string().min(1).max(300) }).strict(),
+  z.object({ action: z.literal(BLOCKS_UNLINK), key }).strict(),
 ]);
 
 /**
@@ -24,7 +24,7 @@ export async function handleDeskCardBlocks(req: Request, db: Database, runtime: 
   const parsed = CardBlocksRequestSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return failResponse(400, "A blocks action, a card key and, to link, a task id are required.");
   const body = parsed.data;
-  if (body.action === "blocks.unlink") {
+  if (body.action === BLOCKS_UNLINK) {
     return unlinkCardBlock(db, body.key) ? answer({ ok: true, message: "The card no longer blocks a task." }) : failResponse(404, "This card blocks no task.");
   }
   const now = (runtime.now ?? Date.now)();
@@ -33,6 +33,6 @@ export async function handleDeskCardBlocks(req: Request, db: Database, runtime: 
   if (deskLane(card) !== "development") return failResponse(400, NOT_A_DEVELOPMENT_CARD);
   const task = openTaskIn(readMyDay(db, desk, now), body.taskId);
   if (!task) return failResponse(404, TASK_IS_GONE);
-  linkCardBlock(db, body.key, task.id, now);
+  linkCardBlock(db, card, task.id, now);
   return answer({ ok: true, message: `“${card.title}” now blocks “${task.title}”.` });
 }

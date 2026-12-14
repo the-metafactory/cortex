@@ -42,7 +42,9 @@ export function partOfDay(now: number): string {
   return "Good evening";
 }
 
-const crossingLine = (item: DeskItem): string[] => (item.crossesDay ? [`${item.title} blocks “${item.crossesDay.task.title}”, due ${item.crossesDay.task.dueDate}.`] : []);
+const spokenDay = (day: string): string => new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+
+const crossingLine = (item: DeskItem): string[] => (item.crossesDay ? [`${item.title} blocks “${item.crossesDay.task.title}”, due ${spokenDay(item.crossesDay.task.dueDate)}.`] : []);
 
 const count = (n: number, one: string, many: string): string => `${n === 0 ? "No" : n} ${n === 1 ? one : many}`;
 
@@ -58,7 +60,7 @@ function reactiveBriefing(view: DeskView, whole: DeskSelection, areaLabel: strin
   else if (today > 0) lines.push(`${count(today, "thing needs", "things need")} you today${scope}. First: ${lowerFirst(top.title)}`);
   else lines.push(`${count(selection.needsYou.length, "thing needs", "things need")} you${scope}, none of it due today. First: ${lowerFirst(top.title)}`);
   if (!areaLabel) lines.push(`${view.agents.line.charAt(0).toUpperCase()}${view.agents.line.slice(1)}.`);
-  lines.push(...selection.needsYou.flatMap(crossingLine));
+  lines.push(...[...selection.needsYou, ...selection.rest].flatMap(crossingLine));
   if (selection.rest.length > 0) lines.push(`${selection.rest.length} more can wait.`);
   if (view.studioBriefing) lines.push(view.studioBriefing);
   if (view.mirror?.offered) lines.push("Your weekly mirror is ready: wins first, then attention against intention.");

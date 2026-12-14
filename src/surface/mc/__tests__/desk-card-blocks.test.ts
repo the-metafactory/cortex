@@ -25,7 +25,9 @@ const post = async (body: unknown): Promise<{ status: number; json: Record<strin
   const res = await handleDeskCardBlocks(new Request("http://localhost/api/desk/card-blocks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), db, { ...runtime, now: () => NOW }, vigil);
   return { status: res.status, json: (await res.json()) as Record<string, unknown> };
 };
-const view = () => composeDesk(db, options, vigil, { now: NOW, handled: runtime.ledger });
+const view = (vigilRead = true) => composeDesk(db, options, vigilRead ? vigil : undefined, { now: NOW, handled: runtime.ledger });
+const escalate = (value: string, healthy: 0 | 1): void => writeVigilSubject(db, { subject_key: "state:escalation:default:other/repo#4", subject_kind: "state", vocab: "escalation", ref: "other/repo#4", value, healthy, goal_id: null, producer: "soma", stack: "default", run_kind: null, last_run_id: "run-1", last_ended_at: NOW, last_seen_at: NOW }, NOW);
+const linkRows = (): number => db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM desk_card_blocks").get()?.n ?? -1;
 const cards = async () => {
   const items = (await view()).items;
   const escalation = items.find((i) => i.kind === "escalation");
@@ -133,6 +135,28 @@ describe("a development card that blocks a task", () => {
   });
 });
 
+describe("a link outliving its card", () => {
+  it("ends when the card is gone and its source read succeeded, so a later card with the same key does not cross", async () => {
+    const { escalation } = await cards();
+    await post({ action: "blocks.link", key: escalation.key, taskId: "dated" });
+    escalate("resolved", 1);
+    expect((await view()).items.some((i) => i.key === escalation.key)).toBe(false);
+    expect(linkRows()).toBe(0);
+    escalate("needs-principal", 0);
+    const again = (await cards()).escalation;
+    expect(again.crossesDay).toBeUndefined();
+    expect(again.more?.map((a) => a.id)).toEqual(["blocks.link"]);
+  });
+
+  it("stays when the source could not be read", async () => {
+    const { escalation } = await cards();
+    await post({ action: "blocks.link", key: escalation.key, taskId: "dated" });
+    expect((await view(false)).items.some((i) => i.key === escalation.key)).toBe(false);
+    expect(linkRows()).toBe(1);
+    expect((await cards()).escalation.crossesDay?.task.key).toBe("dated");
+  });
+});
+
 describe("a crossing card in the personal Day", () => {
   const dayOf = async () => {
     const v = await view();
@@ -151,8 +175,19 @@ describe("a crossing card in the personal Day", () => {
     const { v, day } = await dayOf();
     expect(day.needsYou.some((i) => i.key === escalation.key)).toBe(true);
     const selection = selectItems(v, "all", new Set());
-    expect(briefing(v, selection, null).lines.join(" ")).toContain("blocks “Send the release note”, due 2026-11-20.");
-    expect(spokenBriefing(v, selection, null)).toContain("blocks “Send the release note”, due 2026-11-20.");
+    expect(briefing(v, selection, null).lines.join(" ")).toContain("blocks “Send the release note”, due Friday 20 November.");
+    expect(spokenBriefing(v, selection, null)).toContain("blocks “Send the release note”, due Friday 20 November.");
+  });
+
+  it("is named in the briefing even when it is cut into the rest", async () => {
+    const { escalation } = await cards();
+    await post({ action: "blocks.link", key: escalation.key, taskId: "dated" });
+    const v = { ...(await view()), topN: 1 };
+    const selection = selectItems(v, "all", new Set());
+    expect(selection.day.needsYou.some((i) => i.key === escalation.key)).toBe(false);
+    expect(selection.day.rest.some((i) => i.key === escalation.key)).toBe(true);
+    expect(briefing(v, selection, null).lines.join(" ")).toContain("blocks “Send the release note”, due Friday 20 November.");
+    expect(spokenBriefing(v, selection, null)).toContain("due Friday 20 November.");
   });
 
   it("leaves the Day again when the task loses its date or the link is removed", async () => {

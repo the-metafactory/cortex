@@ -40,7 +40,7 @@ import { dmarcItems, dmarcWeek, type DmarcConfig, type DmarcLoop } from "./mail-
 import { DEFAULT_WAITING, recordWaitingOnce, waitingItems, type WaitingClassifier, type WaitingConfig } from "./mail-waiting";
 import { bundledKeys, sweepView, type SweepMailView } from "./mail-sweep";
 import { applyItemDefers, deferredItems } from "./item-defer";
-import { cardBlocks, withCardBlock } from "./card-blocks";
+import { cardBlocks, pruneCardBlocks, withCardBlock } from "./card-blocks";
 import { CHECK_FAILED, failingSourceChecks, type SourceChecks } from "./source-checks";
 import { snoozeTimesAt } from "./mail-snooze-schema";
 import { newlyUrgentIds, rememberOwnAddresses, backSnoozes, deferredMail as deferredMailList, hiddenMail, quietSnoozeReturns, snoozeFacts, wakeSnoozes, waitingMailIds, withSnoozeBack } from "./mail-snooze";
@@ -498,9 +498,11 @@ export async function composeDesk(
   if (deps.digestFlagger && digests.length > 0) void deps.digestFlagger.kick(db, digests, digestTopics(studio, () => loadBalanceState(db), buildGoals(subjects).map((goal) => { const areas = desk.areas.filter((area) => area.goals.includes(goal.id)); return { ...goal, local: areas.length === 0 || areas.some((area) => area.policy !== "cloud") }; }), now, cloudAreas), localSources, now);
   const digestFlags = readDigestFlags(db, digests.map((g) => g.id));
   const moved = movedKeys(db);
+  pruneCardBlocks(db, new Set(withReturns.map((i) => i.key)), new Set<DeskItemKind>([...(rangerResult?.error === null ? (["decision", "grilling", "agent-failed", "agent-blocked"] as const) : []), ...(vigilSubjects ? (["escalation"] as const) : [])]));
   const blocks = cardBlocks(db);
   const repositories = mentionRepositories(desk.areas, desk.conversationProjects ?? [], rangerResult?.state ?? null);
-  const dayItems = items.filter(i => !moved.has(sourceIdentity(i))).map(i => withCardBlock(withAskReference(withMentions({ ...i, lane: deskLane(i), todoFingerprint: sourceIdentity(i) }, repositories)), blocks, myDay));
+  const decorate = (i: DeskItem): DeskItem => withCardBlock(withAskReference(withMentions({ ...i, lane: deskLane(i), todoFingerprint: sourceIdentity(i) }, repositories)), blocks, myDay);
+  const dayItems = items.filter(i => !moved.has(sourceIdentity(i))).map(decorate);
   const heldMail = roundMail.filter((m) => held.has(m.id));
   const heldInterrupting = heldMail.length > 0
     ? markInterrupts(mailItems({ ...mailItemOptions(heldMail), invitations: new Map() }), rules, readDeliveries(db), now, { switches: interruptSwitches, vips: vipSet, today: todayCalendar, feedback: readFeedback(db, now) })
