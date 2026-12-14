@@ -6,6 +6,7 @@ import { handleDeskCardBlocks } from "../api/desk-card-blocks";
 import { initDatabase } from "../db/init";
 import { HandledLedger } from "../desk/actions";
 import { loadBalanceState, saveBalanceState } from "../desk/balance-store";
+import { briefing, selectItems, spokenBriefing } from "../desk/present";
 import { composeDesk, type DeskOptions, type DeskRuntime } from "../desk/compose";
 
 const NOW = Date.parse("2026-11-14T09:00:00.000Z");
@@ -129,5 +130,38 @@ describe("a development card that blocks a task", () => {
     expect(sensor.lane).toBe("personal");
     expect(sensor.more?.some((a) => a.id.startsWith("blocks.")) ?? false).toBe(false);
     expect(sensor.crossesDay).toBeUndefined();
+  });
+});
+
+describe("a crossing card in the personal Day", () => {
+  const dayOf = async () => {
+    const v = await view();
+    return { v, day: selectItems(v, "all", new Set()).day };
+  };
+
+  it("stays out of the Day and its briefing while it crosses nothing", async () => {
+    const { v, day } = await dayOf();
+    expect(day.needsYou.some((i) => i.kind === "escalation")).toBe(false);
+    expect(briefing(v, selectItems(v, "all", new Set()), null).lines.join(" ")).not.toContain("blocks");
+  });
+
+  it("enters the Day, and the written and spoken briefing name the blocked task and its date", async () => {
+    const { escalation } = await cards();
+    await post({ action: "blocks.link", key: escalation.key, taskId: "dated" });
+    const { v, day } = await dayOf();
+    expect(day.needsYou.some((i) => i.key === escalation.key)).toBe(true);
+    const selection = selectItems(v, "all", new Set());
+    expect(briefing(v, selection, null).lines.join(" ")).toContain("blocks “Send the release note”, due 2026-11-20.");
+    expect(spokenBriefing(v, selection, null)).toContain("blocks “Send the release note”, due 2026-11-20.");
+  });
+
+  it("leaves the Day again when the task loses its date or the link is removed", async () => {
+    const { escalation } = await cards();
+    await post({ action: "blocks.link", key: escalation.key, taskId: "dated" });
+    setTask("dated", (node) => { delete node.dueDate; });
+    expect((await dayOf()).day.needsYou.some((i) => i.key === escalation.key)).toBe(false);
+    setTask("dated", (node) => { node.dueDate = "2026-11-20"; });
+    await post({ action: "blocks.unlink", key: escalation.key });
+    expect((await dayOf()).day.needsYou.some((i) => i.key === escalation.key)).toBe(false);
   });
 });

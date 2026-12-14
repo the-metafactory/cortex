@@ -22,7 +22,7 @@ function cut(open: DeskItem[], topN: number): { needsYou: DeskItem[]; rest: Desk
 export function selectItems(view: DeskView, area: string, snoozed: ReadonlySet<string>): DeskSelection {
   const open = view.items.filter((i) => !snoozed.has(i.key) && (area === ALL_AREAS || i.area === area));
   const whole = cut(open, view.topN);
-  const personal = cut(open.filter((i) => deskLane(i) === "personal"), view.topN);
+  const personal = cut(open.filter((i) => deskLane(i) === "personal" || i.crossesDay !== undefined), view.topN);
   return { ...whole, groups: fold(whole.rest), day: { ...personal, groups: fold(personal.rest) } };
 }
 
@@ -42,6 +42,8 @@ export function partOfDay(now: number): string {
   return "Good evening";
 }
 
+const crossingLine = (item: DeskItem): string[] => (item.crossesDay ? [`${item.title} blocks “${item.crossesDay.task.title}”, due ${item.crossesDay.task.dueDate}.`] : []);
+
 const count = (n: number, one: string, many: string): string => `${n === 0 ? "No" : n} ${n === 1 ? one : many}`;
 
 function reactiveBriefing(view: DeskView, whole: DeskSelection, areaLabel: string | null): { greeting: string; lines: string[] } {
@@ -56,6 +58,7 @@ function reactiveBriefing(view: DeskView, whole: DeskSelection, areaLabel: strin
   else if (today > 0) lines.push(`${count(today, "thing needs", "things need")} you today${scope}. First: ${lowerFirst(top.title)}`);
   else lines.push(`${count(selection.needsYou.length, "thing needs", "things need")} you${scope}, none of it due today. First: ${lowerFirst(top.title)}`);
   if (!areaLabel) lines.push(`${view.agents.line.charAt(0).toUpperCase()}${view.agents.line.slice(1)}.`);
+  lines.push(...selection.needsYou.flatMap(crossingLine));
   if (selection.rest.length > 0) lines.push(`${selection.rest.length} more can wait.`);
   if (view.studioBriefing) lines.push(view.studioBriefing);
   if (view.mirror?.offered) lines.push("Your weekly mirror is ready: wins first, then attention against intention.");
