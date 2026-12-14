@@ -182,7 +182,7 @@ export const RULING_NO_MODEL = "No ruling explainer is configured.";
 export const RULING_BODY_UNREADABLE = "The issue body could not be read for an explanation.";
 export const RULING_NOT_GROUNDED = "The explainer did not return an explanation grounded in the issue body.";
 export const RULING_MODEL_FAILED = "The ruling explainer could not answer.";
-export const RULING_POLICY_REFUSED = "The ruling explainer's source policy does not permit this repository.";
+export const RULING_POLICY_DECLINE = "No explanation is available for this repository because the explainer's source policy does not permit it. Review it yourself.";
 export const RULING_PENDING = "The issue explanation is being prepared.";
 const RULING_MAX_TOKENS = 2400;
 

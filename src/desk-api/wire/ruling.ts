@@ -4,6 +4,11 @@ export interface RulingChoice {
   ruling: string;
 }
 
+export interface RulingDecline {
+  reason: "source-policy";
+  text: string;
+}
+
 export interface RulingExplanation {
   sentence: string;
   choices: RulingChoice[];
