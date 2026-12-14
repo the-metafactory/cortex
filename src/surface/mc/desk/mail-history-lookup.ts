@@ -18,7 +18,9 @@ const parses = (iso: string): boolean => Number.isFinite(Date.parse(iso));
  * Looks one message up by Message-ID, read-only, through `mc.desk.mail.actions.history` or, without it, the move command:
  * `{ action: "history", account, messageId }` answers whether the message is in INBOX or Archive, its sender and date, and the time
  * of the latest message that answers it. A message only in Trash or Junk is `removed`. No command gives no lookup. An answer that
- * cannot be read, including a date that does not parse, is a failed lookup, never a message with no later reply.
+ * cannot be read, including a date that does not parse, is a failed lookup, never a message with no later reply. A found answer
+ * without a sender or date is passed on as found and judged "unknown" (the message exists but cannot be verified), which gives the
+ * "cannot verify the original" notice and not the less accurate "could not look it up".
  */
 export function historyLookup(config: MailActionsConfig | undefined, run: WriterRunner): HistoryLookup | undefined {
   const argv = config?.history ?? config?.move;
