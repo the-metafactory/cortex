@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { deskLane, type DeskAction, type DeskItem, type DeskItemKind } from "./types";
+import { DESK_ITEM_KINDS, deskLane, type DeskAction, type DeskItem, type DeskItemKind } from "./types";
 import { outlineTaskIn, type OutlineDay } from "./links";
 
 export const BLOCKS_LINK = "blocks.link";
@@ -30,6 +30,12 @@ export function unlinkCardBlock(db: Database, cardKey: string): boolean {
 export function cardBlocks(db: Database): ReadonlyMap<string, string> {
   return new Map(db.query<{ card_key: string; task_id: string }, []>("SELECT card_key, task_id FROM desk_card_blocks").all().map((row) => [row.card_key, row.task_id]));
 }
+
+const RANGER_DEVELOPMENT_KINDS = DESK_ITEM_KINDS.filter((kind) => kind !== "escalation" && deskLane({ kind }) === "development");
+
+/** The card kinds whose source answered this time: Ranger's development kinds when Ranger read cleanly, escalations when Vigil was read. */
+export const readKinds = (ranger: { error: unknown } | null | undefined, vigilRead: boolean): ReadonlySet<DeskItemKind> =>
+  new Set<DeskItemKind>([...(ranger?.error === null ? RANGER_DEVELOPMENT_KINDS : []), ...(vigilRead ? (["escalation"] as const) : [])]);
 
 /** Ends the links of cards that are gone, so a later card with the same key does not inherit one. Only a kind whose source was read this time can lose a link. */
 export function pruneCardBlocks(db: Database, listed: ReadonlySet<string>, readKinds: ReadonlySet<DeskItemKind>): void {

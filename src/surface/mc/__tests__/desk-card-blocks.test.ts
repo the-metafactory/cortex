@@ -46,7 +46,7 @@ const setTask = (id: string, change: (node: NonNullable<ReturnType<typeof findNo
 beforeEach(() => {
   db = initDatabase(":memory:");
   saveBalanceState(db, seed());
-  writeVigilSubject(db, { subject_key: "state:escalation:default:other/repo#4", subject_kind: "state", vocab: "escalation", ref: "other/repo#4", value: "needs-principal", healthy: 0, goal_id: null, producer: "soma", stack: "default", run_kind: null, last_run_id: "run-1", last_ended_at: NOW, last_seen_at: NOW }, NOW);
+  escalate("needs-principal", 0);
   writeVigilSubject(db, { subject_key: "state:check:default:G1.sensor", subject_kind: "state", vocab: "check", ref: "G1.sensor", value: "regressed", healthy: 0, goal_id: "G1", producer: "soma", stack: "default", run_kind: null, last_run_id: "run-1", last_ended_at: NOW, last_seen_at: NOW }, NOW);
   options = { enabled: true, displayName: "Ada", topN: 5, rangerUrl: "", sources: [], areas: [{ id: "lab", label: "Lab", color: "", repos: [], goals: ["G1"], policy: "cloud" }] };
   runtime = { options, ledger: new HandledLedger() };
@@ -114,7 +114,7 @@ describe("a development card that blocks a task", () => {
     await post({ action: "blocks.link", key: escalation.key, taskId: "undated" });
     await post({ action: "blocks.link", key: escalation.key, taskId: "dated" });
     expect((await cards()).escalation.crossesDay?.task.key).toBe("dated");
-    expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM desk_card_blocks").get()?.n).toBe(1);
+    expect(linkRows()).toBe(1);
   });
 
   it("refuses a personal card, a missing card, a missing task and a done task", async () => {
@@ -124,7 +124,7 @@ describe("a development card that blocks a task", () => {
     expect((await post({ action: "blocks.link", key: escalation.key, taskId: "missing" })).status).toBe(404);
     expect((await post({ action: "blocks.link", key: escalation.key, taskId: "finished" })).status).toBe(404);
     expect((await post({ action: "blocks.link", key: escalation.key })).status).toBe(400);
-    expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM desk_card_blocks").get()?.n).toBe(0);
+    expect(linkRows()).toBe(0);
   });
 
   it("never offers the action or a crossing on a personal card", async () => {
