@@ -8,13 +8,15 @@ import { composeDesk, type DeskOptions, type DeskRuntime } from "../desk/compose
 import type { WriterRunner } from "../desk/create";
 import { queryMailLog } from "../desk/mail-log";
 import { CLOSE_RETRY_MS, MAX_CLOSE_TRIES, taskCloser } from "../desk/mail-handoff-close";
-import { workMailNoLocalLane, handoffRoute, MailHandoffWorker, piHandoffOwner, readHandoff, readHandoffAnswer, type HandoffJob, type HandoffOwner } from "../desk/mail-handoff";
+import { workMailNoLocalLane, handoffRoute, MailHandoffWorker, piHandoffOwner, piHandoffProbe, readHandoff, readHandoffAnswer, type HandoffJob, type HandoffOwner } from "../desk/mail-handoff";
 import { SourceCache, type SourceMail } from "../desk/sources/command";
 import { offersHandoff } from "../desk/rank";
+import { historyLookup } from "../desk/mail-history-lookup";
 import { HISTORY_NOTICE, STALE_TARGET } from "../desk/mail-reply-history";
 import type { DeskItem } from "../desk/types";
 import type { TurnRequest } from "../../../conversations/model";
 import { piArguments, resolvePiSettings } from "../../../conversations/pi";
+import { PI_NO_ANSWER } from "../../../conversations/types";
 import { McSchema } from "../../../common/types/config";
 import { DeskConversationsSchema, PI_READ_TOOLS } from "../../../common/types/desk-conversations";
 
@@ -704,6 +706,115 @@ describe("Ivy's result card", () => {
     });
   });
 
+  describe("when the local model answers again", () => {
+    const UNANSWERED = `${PI_NO_ANSWER}: generation failed. No other engine is used.`;
+    const answered = async () => ({ findings: ["Found it."], reply: "Yes.", model: "spark/longctx" });
+    let probes: number;
+    let modelBack: boolean;
+    let calls: number;
+    const pass = async (minutes: number): Promise<void> => {
+      await runtime.mailHandoff!.kick(db, () => NOW + minutes * 60_000, { sources: options.sources, cache: runtime.sourceCache!, lookup: historyLookup(options.mailActions, run) });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    beforeEach(() => {
+      probes = 0;
+      modelBack = false;
+      calls = 0;
+      runtime.mailHandoff = new MailHandoffWorker((job) => { calls++; return owner(job); }, () => undefined, taskCloser(options.ask, run), async () => { probes++; return modelBack; });
+    });
+
+    it("retries once and clears the card when a probe finds the model back", async () => {
+      owner = () => Promise.reject(new Error(UNANSWERED));
+      await hand("mail:w1");
+      await pass(0);
+      await pass(0);
+      expect([probes, calls]).toEqual([1, 1]);
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed" });
+      await pass(2);
+      expect([probes, calls]).toEqual([1, 1]);
+      modelBack = true;
+      owner = answered;
+      await pass(10);
+      expect(calls).toBe(1);
+      await pass(11);
+      expect(calls).toBe(2);
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "ready", draft: "Yes.", error: null });
+      const card = (await compose()).find((i) => i.key === "mail:w1");
+      expect(card?.handoff?.state).toBe("ready");
+    });
+
+    it("does not hold the queue while the probe waits for the model", async () => {
+      owner = () => Promise.reject(new Error(UNANSWERED));
+      await hand("mail:w1");
+      await pass(0);
+      let release: (back: boolean) => void = () => undefined;
+      runtime.mailHandoff = new MailHandoffWorker((job) => { calls++; return owner(job); }, () => undefined, taskCloser(options.ask, run), () => new Promise<boolean>((resolve) => { probes++; release = resolve; }));
+      owner = answered;
+      await runtime.mailHandoff.kick(db, () => NOW + 10 * 60_000, { sources: options.sources, cache: runtime.sourceCache! });
+      expect(probes).toBe(1);
+      await expect(runtime.mailHandoff.kick(db, () => NOW + 10 * 60_000, { sources: options.sources, cache: runtime.sourceCache! })).resolves.toBeUndefined();
+      expect(probes).toBe(1);
+      release(true);
+    });
+
+    it("leaves the card failed and does not retry again when the retry fails", async () => {
+      owner = () => Promise.reject(new Error(UNANSWERED));
+      modelBack = true;
+      await hand("mail:w1");
+      await pass(0);
+      await pass(10);
+      await pass(11);
+      expect(calls).toBe(2);
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", error: UNANSWERED });
+      for (const minutes of [20, 21, 40, 41]) await pass(minutes);
+      expect(calls).toBe(2);
+      const card = (await compose()).find((i) => i.key === "mail:w1");
+      expect(card?.handoff?.state).toBe("failed");
+      expect(card?.actions[0]).toMatchObject({ id: "assistant.retry" });
+    });
+
+    it("retries an original that has left the recent reading, verified by Message-ID", async () => {
+      options.mailActions = { draft: ["draft-cmd"], move: ["mail-move"], timeoutSeconds: 30 };
+      historyAnswer = { found: true, from: "ada@example.org", receivedAt: "2026-11-02T08:00:00.000Z" };
+      owner = () => Promise.reject(new Error(UNANSWERED));
+      await hand("mail:w1");
+      await pass(0);
+      items.work = [mail("w2")];
+      modelBack = true;
+      owner = answered;
+      await pass(10);
+      await pass(11);
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "ready", draft: "Yes.", error: null });
+      expect(writes("mail-move").length).toBeGreaterThan(0);
+    });
+
+    it("does not retry a failure that is not the model going silent", async () => {
+      owner = () => Promise.reject(new Error("Spark timed out"));
+      modelBack = true;
+      await hand("mail:w1");
+      for (const minutes of [0, 10, 20]) await pass(minutes);
+      expect([probes, calls]).toEqual([0, 1]);
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", error: "Spark timed out" });
+    });
+
+    it("does not count a cloud answer as the local model answering", async () => {
+      options.mailHandoff = { lanes: { local: LOCAL, cloud: CLOUD }, pi: PI };
+      owner = (job) => (job.route === "local" ? Promise.reject(new Error(UNANSWERED)) : answered());
+      await hand("mail:h1", "hand-req-0001");
+      await pass(0);
+      await hand("mail:w1", "hand-req-0002");
+      await pass(1);
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", route: "local" });
+      expect(readHandoff(db, "hand-req-0002")).toMatchObject({ state: "ready", route: "cloud" });
+      const before = calls;
+      await pass(2);
+      await pass(3);
+      expect(calls).toBe(before);
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed" });
+    });
+  });
+
   it("a new hand-off of a mail closes its earlier failed one", async () => {
     owner = () => Promise.reject(new Error("Spark timed out"));
     await hand("mail:w1");
@@ -1006,5 +1117,21 @@ describe("Ivy's answer", () => {
     expect(turns[0]?.prompt).toContain("The principal's instruction: Be brief");
     expect(turns[0]?.prompt.match(/<\/mail>/g)).toHaveLength(1);
     await expect(piHandoffOwner(async (r) => ({ text: "no json", session: r.session, resumed: false }), { local: LOCAL }, "Mira")({ sourceId: "work-mail", id: "h2", route: "local", from: "a", subject: "s", receivedAt: "", summary: null, text: null, url: null, instruction: null, task: "t" })).rejects.toThrow("Mira answered in a form the Desk cannot read.");
+  });
+});
+
+describe("the hand-off probe", () => {
+  const reply = { text: "OK", session: "s", resumed: false };
+  it("is back only when the local lane answers a turn", async () => {
+    expect(await piHandoffProbe(async () => reply, { local: LOCAL })()).toBe(true);
+    expect(await piHandoffProbe(async () => { throw new Error("pi did not answer: generation failed"); }, { local: LOCAL })()).toBe(false);
+  });
+
+  it("asks only the local lane and never another engine", async () => {
+    const routes: string[] = [];
+    const turns = async (request: TurnRequest) => { routes.push(request.route); return reply; };
+    expect(await piHandoffProbe(turns, { cloud: CLOUD })()).toBe(false);
+    await piHandoffProbe(turns, { local: LOCAL, cloud: CLOUD })();
+    expect(routes).toEqual(["local"]);
   });
 });
