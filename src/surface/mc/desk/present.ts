@@ -1,7 +1,7 @@
 import { fold } from "./attention";
 import { FOLDED_LABELS } from "./wording";
 export { clock } from "./time";
-import type { DeskFoldedGroup, DeskItem, DeskItemKind, DeskView } from "./types";
+import { deskLane, type DeskFoldedGroup, type DeskItem, type DeskItemKind, type DeskView } from "./types";
 
 export const ALL_AREAS = "all";
 
@@ -9,15 +9,21 @@ export interface DeskSelection {
   needsYou: DeskItem[];
   rest: DeskItem[];
   groups: DeskFoldedGroup[];
+  day: Omit<DeskSelection, "day">;
+}
+
+function cut(open: DeskItem[], topN: number): { needsYou: DeskItem[]; rest: DeskItem[] } {
+  const eligible = open.filter((item) => item.kind !== "adapter" || item.dueAt !== undefined);
+  const needsYou = eligible.filter((item, index) => index < topN || item.kind === "agent-blocked" || item.kind === "agent-failed");
+  const visible = new Set(needsYou.map(item => item.key));
+  return { needsYou, rest: open.filter(item => !visible.has(item.key)) };
 }
 
 export function selectItems(view: DeskView, area: string, snoozed: ReadonlySet<string>): DeskSelection {
   const open = view.items.filter((i) => !snoozed.has(i.key) && (area === ALL_AREAS || i.area === area));
-  const eligible = open.filter((item) => item.kind !== "adapter" || item.dueAt !== undefined);
-  const needsYou = eligible.filter((item, index) => index < view.topN || item.kind === "agent-blocked" || item.kind === "agent-failed");
-  const visible = new Set(needsYou.map(item => item.key));
-  const rest = open.filter(item => !visible.has(item.key));
-  return { needsYou, rest, groups: fold(rest) };
+  const whole = cut(open, view.topN);
+  const personal = cut(open.filter((i) => deskLane(i) === "personal"), view.topN);
+  return { ...whole, groups: fold(whole.rest), day: { ...personal, groups: fold(personal.rest) } };
 }
 
 export function openGroup(selection: DeskSelection, kind: DeskItemKind): { label: string; items: DeskItem[] } {
@@ -38,7 +44,8 @@ export function partOfDay(now: number): string {
 
 const count = (n: number, one: string, many: string): string => `${n === 0 ? "No" : n} ${n === 1 ? one : many}`;
 
-function reactiveBriefing(view: DeskView, selection: DeskSelection, areaLabel: string | null): { greeting: string; lines: string[] } {
+function reactiveBriefing(view: DeskView, whole: DeskSelection, areaLabel: string | null): { greeting: string; lines: string[] } {
+  const selection = whole.day;
   const greeting = `${partOfDay(view.generatedAt)}${view.displayName ? `, ${view.displayName}` : ""}.`;
   const lines: string[] = [];
   const scope = areaLabel ? ` in ${areaLabel}` : "";
@@ -101,12 +108,13 @@ const sentence = (s: string): string => {
 export function spokenBriefing(view: DeskView, selection: DeskSelection, areaLabel: string | null): string {
   const brief = reactiveBriefing(view, selection, areaLabel);
   const rest = brief.lines.slice(1);
-  const top = selection.needsYou.slice(0, SPOKEN_ITEMS);
+  const needsYou = selection.day.needsYou;
+  const top = needsYou.slice(0, SPOKEN_ITEMS);
   const parts = [brief.greeting];
   if (top.length === 0) parts.push(...brief.lines.map(sentence));
   else {
     const scope = areaLabel ? ` in ${areaLabel}` : "";
-    parts.push(`${count(selection.needsYou.length, "thing needs", "things need")} you${scope}.`);
+    parts.push(`${count(needsYou.length, "thing needs", "things need")} you${scope}.`);
     top.forEach((item, i) => parts.push(`${ORDINAL[i] ?? "Next"}: ${sentence(lowerFirst(item.title))} ${sentence(item.why)}`.trim()));
     parts.push(...rest.map(sentence));
   }

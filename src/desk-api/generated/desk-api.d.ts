@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.17.0";
+export declare const DESK_API_VERSION = "2.18.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2095,6 +2095,12 @@ declare const DESK_ITEM_KINDS: readonly [
 	"adapter"
 ];
 export type DeskItemKind = (typeof DESK_ITEM_KINDS)[number];
+declare const DESK_LANES: readonly [
+	"personal",
+	"development"
+];
+/** Which lane serves a card. The personal Day draws only on `personal`; `development` is work the Soma work graph or its agents wait on. */
+export type DeskLane = (typeof DESK_LANES)[number];
 declare const DESK_OUTCOMES: readonly [
 	"archive",
 	"attach",
@@ -2194,6 +2200,7 @@ export interface DeskItem {
 	outcome?: DeskOutcome;
 	dueAt?: string;
 	dueFrom?: DeadlineSource;
+	lane?: DeskLane;
 	conversationSource?: DeskCardSource;
 	deadlineEvidence?: DeadlineEvidenceLink[];
 	sourceRevision?: string;

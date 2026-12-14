@@ -1,5 +1,5 @@
 {
-  "version": "2.17.0",
+  "version": "2.18.0",
   "routes": [
     "DELETE /api/conversations/grants/{grantId}",
     "DELETE /api/desk/corrections",
@@ -359,6 +359,8 @@
     "DESK_ITEM_KINDS: \"reminder\"",
     "DESK_ITEM_KINDS: \"sensor\"",
     "DESK_ITEM_KINDS: \"task-handoff\"",
+    "DESK_LANES: \"development\"",
+    "DESK_LANES: \"personal\"",
     "DESK_OUTCOMES: \"archive\"",
     "DESK_OUTCOMES: \"ask\"",
     "DESK_OUTCOMES: \"attach\"",

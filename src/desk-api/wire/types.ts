@@ -24,6 +24,18 @@ export const DESK_ITEM_KINDS = ["goal", "sensor", "agent-failed", "agent-blocked
 
 export type DeskItemKind = (typeof DESK_ITEM_KINDS)[number];
 
+export const DESK_LANES = ["personal", "development"] as const;
+
+/** Which lane serves a card. The personal Day draws only on `personal`; `development` is work the Soma work graph or its agents wait on. */
+export type DeskLane = (typeof DESK_LANES)[number];
+
+const DEVELOPMENT_ITEM_KINDS: readonly DeskItemKind[] = ["decision", "grilling", "agent-failed", "agent-blocked", "escalation"];
+
+/** The one owner of the personal/development split. A card without a served `lane` is classified by its kind. */
+export function deskLane(item: { kind: DeskItemKind; lane?: DeskLane }): DeskLane {
+  return item.lane ?? (DEVELOPMENT_ITEM_KINDS.includes(item.kind) ? "development" : "personal");
+}
+
 export const DESK_OUTCOMES = ["archive", "attach", "draft", "ask"] as const;
 
 /** The outcome the Desk suggests for a card, served on mail cards today; the vocabulary is the Desk's, so a later rule may suggest one for another kind. */
@@ -123,6 +135,7 @@ export interface DeskItem {
   outcome?: DeskOutcome;
   dueAt?: string;
   dueFrom?: DeadlineSource;
+  lane?: DeskLane;
   conversationSource?: DeskCardSource;
   deadlineEvidence?: DeadlineEvidenceLink[];
   sourceRevision?: string;

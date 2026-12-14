@@ -114,6 +114,31 @@ describe("the Desk", () => {
     expect(home.lines).toEqual(["Nothing needs you in Home right now.", "Your proposed My day is clear. Add a task to your outline, or choose Start the day to keep that space."]);
   });
 
+  it("serves development cards in their own lane and keeps them out of the personal briefing", async () => {
+    seed({ subject_key: "state:check:default:G1.sensor", vocab: "check", ref: "G1.sensor", goal_id: "G1", value: "regressed", healthy: 0 });
+    seed({ subject_key: "state:escalation:default:other/repo#4", vocab: "escalation", ref: "other/repo#4", value: "needs-principal", healthy: 0 });
+    const base = rangerState();
+    const view = await compose({ ...base, needsYou: [...base.needsYou, { key: "example/app#2", repo: "example/app", nodeId: "13", title: "Update the changelog", status: "parked", reason: { class: "blocked" } }] });
+    const lanes = new Map(view.items.map((i) => [i.kind, i.lane]));
+    expect(lanes.get("sensor")).toBe("personal");
+    for (const kind of ["agent-failed", "agent-blocked", "decision", "grilling", "escalation"] as const) expect(lanes.get(kind)).toBe("development");
+    expect(view.items.filter((i) => i.lane === "development").map((i) => i.kind).sort()).toEqual(["agent-blocked", "agent-failed", "decision", "escalation", "grilling"]);
+    expect(view.items.every((i) => i.lane !== undefined)).toBe(true);
+
+    const everything = selectItems({ ...view, topN: 10 }, "all", new Set());
+    const lines = briefing(view, everything, null).lines;
+    expect(lines[0]).toBe('1 thing needs you today. First: the sensor check for "Ship one release a week" stopped working.');
+    expect(lines.join(" ")).not.toMatch(/login timeout|date library|cache/);
+  });
+
+  it("does not let a development card lead or be counted when only development work waits", async () => {
+    const view = await compose();
+    expect(view.items.every((i) => i.lane === "development")).toBe(true);
+    const lines = briefing(view, selectItems(view, "all", new Set()), null).lines;
+    expect(lines[0]).toBe("Nothing needs you right now.");
+    expect(view.items.length).toBeGreaterThan(0);
+  });
+
   it("keeps working when Ranger is down and says so as a system line", async () => {
     seed({ subject_key: "state:goal:default:G1", ref: "G1", goal_id: "G1", value: "off-track", healthy: 0 });
     const view = await compose(new Error("connect ECONNREFUSED"));
