@@ -282,12 +282,14 @@ export type HandoffProbe = () => Promise<boolean>;
 /**
  * Works open hand-offs one at a time, oldest first. A failure keeps the hand-off with its reason for Retry; nothing is lost.
  * A hand-off that failed because the local model did not answer is tried once more on its own when the model answers again:
- * after a later successful answer from this worker, or when a probe (at most one per five minutes) gets one.
+ * after a later successful local answer from this worker, or when a probe (started without waiting, at most one per five minutes)
+ * gets one. The retry happens on the pass after the answer, so a probe never holds up the queue.
  */
 export class MailHandoffWorker {
   private readonly flight = new SingleFlight();
   private answeredAt = -Infinity;
   private probedAt = -Infinity;
+  private probing = false;
 
   constructor(
     private readonly owner: HandoffOwner,
@@ -296,14 +298,21 @@ export class MailHandoffWorker {
     private readonly probe?: HandoffProbe,
   ) {}
 
-  private async reviveUnanswered(db: Database, now: () => number): Promise<void> {
+  private startProbe(now: () => number): void {
+    if (!this.probe) return;
+    this.probing = true;
+    this.probedAt = now();
+    void this.probe()
+      .then((back) => { if (back) this.answeredAt = now(); })
+      .catch((error: unknown) => { this.log(`desk: mail hand-off probe: ${error instanceof Error ? error.message : String(error)}`); })
+      .finally(() => { this.probing = false; });
+  }
+
+  private reviveUnanswered(db: Database, now: () => number): void {
     const failed = db.query<{ id: string; finished_at: number | null }, [string]>("SELECT id, finished_at FROM desk_mail_handoffs WHERE state = 'failed' AND route = 'local' AND auto_retried = 0 AND error LIKE ? ORDER BY created_at").all(`${PI_NO_ANSWER}%`);
     if (failed.length === 0) return;
     const answered = (since: number | null): boolean => this.answeredAt > (since ?? -Infinity);
-    if (!failed.some((row) => answered(row.finished_at)) && this.probe && now() - this.probedAt >= PROBE_EVERY_MS) {
-      this.probedAt = now();
-      if (await this.probe()) this.answeredAt = now();
-    }
+    if (!failed.some((row) => answered(row.finished_at)) && !this.probing && now() - this.probedAt >= PROBE_EVERY_MS) this.startProbe(now);
     for (const row of failed) {
       if (!answered(row.finished_at)) continue;
       db.query("UPDATE desk_mail_handoffs SET state = 'working', error = NULL, finished_at = NULL, auto_retried = 1 WHERE id = ? AND state = 'failed' AND auto_retried = 0").run(row.id);
@@ -315,7 +324,7 @@ export class MailHandoffWorker {
   }
 
   private async pass(db: Database, now: () => number, sources?: ReplySources): Promise<void> {
-    await this.reviveUnanswered(db, now);
+    this.reviveUnanswered(db, now);
     const tried = new Set<string>();
     for (;;) {
       const next = db.query<RawRow, []>("SELECT * FROM desk_mail_handoffs WHERE state = 'working' ORDER BY created_at").all().map(toRow).find((r) => !tried.has(r.id));
@@ -332,7 +341,7 @@ export class MailHandoffWorker {
         if (current?.state !== "working") continue;
         if (current.error === INDIRECT_REPLY) throw new Error(HISTORY_NOTICE.indirect);
         const answer = await this.owner(jobOf(next));
-        this.answeredAt = now();
+        if (next.route === "local") this.answeredAt = now();
         const after = await refreshReplyHistory(handoffMail(next), sources, now());
         db.query("UPDATE desk_mail_handoffs SET state = 'ready', findings = ?, draft = ?, model = ?, error = COALESCE(error, ?), finished_at = ? WHERE id = ? AND state = 'working'")
           .run(JSON.stringify(answer.findings), answer.reply, answer.model, after === "superseded" ? STALE_TARGET : null, now(), next.id);

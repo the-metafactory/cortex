@@ -15,6 +15,7 @@ import { HISTORY_NOTICE, STALE_TARGET } from "../desk/mail-reply-history";
 import type { DeskItem } from "../desk/types";
 import type { TurnRequest } from "../../../conversations/model";
 import { piArguments, resolvePiSettings } from "../../../conversations/pi";
+import { PI_NO_ANSWER } from "../../../conversations/types";
 import { McSchema } from "../../../common/types/config";
 import { DeskConversationsSchema, PI_READ_TOOLS } from "../../../common/types/desk-conversations";
 
@@ -705,11 +706,15 @@ describe("Ivy's result card", () => {
     });
 
   describe("when the local model answers again", () => {
-    const UNANSWERED = "pi did not answer: generation failed. No other engine is used.";
+    const UNANSWERED = `${PI_NO_ANSWER}: generation failed. No other engine is used.`;
+    const answered = async () => ({ findings: ["Found it."], reply: "Yes.", model: "spark/longctx" });
     let probes: number;
     let modelBack: boolean;
     let calls: number;
-    const kick = (minutes: number): Promise<void> => runtime.mailHandoff!.kick(db, () => NOW + minutes * 60_000, { sources: options.sources, cache: runtime.sourceCache! });
+    const pass = async (minutes: number): Promise<void> => {
+      await runtime.mailHandoff!.kick(db, () => NOW + minutes * 60_000, { sources: options.sources, cache: runtime.sourceCache! });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
 
     beforeEach(() => {
       probes = 0;
@@ -721,34 +726,47 @@ describe("Ivy's result card", () => {
     it("retries once and clears the card when a probe finds the model back", async () => {
       owner = () => Promise.reject(new Error(UNANSWERED));
       await hand("mail:w1");
-      await kick(0);
-      await kick(0);
+      await pass(0);
+      await pass(0);
       expect([probes, calls]).toEqual([1, 1]);
       expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed" });
-      await kick(2);
+      await pass(2);
       expect([probes, calls]).toEqual([1, 1]);
-      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed" });
       modelBack = true;
-      owner = async () => ({ findings: ["Found it."], reply: "Yes.", model: "spark/longctx" });
-      await kick(20);
+      owner = answered;
+      await pass(10);
+      expect(calls).toBe(1);
+      await pass(11);
       expect(calls).toBe(2);
       expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "ready", draft: "Yes.", error: null });
       const card = (await compose()).find((i) => i.key === "mail:w1");
       expect(card?.handoff?.state).toBe("ready");
     });
 
+    it("does not hold the queue while the probe waits for the model", async () => {
+      owner = () => Promise.reject(new Error(UNANSWERED));
+      await hand("mail:w1");
+      await pass(0);
+      let release: (back: boolean) => void = () => undefined;
+      runtime.mailHandoff = new MailHandoffWorker((job) => { calls++; return owner(job); }, () => undefined, taskCloser(options.ask, run), () => new Promise<boolean>((resolve) => { probes++; release = resolve; }));
+      owner = answered;
+      await runtime.mailHandoff.kick(db, () => NOW + 10 * 60_000, { sources: options.sources, cache: runtime.sourceCache! });
+      expect(probes).toBe(1);
+      await expect(runtime.mailHandoff.kick(db, () => NOW + 10 * 60_000, { sources: options.sources, cache: runtime.sourceCache! })).resolves.toBeUndefined();
+      expect(probes).toBe(1);
+      release(true);
+    });
+
     it("leaves the card failed and does not retry again when the retry fails", async () => {
       owner = () => Promise.reject(new Error(UNANSWERED));
       modelBack = true;
       await hand("mail:w1");
-      await kick(0);
-      await kick(0);
-      expect(calls).toBe(1);
-      await kick(10);
+      await pass(0);
+      await pass(10);
+      await pass(11);
       expect(calls).toBe(2);
       expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", error: UNANSWERED });
-      await kick(20);
-      await kick(40);
+      for (const minutes of [20, 21, 40, 41]) await pass(minutes);
       expect(calls).toBe(2);
       const card = (await compose()).find((i) => i.key === "mail:w1");
       expect(card?.handoff?.state).toBe("failed");
@@ -759,11 +777,25 @@ describe("Ivy's result card", () => {
       owner = () => Promise.reject(new Error("Spark timed out"));
       modelBack = true;
       await hand("mail:w1");
-      await kick(0);
-      await kick(0);
-      await kick(20);
+      for (const minutes of [0, 10, 20]) await pass(minutes);
       expect([probes, calls]).toEqual([0, 1]);
       expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", error: "Spark timed out" });
+    });
+
+    it("does not count a cloud answer as the local model answering", async () => {
+      options.mailHandoff = { lanes: { local: LOCAL, cloud: CLOUD }, pi: PI };
+      owner = (job) => (job.route === "local" ? Promise.reject(new Error(UNANSWERED)) : answered());
+      await hand("mail:h1", "hand-req-0001");
+      await pass(0);
+      await hand("mail:w1", "hand-req-0002");
+      await pass(1);
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", route: "local" });
+      expect(readHandoff(db, "hand-req-0002")).toMatchObject({ state: "ready", route: "cloud" });
+      const before = calls;
+      await pass(2);
+      await pass(3);
+      expect(calls).toBe(before);
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed" });
     });
   });
 
