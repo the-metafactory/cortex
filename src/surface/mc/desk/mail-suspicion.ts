@@ -79,6 +79,22 @@ const textDomain = (text: string): string | null => {
   return host && HOST.test(host) && !/^\d+(\.\d+)+$/.test(host) ? host : null;
 };
 
+function vouching(mail: SuspectMail): { signed: boolean; otherwise: boolean; failed: boolean } {
+  const auth = mail.headers?.authResults;
+  if (!auth) return { signed: false, otherwise: false, failed: false };
+  const from = domainOf(mail.from.address);
+  const signers = auth.dkimDomains;
+  const signed = signers !== undefined ? signers.some((d) => sameOrg(d, from)) : auth.dkim === "pass";
+  const spfAligned = auth.spf === "pass" && auth.spfDomain !== undefined && sameOrg(auth.spfDomain, from);
+  const failed = auth.dmarc === "fail" || auth.spf === "fail" || auth.dkim === "fail" || auth.dkim === "permerror";
+  return { signed, otherwise: auth.dmarc === "pass" || spfAligned, failed };
+}
+
+const authenticatesAsOwn = (mail: SuspectMail, ctx: SuspicionContext): boolean => {
+  const { signed, otherwise, failed } = vouching(mail);
+  return !failed && (signed || otherwise) && isOwn(domainOf(mail.from.address), ctx.ownDomains);
+};
+
 function authReasons(mail: SuspectMail, ctx: SuspicionContext): SuspicionReason[] {
   const auth = mail.headers?.authResults;
   if (!auth || (!auth.spf && !auth.dkim && !auth.dmarc && auth.dkimDomains === undefined)) return [];
@@ -91,9 +107,7 @@ function authReasons(mail: SuspectMail, ctx: SuspicionContext): SuspicionReason[
     return out;
   }
   const signers = auth.dkimDomains;
-  const signed = signers !== undefined ? signers.some((d) => sameOrg(d, from)) : auth.dkim === "pass";
-  const spfAligned = auth.spf === "pass" && auth.spfDomain !== undefined && sameOrg(auth.spfDomain, from);
-  const otherwiseAuthenticated = auth.dmarc === "pass" || spfAligned;
+  const { signed, otherwise: otherwiseAuthenticated } = vouching(mail);
   const knownSender = !signers?.length && ctx.seenBefore?.(senderKey(mail.from.address), mail.id) === true;
   if (!signed && !otherwiseAuthenticated && !knownSender) {
     out.push({ code: "dkim", text: signers?.length ? `It is not signed by ${from} (DKIM), only by ${signers.slice(0, 2).join(" and ")}, and nothing else vouches for the sender.` : `It carries no DKIM signature from ${from}, and nothing else vouches for the sender.` });
@@ -128,7 +142,7 @@ function displayNameReason(mail: SuspectMail, ctx: SuspicionContext): SuspicionR
   const named = textDomain(lower.replace(ADDRESS_IN_TEXT, " "));
   if (named && isOwn(named, ctx.ownDomains) && !isOwn(from, ctx.ownDomains)) return [{ code: "display-name", text: `The sender's name says ${named}, your own domain, but the mail comes from ${from}.` }];
   const vip = ctx.vipNames.get(nameKey(name));
-  if (vip && !isVip(ctx.vips, address) && !ctx.ownNames?.has(nameKey(name))) return [{ code: "display-name", text: `The sender's name matches your VIP ${vip}, but ${address} is not on your VIP list.` }];
+  if (vip && !isVip(ctx.vips, address) && !(ctx.ownNames?.has(nameKey(name)) && authenticatesAsOwn(mail, ctx))) return [{ code: "display-name", text: `The sender's name matches your VIP ${vip}, but ${address} is not on your VIP list.` }];
   return [];
 }
 

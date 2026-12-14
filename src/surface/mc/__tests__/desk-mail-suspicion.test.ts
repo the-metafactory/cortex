@@ -103,11 +103,29 @@ describe("the suspicion check", () => {
     expect(suspicionOf(mail(), ctx(), true)).toEqual([{ code: "classifier", text: "The mail classifier judged it to look like phishing." }]);
   });
 
-  it("never reads the principal's own name as an impersonated VIP, from any address", () => {
+  it("does not read the principal's own name as an impersonated VIP when the mail authenticates for an own domain", () => {
     const own = ctx({ ownNames: new Set(["ada lovelace"]) });
-    expect(codes(mail({ from: { name: "Ada Lovelace", address: "me@bank.example" } }), ctx())).toEqual(["display-name"]);
-    expect(codes(mail({ from: { name: "Ada Lovelace", address: "me@bank.example" } }), own)).toEqual([]);
-    expect(codes(mail({ from: { name: "Lovelace, Ada", address: "other@elsewhere.example" } }), own)).toEqual([]);
+    const from = (address: string, name = "Ada Lovelace") => ({ name, address });
+    const signed: SourceMail["headers"] = { authResults: { spf: "none", dkim: "pass", dkimDomains: ["own.example"] } };
+    expect(codes(mail({ from: from("me@own.example"), headers: signed }), ctx())).toEqual(["display-name"]);
+    expect(codes(mail({ from: from("me@own.example"), headers: signed }), own)).toEqual([]);
+    expect(codes(mail({ from: from("me@mail.own.example", "Lovelace, Ada"), headers: { authResults: { dmarc: "pass" } } }), own)).toEqual([]);
+    expect(codes(mail({ from: from("me@own.example"), headers: { authResults: { spf: "pass", spfDomain: "own.example" } } }), own)).toEqual([]);
+  });
+
+  it("still flags the principal's own name from a foreign domain, even when that mail authenticates", () => {
+    const own = ctx({ ownNames: new Set(["ada lovelace"]) });
+    expect(codes(mail({ from: { name: "Ada Lovelace", address: "me@bank.example" } }), own)).toEqual(["display-name"]);
+    expect(codes(mail({ from: { name: "Ada Lovelace", address: "me@own-example.example" }, headers: { authResults: { ...PASS, dkimDomains: ["own-example.example"] } } }), own)).toEqual(["display-name"]);
+  });
+
+  it("still flags the principal's own name from an own domain when authentication fails or is missing", () => {
+    const own = ctx({ ownNames: new Set(["ada lovelace"]) });
+    const from = { name: "Ada Lovelace", address: "me@own.example" };
+    expect(codes(mail({ from, headers: { authResults: { spf: "pass", dkim: "pass", dmarc: "fail", dkimDomains: ["own.example"] } } }), own)).toEqual(["dmarc", "display-name"]);
+    expect(codes(mail({ from, headers: { authResults: { spf: "none", dkim: "none" } } }), own)).toEqual(["dkim", "display-name"]);
+    expect(codes(mail({ from, headers: undefined }), own)).toEqual(["display-name"]);
+    expect(codes(mail({ from, headers: { authResults: { spf: "none", dkim: "pass", dkimDomains: ["mailer.example"] } } }), own)).toEqual(["dkim", "display-name"]);
   });
 
   it("still flags a VIP's name that is not the principal's own, and a lookalike VIP address", () => {
