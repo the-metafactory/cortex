@@ -55,7 +55,7 @@ import { MAIL_ROUND_INTERRUPT_REASONS, readMailRound } from "./mail-round";
 import { rangerItemKey, readRangerState, type RangerFetch, type RangerState } from "./sources/ranger";
 import { deskLane, type DeskEvent, type DeskGoal, type DeskItem, type DeskItemKind, type DeskView, type StudioOptions } from "./types";
 import { rangerActionsReady, withoutHandled, type HandledLedger, type RangerCli } from "./actions";
-import { escalationEntries, RULING_NO_MODEL, RULING_POLICY_DECLINE, splitExplanations, type EscalationRulings, type RulingExplainLoop, type RulingLedger } from "./ruling";
+import { escalationEntries, RULING_NO_MODEL, splitExplanations, withPolicyDecline, type EscalationRulings, type RulingExplainLoop, type RulingLedger } from "./ruling";
 import type { ParserPermissions } from "../../../common/types/desk-parser";
 import type { AskMap } from "./ask";
 import { writableKinds, type DeskWriterLabels, type DeskWriterOwners, type DeskWriters, type RecentCalendarWrites } from "./create";
@@ -401,7 +401,7 @@ export async function composeDesk(
   }
   const ranked = rankItems({ now, subjects, ranger, waitingTasks, areas: desk.areas, conversations: deps.conversations, rangerActions, rulingActions, hidden: filtered?.hidden, goalActions, explanations, escalationRulings })
     .filter((item) => goalListed(goalStatuses, item.goal))
-    .map((item): DeskItem => declined.has(item.key) ? { ...item, explanationDeclined: { reason: "source-policy", text: RULING_POLICY_DECLINE }, detail: { ...item.detail, summary: `${item.detail.summary} ${RULING_POLICY_DECLINE}` } } : item);
+    .map((item) => declined.has(item.key) ? withPolicyDecline(item) : item);
   const rulesConfig = desk.mailRules ?? DEFAULT_MAIL_RULES;
   const rulesRead = readMailRules(db);
   const knownRules = rulesRead.ok ? rulesRead.rules : [];

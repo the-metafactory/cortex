@@ -11,6 +11,7 @@ import { rangerItemKey, type RangerNeedsYou, type RangerState } from "./sources/
 import { retryable, spawnRanger, type RangerRunner } from "./actions";
 import type { VigilSubjectView } from "../../../vigil/subjects-view";
 import type { WaitingTask } from "./sources/waiting";
+import type { DeskItem } from "./types";
 import { DAY_MS } from "./time";
 import type { RulingExplanation } from "../../../desk-api/wire/ruling";
 export type { RulingExplanation };
@@ -183,6 +184,9 @@ export const RULING_BODY_UNREADABLE = "The issue body could not be read for an e
 export const RULING_NOT_GROUNDED = "The explainer did not return an explanation grounded in the issue body.";
 export const RULING_MODEL_FAILED = "The ruling explainer could not answer.";
 export const RULING_POLICY_DECLINE = "No explanation is available for this repository because the explainer's source policy does not permit it. Review it yourself.";
+export function withPolicyDecline(item: DeskItem): DeskItem {
+  return { ...item, explanationDeclined: { reason: "source-policy", text: RULING_POLICY_DECLINE }, detail: { ...item.detail, summary: `${item.detail.summary} ${RULING_POLICY_DECLINE}` } };
+}
 export const RULING_PENDING = "The issue explanation is being prepared.";
 const RULING_MAX_TOKENS = 2400;
 
