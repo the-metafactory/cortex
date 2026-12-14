@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { openConversationHost, type HostStatus } from "../../../../conversations/host";
 import { answering, scratchHosts } from "../../../../conversations/__tests__/fixtures/scratch";
 import type { DeskItem } from "../../../../desk-api";
+import { withAskReference } from "../../desk/ask-reference";
 import { handleConversations } from "../conversations";
 import { buildAllowedHostnames, type MutationGuardContext } from "../mutation-guard";
 import { initDatabase } from "../../db/init";
@@ -55,6 +56,18 @@ async function expectRefused(setup: Setup, response: Response, status: number, r
   expect(await setup.status.host.list()).toEqual([]);
   expect(setup.prompts).toEqual([]);
 }
+
+describe("deadline evidence ids", () => {
+  const classified = (title: string): DeskItem => ({ ...card({ deadlineEvidence: undefined }), detail: { summary: "s", history: [], refs: [], links: [], evidence: [{ kind: "mail", title, url: "https://mail.example/m/1" }, { kind: "event", title: "Synthetic meeting", eventKey: "event:1" }] } });
+
+  test("do not change when evidence is retitled, and differ between evidence and between cards", () => {
+    const before = withAskReference(classified("Original title")).deadlineEvidence ?? [];
+    const after = withAskReference(classified("Retitled")).deadlineEvidence ?? [];
+    expect(before.map(link => link.id)).toEqual(after.map(link => link.id));
+    expect(new Set(before.map(link => link.id)).size).toBe(2);
+    expect(withAskReference({ ...classified("Original title"), key: "mail:synthetic-2" }).deadlineEvidence?.[0]?.id).not.toBe(before[0]?.id);
+  });
+});
 
 describe("an ask that carries a Desk card reference", () => {
   test("reaches local processing with the card and its deadline evidence, and the response names both", async () => {
@@ -120,6 +133,43 @@ describe("an ask that carries a Desk card reference", () => {
     const later = await ask(setup, { reference: REFERENCE, localOnly: true }, { items: [] });
     expect(later.status).toBe(409);
     expect((await later.json() as { refusal: { reason: string } }).refusal.reason).toBe("evidence-missing");
+  });
+
+  test("a local-only question without a reference is refused with a typed reason when no local model exists", async () => {
+    const setup = await open({});
+    const response = await ask(setup, { localOnly: true });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ ok: false, refusal: { reason: "local-unavailable", evidence: [] } });
+    if (setup.status.state !== "ready") throw new Error("host not ready");
+    expect(await setup.status.host.list()).toEqual([]);
+    expect(setup.prompts).toEqual([]);
+  });
+
+  test("a retry of an answered ask returns the conversation that exists, even when the evidence is gone by now", async () => {
+    const setup = await open(LOCAL);
+    const id = "9a1d1c6e-3b0a-4c39-9d43-2a7f3e3c0a99";
+    const first = await ask(setup, { startId: id, reference: REFERENCE, localOnly: true });
+    expect(first.status).toBe(201);
+    const created = await first.json() as { conversation: { id: string } };
+    const again = await ask(setup, { startId: id, reference: REFERENCE, localOnly: true }, { items: [] });
+    expect(again.status).toBe(201);
+    expect((await again.json() as { conversation: { id: string } }).conversation.id).toBe(created.conversation.id);
+    if (setup.status.state !== "ready") throw new Error("host not ready");
+    expect(await setup.status.host.list()).toHaveLength(1);
+    await setup.status.host.waitForIdle(created.conversation.id);
+    expect(setup.prompts).toHaveLength(1);
+  });
+
+  test("a card with a 500-character key is served evidence ids that fit the request and can be asked about", async () => {
+    const setup = await open(LOCAL);
+    const key = `mail:${"k".repeat(495)}`;
+    const served = withAskReference({ ...card({ key, deadlineEvidence: undefined, dueFrom: "source" }) });
+    const evidence = served.deadlineEvidence ?? [];
+    expect(evidence).toHaveLength(1);
+    expect(evidence[0]?.id.length).toBeLessThanOrEqual(128);
+    const reference = { card: { kind: "desk-card", key, title: served.title }, evidence: evidence.map(link => link.id) };
+    const response = await ask(setup, { reference, localOnly: true }, { items: [served] });
+    expect(response.status).toBe(201);
   });
 
   test("rejects a reference that is not explicitly local-only instead of dropping either", async () => {

@@ -1671,7 +1671,7 @@ export interface AskRefusal {
 	error: string;
 	refusal: {
 		reason: AskRefusalReason;
-		card: DeskCardSource;
+		card?: DeskCardSource;
 		evidence: string[];
 	};
 }

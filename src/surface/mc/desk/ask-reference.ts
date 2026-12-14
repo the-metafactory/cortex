@@ -8,8 +8,12 @@ export const AskCardReferenceSchema = z.object({
   evidence: z.array(z.string().trim().min(1).max(128)).max(20),
 }).strict() satisfies z.ZodType<AskCardReference>;
 
-const evidenceId = (evidence: DeskEvidence): string =>
-  createHash("sha256").update(JSON.stringify([evidence.kind, evidence.title, evidence.url ?? null, evidence.eventKey ?? null])).digest("hex").slice(0, 16);
+const digest = (parts: unknown[]): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+
+const evidenceId = (cardKey: string, evidence: DeskEvidence, position: number): string =>
+  digest([cardKey, evidence.kind, evidence.eventKey ?? evidence.url ?? position]);
+
+const cardSource = (item: Pick<DeskItem, "key" | "title">): DeskCardSource => ({ kind: "desk-card", key: item.key, title: item.title });
 
 function sourceKind(item: DeskItem): DeadlineEvidenceLink["kind"] {
   if (item.kind === "mail") return "mail";
@@ -19,26 +23,26 @@ function sourceKind(item: DeskItem): DeadlineEvidenceLink["kind"] {
 function deadlineEvidence(item: DeskItem): DeadlineEvidenceLink[] {
   if (item.dueAt === undefined) return [];
   if (item.dueFrom === "classifier") {
-    return (item.detail.evidence ?? []).map(evidence => ({ id: evidenceId(evidence), kind: evidence.kind, title: evidence.title, availability: "available", ...(evidence.url ? { url: evidence.url } : {}), ...(evidence.eventKey ? { eventKey: evidence.eventKey } : {}) }));
+    return (item.detail.evidence ?? []).map((evidence, position) => ({ id: evidenceId(item.key, evidence, position), kind: evidence.kind, title: evidence.title, availability: "available", ...(evidence.url ? { url: evidence.url } : {}), ...(evidence.eventKey ? { eventKey: evidence.eventKey } : {}) }));
   }
   const url = item.detail.links.find(link => link.kind === sourceKind(item))?.url;
-  return [{ id: `source:${item.key}`, kind: sourceKind(item), title: item.title, availability: "available", ...(url ? { url } : {}) }];
+  return [{ id: `source:${digest([item.key])}`, kind: sourceKind(item), title: item.title, availability: "available", ...(url ? { url } : {}) }];
 }
 
 export function withAskReference(item: DeskItem): DeskItem {
   const evidence = deadlineEvidence(item);
-  return { ...item, conversationSource: { kind: "desk-card", key: item.key, title: item.title }, ...(evidence.length > 0 ? { deadlineEvidence: evidence } : {}) };
+  return { ...item, conversationSource: cardSource(item), ...(evidence.length > 0 ? { deadlineEvidence: evidence } : {}) };
 }
 
 export type AskCards = (key: string) => Promise<DeskItem | undefined>;
 
 export class AskRefused extends Error {
-  constructor(readonly reason: AskRefusalReason, readonly card: DeskCardSource, readonly evidence: string[]) {
+  constructor(readonly reason: AskRefusalReason, readonly card: DeskCardSource | undefined, readonly evidence: string[]) {
     super(REFUSAL_TEXT[reason]);
   }
 
   body(): AskRefusal {
-    return { ok: false, error: this.message, refusal: { reason: this.reason, card: this.card, evidence: this.evidence } };
+    return { ok: false, error: this.message, refusal: { reason: this.reason, ...(this.card ? { card: this.card } : {}), evidence: this.evidence } };
   }
 
   get status(): 409 | 503 {
@@ -62,7 +66,7 @@ export async function resolveReference(reference: AskCardReference, cards: AskCa
   const states = links.map(link => link?.availability ?? "missing");
   if (states.includes("revoked")) throw refuse("evidence-revoked");
   if (states.includes("missing")) throw refuse("evidence-missing");
-  return { card, view: { card: { kind: "desk-card", key: card.key, title: card.title }, evidence: links.flatMap(link => link ? [link] : []) } };
+  return { card, view: { card: cardSource(card), evidence: links.flatMap(link => link ? [link] : []) } };
 }
 
 export function referenceContext(card: DeskItem, view: AskReferenceView): string {

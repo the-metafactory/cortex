@@ -39,5 +39,5 @@ export interface AskReferenceView {
 export interface AskRefusal {
   ok: false;
   error: string;
-  refusal: { reason: AskRefusalReason; card: DeskCardSource; evidence: string[] };
+  refusal: { reason: AskRefusalReason; card?: DeskCardSource; evidence: string[] };
 }

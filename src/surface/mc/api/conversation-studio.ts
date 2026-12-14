@@ -133,12 +133,22 @@ export async function startFromSource(host: ConversationHost, deps: StudioConver
   return startCreate(host, { title: studioTitle(Boolean(note), original), links: [source], origin: { kind: "studio", ref: slug }, policy: thread.policy }, principal, { key, scope, titleFromSource: true });
 }
 
+async function retainedReference(reference: NonNullable<z.infer<typeof AskStartSchema>["reference"]>, deps: StudioConversationDeps | undefined): Promise<{ reference?: AskReferenceView }> {
+  try { return { reference: (await resolveReference(reference, deps?.cards, deps?.runtime?.options)).view }; }
+  catch (error) {
+    if (error instanceof AskRefused) return {};
+    throw error;
+  }
+}
+
 interface AskStarted { conversation: ConversationMeta; reference?: AskReferenceView }
 
 export async function startFromAsk(host: ConversationHost, deps: StudioConversationDeps | undefined, body: z.infer<typeof AskStartSchema>, principal: string): Promise<AskStarted> {
   const key = `desk-ask:${body.startId}`;
+  const existing = (await host.keyed("desk-ask:")).get(body.startId);
+  if (existing) return { conversation: await host.meta(existing), ...(body.reference ? await retainedReference(body.reference, deps) : {}) };
   const attached = body.reference ? await resolveReference(body.reference, deps?.cards, deps?.runtime?.options) : null;
-  if (body.reference && !host.routeFor("local")) throw new AskRefused("local-unavailable", body.reference.card, body.reference.evidence);
+  if ((body.reference || body.localOnly) && !host.routeFor("local")) throw new AskRefused("local-unavailable", body.reference?.card, body.reference?.evidence ?? []);
   const policy = body.localOnly ? "local" : body.area ? effectivePolicy([body.area], deps?.runtime?.options?.areas ?? []).policy : "cloud";
   const origin = { kind: "web" as const, ref: attached ? `desk-card:${attached.card.key}` : "desk-ask" };
   const conversation = await startCreate(host, { title: clip(body.text), links: [], origin, policy }, principal, { key });
