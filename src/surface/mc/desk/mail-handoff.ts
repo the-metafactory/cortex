@@ -276,8 +276,7 @@ const MAX_ERROR = 300;
 const NO_REASON = "No reason was given.";
 const PROBE_EVERY_MS = 5 * 60_000;
 
-/** Asks the hand-off's local lane for one trivial answer; true when it answers. The same lane, never another engine. */
-export type HandoffProbe = () => Promise<boolean>;
+type HandoffProbe = () => Promise<boolean>;
 
 /**
  * Works open hand-offs one at a time, oldest first. A failure keeps the hand-off with its reason for Retry; nothing is lost.
