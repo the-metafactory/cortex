@@ -9,7 +9,7 @@ export interface DeskSelection {
   needsYou: DeskItem[];
   rest: DeskItem[];
   groups: DeskFoldedGroup[];
-  day: { needsYou: DeskItem[]; rest: DeskItem[] };
+  day: Omit<DeskSelection, "day">;
 }
 
 function cut(open: DeskItem[], topN: number): { needsYou: DeskItem[]; rest: DeskItem[] } {
@@ -22,8 +22,8 @@ function cut(open: DeskItem[], topN: number): { needsYou: DeskItem[]; rest: Desk
 export function selectItems(view: DeskView, area: string, snoozed: ReadonlySet<string>): DeskSelection {
   const open = view.items.filter((i) => !snoozed.has(i.key) && (area === ALL_AREAS || i.area === area));
   const whole = cut(open, view.topN);
-  const day = cut(open.filter((i) => deskLane(i) === "personal"), view.topN);
-  return { ...whole, groups: fold(whole.rest), day };
+  const personal = cut(open.filter((i) => deskLane(i) === "personal"), view.topN);
+  return { ...whole, groups: fold(whole.rest), day: { ...personal, groups: fold(personal.rest) } };
 }
 
 export function openGroup(selection: DeskSelection, kind: DeskItemKind): { label: string; items: DeskItem[] } {
@@ -45,7 +45,7 @@ export function partOfDay(now: number): string {
 const count = (n: number, one: string, many: string): string => `${n === 0 ? "No" : n} ${n === 1 ? one : many}`;
 
 function reactiveBriefing(view: DeskView, whole: DeskSelection, areaLabel: string | null): { greeting: string; lines: string[] } {
-  const selection = { ...whole, ...whole.day };
+  const selection = whole.day;
   const greeting = `${partOfDay(view.generatedAt)}${view.displayName ? `, ${view.displayName}` : ""}.`;
   const lines: string[] = [];
   const scope = areaLabel ? ` in ${areaLabel}` : "";

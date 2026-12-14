@@ -116,14 +116,13 @@ describe("the Desk", () => {
 
   it("serves development cards in their own lane and keeps them out of the personal briefing", async () => {
     seed({ subject_key: "state:check:default:G1.sensor", vocab: "check", ref: "G1.sensor", goal_id: "G1", value: "regressed", healthy: 0 });
-    seed({ subject_key: "state:escalation:default:example/app#12", vocab: "escalation", ref: "example/app#12", value: "overdue", healthy: 0 });
-    const view = await compose();
+    seed({ subject_key: "state:escalation:default:other/repo#4", vocab: "escalation", ref: "other/repo#4", value: "needs-principal", healthy: 0 });
+    const base = rangerState();
+    const view = await compose({ ...base, needsYou: [...base.needsYou, { key: "example/app#2", repo: "example/app", nodeId: "13", title: "Update the changelog", status: "parked", reason: { class: "blocked" } }] });
     const lanes = new Map(view.items.map((i) => [i.kind, i.lane]));
     expect(lanes.get("sensor")).toBe("personal");
-    for (const kind of ["agent-failed", "decision", "grilling", "escalation"] as const) {
-      if (lanes.has(kind)) expect(lanes.get(kind)).toBe("development");
-    }
-    expect(view.items.filter((i) => i.lane === "development").map((i) => i.kind).sort()).toEqual(["agent-failed", "decision", "grilling"]);
+    for (const kind of ["agent-failed", "agent-blocked", "decision", "grilling", "escalation"] as const) expect(lanes.get(kind)).toBe("development");
+    expect(view.items.filter((i) => i.lane === "development").map((i) => i.kind).sort()).toEqual(["agent-blocked", "agent-failed", "decision", "escalation", "grilling"]);
     expect(view.items.every((i) => i.lane !== undefined)).toBe(true);
 
     const everything = selectItems({ ...view, topN: 10 }, "all", new Set());
