@@ -80,6 +80,7 @@ import { studioBriefing } from "./studio/overseer";
 import { routeOf, sourceBoundary } from "./source-boundary";
 import { AUTO_LINK_GRANT, autoLinkMeeting } from "./mail-auto-link";
 import type { ToolProject } from "../../../common/types/desk-conversations";
+import { withAskReference } from "./ask-reference";
 import { mentionRepositories, withMentions } from "./mentions";
 
 export interface AdapterCapabilityRequest {
@@ -494,7 +495,7 @@ export async function composeDesk(
   const digestFlags = readDigestFlags(db, digests.map((g) => g.id));
   const moved = movedKeys(db);
   const repositories = mentionRepositories(desk.areas, desk.conversationProjects ?? [], rangerResult?.state ?? null);
-  const dayItems = items.filter(i => !moved.has(sourceIdentity(i))).map(i => withMentions({ ...i, todoFingerprint: sourceIdentity(i) }, repositories));
+  const dayItems = items.filter(i => !moved.has(sourceIdentity(i))).map(i => withAskReference(withMentions({ ...i, todoFingerprint: sourceIdentity(i) }, repositories)));
   const heldMail = roundMail.filter((m) => held.has(m.id));
   const heldInterrupting = heldMail.length > 0
     ? markInterrupts(mailItems({ ...mailItemOptions(heldMail), invitations: new Map() }), rules, readDeliveries(db), now, { switches: interruptSwitches, vips: vipSet, today: todayCalendar, feedback: readFeedback(db, now) })

@@ -1,4 +1,4 @@
-import type { OutcomeRequest, OutcomeWorkspace, PortfolioPlanRequest, PortfolioPlanResponse, PortfolioDiscoveryRequest, PortfolioDiscoveryResponse, WallApproval, WallAudience, StrategicEdit, StrategicResult, WallCatalog, WallCatalogEdit, WallCommand, WallDisplays, WallSelection, WallSignal, WallSnapshot, WallLayoutRequest, WallLayoutResponse, ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
+import type { OutcomeRequest, OutcomeWorkspace, PortfolioPlanRequest, PortfolioPlanResponse, PortfolioDiscoveryRequest, PortfolioDiscoveryResponse, WallApproval, WallAudience, StrategicEdit, StrategicResult, WallCatalog, WallCatalogEdit, WallCommand, WallDisplays, WallSelection, WallSignal, WallSnapshot, WallLayoutRequest, WallLayoutResponse, AskReferenceView, AskRefusal, ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
 
 declare const BODY: unique symbol;
 
@@ -65,6 +65,10 @@ export interface ConversationWrittenResponse {
   conversation: ConversationMeta;
 }
 
+export interface ConversationAskResponse extends ConversationWrittenResponse {
+  reference?: AskReferenceView;
+}
+
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
 export interface DeskApiRouteTypes {
   "GET /api/desk/portfolio/outcomes": { response: OutcomeWorkspace };
@@ -93,7 +97,7 @@ export interface DeskApiRouteTypes {
   "GET /api/desk/studio/{thread}/draft/snapshots/{snapshot}": { response: DeskStudioDraftSnapshotResponse };
   "PUT /api/desk/studio/{thread}/draft": { request: DeskStudioDraftWrite; response: DeskStudioDraftResponse };
   "GET /api/desk/my-day": { response: MyDayResponse };
-  "POST /api/conversations/asks": { request: ConversationAskStart; response: ConversationWrittenResponse };
+  "POST /api/conversations/asks": { request: ConversationAskStart; response: ConversationAskResponse | AskRefusal };
   "GET /api/conversations/{id}": { response: ConversationDetail & { ok: true; discord: ConversationDiscord } };
   "GET /api/conversations/{id}/entries": { response: ConversationEntriesResponse };
   "POST /api/conversations/{id}/inputs": { request: ConversationInputRequest; response: ConversationInputResponse };

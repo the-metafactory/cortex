@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.16.0";
+export declare const DESK_API_VERSION = "2.17.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -1628,6 +1628,53 @@ export type DeskPhrase = {
 } | {
 	code: "brief.synthesis-interrupted";
 } | CalendarGapReason | TaskRecommendationReason;
+declare const EVIDENCE_AVAILABILITIES: readonly [
+	"available",
+	"revoked",
+	"missing"
+];
+export type EvidenceAvailability = (typeof EVIDENCE_AVAILABILITIES)[number];
+declare const ASK_REFUSAL_REASONS: readonly [
+	"evidence-revoked",
+	"evidence-missing",
+	"local-unavailable"
+];
+export type AskRefusalReason = (typeof ASK_REFUSAL_REASONS)[number];
+/** The canonical conversation source of one Desk card. A client attaches it to a question as it is. */
+export interface DeskCardSource {
+	kind: "desk-card";
+	key: string;
+	title: string;
+}
+/** One piece of evidence behind a card's deadline. `id` is stable across reads; `availability` is as of the read that served the card. */
+export interface DeadlineEvidenceLink {
+	id: string;
+	kind: "mail" | "event" | "note";
+	title: string;
+	availability: EvidenceAvailability;
+	url?: string;
+	eventKey?: string;
+}
+/** What a client sends with a question: the card and the ids of the deadline evidence it attached. */
+export interface AskCardReference {
+	card: DeskCardSource;
+	evidence: string[];
+}
+/** What the response returns so a client can open each cited evidence and return to the card. */
+export interface AskReferenceView {
+	card: DeskCardSource;
+	evidence: DeadlineEvidenceLink[];
+}
+/** The body of a refused ask. Nothing reached a model, no conversation was started, and no cloud fallback was tried. */
+export interface AskRefusal {
+	ok: false;
+	error: string;
+	refusal: {
+		reason: AskRefusalReason;
+		card: DeskCardSource;
+		evidence: string[];
+	};
+}
 export interface RulingChoice {
 	label: string;
 	consequence: string;
@@ -1697,6 +1744,8 @@ export interface ConversationOffer {
 }
 export type ConversationAskStart = ConversationOffer["fields"] & {
 	startId: string;
+	reference?: AskCardReference;
+	localOnly?: true;
 };
 /** Added to the body of an ask that answered or failed through a routed parser. The English `error` of a failure stays through 1.x. */
 export interface DeskAskRouting {
@@ -2145,6 +2194,8 @@ export interface DeskItem {
 	outcome?: DeskOutcome;
 	dueAt?: string;
 	dueFrom?: DeadlineSource;
+	conversationSource?: DeskCardSource;
+	deadlineEvidence?: DeadlineEvidenceLink[];
 	sourceRevision?: string;
 	todoFingerprint?: string;
 	key: string;
@@ -3506,6 +3557,9 @@ export interface ConversationWrittenResponse {
 	ok: true;
 	conversation: ConversationMeta;
 }
+export interface ConversationAskResponse extends ConversationWrittenResponse {
+	reference?: AskReferenceView;
+}
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
 export interface DeskApiRouteTypes {
 	"GET /api/desk/portfolio/outcomes": {
@@ -3608,7 +3662,7 @@ export interface DeskApiRouteTypes {
 	};
 	"POST /api/conversations/asks": {
 		request: ConversationAskStart;
-		response: ConversationWrittenResponse;
+		response: ConversationAskResponse | AskRefusal;
 	};
 	"GET /api/conversations/{id}": {
 		response: ConversationDetail & {

@@ -9,6 +9,7 @@ export type { BalanceDestination, BalanceProjectMiss, BalanceProjectResolved, Ba
 export type { SnoozeResult, SnoozeTime, SnoozeTimes } from "./mail";
 export type { RoutineDisplayMode, RoutineDisplayChoice, RoutineDisplaySource, RoutineDisplayEntry, RoutineDisplayResult } from "./routines";
 export type { DeskAskRouting, ConversationAskStart } from "./ask";
+export type { EvidenceAvailability, AskRefusalReason, DeskCardSource, DeadlineEvidenceLink, AskCardReference, AskReferenceView, AskRefusal } from "./ask-reference";
 export type { UnavailableParser } from "./phrases";
 export type { ParserUnavailableCause } from "./parser-routing";
 export type { Policy, OwnerType, ObjectRef, OriginKind, Origin, ConversationState, ConversationMeta, SubmissionView, ConversationEntry, ConversationResponseUpdate, OperationState, OperationAuthority, OperationAuthorityConfirmation, OperationAuthorityGrant, OperationHistoryEntry, OperationRecord, CloudChoice, ModelChoices, SourceState, SourceView, ExchangeLine, LinkedView, OverviewRow, OverviewPage, ConversationDiscord, ConversationStudio, ConversationDetail, Organize } from "./conversations";

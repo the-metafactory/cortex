@@ -9,6 +9,7 @@ import type { DiscordConversations } from "../../../conversations/discord";
 import { ConversationError, type ConversationHost, type HostStatus } from "../../../conversations/host";
 import { AttachmentUploadSchema, CreateConversationSchema, DraftSchema, InputRequestSchema, ObjectRefSchema, OrganizeSchema, OverviewQuerySchema } from "../../../conversations/types";
 import { applyStudioOutcome, AskStartSchema, ImportSchema, startFromAsk, isImported, withStudio, importStudioSession, OutcomeSchema, sourceConversations, SourceQuerySchema, StartSchema, startFromSource, type StudioConversationDeps } from "./conversation-studio";
+import { AskRefused } from "../desk/ask-reference";
 import { checkRebindGuard, enforceMutationAuth, type MutationGuardContext } from "./mutation-guard";
 import { DEFAULT_LOCAL_PRINCIPAL } from "./networks-admission";
 
@@ -88,7 +89,7 @@ export async function handleConversations(req: Request, url: URL, guard: Mutatio
       if (req.method !== "POST") return notAllowed("POST");
       const parsed = AskStartSchema.safeParse(await body(req));
       if (!parsed.success) return fail(400, "The question is not valid.");
-      return answer("POST /api/conversations/asks")(201, { ok: true, conversation: await startFromAsk(host, studio?.runtime?.options?.areas ?? [], parsed.data, auth.principal) });
+      return answer("POST /api/conversations/asks")(201, { ok: true, ...await startFromAsk(host, studio, parsed.data, auth.principal) });
     }
     if (url.pathname === "/api/conversations/starts" || url.pathname === "/api/conversations/imports") {
       if (req.method !== "POST") return notAllowed("POST");
@@ -203,6 +204,7 @@ export async function handleConversations(req: Request, url: URL, guard: Mutatio
     const result = await host.submit(id, parsed.data);
     return answer("POST /api/conversations/{id}/inputs")(result.duplicate ? 200 : 202, { ok: true, ...result });
   } catch (error) {
+    if (error instanceof AskRefused) return reply(error.status, error.body());
     if (error instanceof ConversationError) return fail(error.status, error.message);
     console.error(`conversations: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
     return fail(500, "The conversation store failed this request. Nothing further was changed.");
