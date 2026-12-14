@@ -11,6 +11,7 @@ import { CLOSE_RETRY_MS, MAX_CLOSE_TRIES, taskCloser } from "../desk/mail-handof
 import { workMailNoLocalLane, handoffRoute, MailHandoffWorker, piHandoffOwner, piHandoffProbe, readHandoff, readHandoffAnswer, type HandoffJob, type HandoffOwner } from "../desk/mail-handoff";
 import { SourceCache, type SourceMail } from "../desk/sources/command";
 import { offersHandoff } from "../desk/rank";
+import { historyLookup } from "../desk/mail-history-lookup";
 import { HISTORY_NOTICE, STALE_TARGET } from "../desk/mail-reply-history";
 import type { DeskItem } from "../desk/types";
 import type { TurnRequest } from "../../../conversations/model";
@@ -702,8 +703,8 @@ describe("Ivy's result card", () => {
       await act({ action: "assistant.retry", key: "assistant:hand-req-0001" });
       await settle();
       expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", error: HISTORY_NOTICE.lookupFailed });
-      });
     });
+  });
 
   describe("when the local model answers again", () => {
     const UNANSWERED = `${PI_NO_ANSWER}: generation failed. No other engine is used.`;
@@ -712,7 +713,7 @@ describe("Ivy's result card", () => {
     let modelBack: boolean;
     let calls: number;
     const pass = async (minutes: number): Promise<void> => {
-      await runtime.mailHandoff!.kick(db, () => NOW + minutes * 60_000, { sources: options.sources, cache: runtime.sourceCache! });
+      await runtime.mailHandoff!.kick(db, () => NOW + minutes * 60_000, { sources: options.sources, cache: runtime.sourceCache!, lookup: historyLookup(options.mailActions, run) });
       await new Promise((resolve) => setTimeout(resolve, 0));
     };
 
@@ -771,6 +772,21 @@ describe("Ivy's result card", () => {
       const card = (await compose()).find((i) => i.key === "mail:w1");
       expect(card?.handoff?.state).toBe("failed");
       expect(card?.actions[0]).toMatchObject({ id: "assistant.retry" });
+    });
+
+    it("retries an original that has left the recent reading, verified by Message-ID", async () => {
+      options.mailActions = { draft: ["draft-cmd"], move: ["mail-move"], timeoutSeconds: 30 };
+      historyAnswer = { found: true, from: "ada@example.org", receivedAt: "2026-11-02T08:00:00.000Z" };
+      owner = () => Promise.reject(new Error(UNANSWERED));
+      await hand("mail:w1");
+      await pass(0);
+      items.work = [mail("w2")];
+      modelBack = true;
+      owner = answered;
+      await pass(10);
+      await pass(11);
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "ready", draft: "Yes.", error: null });
+      expect(writes("mail-move").length).toBeGreaterThan(0);
     });
 
     it("does not retry a failure that is not the model going silent", async () => {
