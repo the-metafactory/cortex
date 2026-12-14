@@ -532,6 +532,12 @@ export declare const MailLocateCommandResultSchema: z.ZodPipe<z.ZodTransform<unk
 }, z.core.$strip>>;
 export declare const MailHistoryCommandResultSchema: z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodObject<{
 	found: z.ZodBoolean;
+	place: z.ZodOptional<z.ZodEnum<{
+		archive: "archive";
+		junk: "junk";
+		trash: "trash";
+		inbox: "inbox";
+	}>>;
 	receivedAt: z.ZodOptional<z.ZodString>;
 	from: z.ZodOptional<z.ZodString>;
 	laterAt: z.ZodOptional<z.ZodString>;

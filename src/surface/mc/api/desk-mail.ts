@@ -26,7 +26,7 @@ import { STUDIO_REQUEST_ID } from "../desk/studio/writer";
 import { openHandoffFor, approveHandoff, discardHandoff, HAND_ACTION, handMailToAssistant, HANDOFF_KEY_PREFIX, HANDOFF_OPS, handoffIdOf, withCurrentActionId, isHandoffOp, MAX_INSTRUCTION, retryHandoff, type HandoffOp } from "../desk/mail-handoff";
 import { handoffSetupError } from "../desk/compose";
 import { assistantNameOf } from "../desk/assistant-name";
-import { historyLookup } from "../desk/mail-history-lookup";
+import { replySourcesFor } from "../desk/mail-history-lookup";
 import { wasSuperseded, refreshReplyHistory, replyHistory, isUnverified, HISTORY_NOTICE } from "../desk/mail-reply-history";
 import { closeHandoffTask } from "../desk/mail-handoff-close";
 import { cancelSnooze, hideMail, readingEvents, undoHide, snoozeMail } from "../desk/mail-snooze";
@@ -158,7 +158,7 @@ export async function handleDeskMail(req: Request, db: Database, runtime: DeskRu
     if (problem !== null || !worker || !runtime.options.mailHandoff) return fail(409, problem ?? `Handing mail to ${name} is not set up on this stack.`);
     const readings = runtime.sourceCache?.cached() ?? [];
     const suspicious = mailSuspicion(db, mail, runtime.options.mailIdentity).length > 0;
-    const sources = { sources: runtime.options.sources, cache: runtime.sourceCache, lookup: historyLookup(runtime.options.mailActions, deps.run ?? spawnWithStdin) };
+    const sources = replySourcesFor(runtime.options, runtime.sourceCache, moveDeps.run);
     if (mail.account && !suspicious) {
       const history = await refreshReplyHistory(mail, sources, now);
       if (history !== "incomplete") return fail(409, HISTORY_NOTICE[history]);
@@ -185,7 +185,7 @@ export async function handleDeskMail(req: Request, db: Database, runtime: DeskRu
     if (handoff?.state === "ready") return fail(409, "Review the existing hand-off and its conversation history before saving a reply.");
     const verify = Boolean(handoff ?? runtime.options.mailHandoff);
     const history = verify
-      ? await refreshReplyHistory(mail, { sources: runtime.options.sources, cache: runtime.sourceCache, lookup: historyLookup(runtime.options.mailActions, moveDeps.run) }, now)
+      ? await refreshReplyHistory(mail, replySourcesFor(runtime.options, runtime.sourceCache, moveDeps.run), now)
       : replyHistory(runtime.sourceCache?.cached() ?? [])(mail);
     if (history === "superseded" || wasSuperseded(db, mail)) return fail(409, HISTORY_NOTICE.superseded);
     if (verify && isUnverified(history)) return fail(409, HISTORY_NOTICE[history]);
@@ -273,7 +273,7 @@ async function actOnHandoff(db: Database, runtime: DeskRuntime, body: HandoffBod
   const id = handoffIdOf(body.key);
   const name = assistantNameOf(runtime.options);
   if (!id) return { ok: false, status: 400, error: `A hand-off key starts with ${HANDOFF_KEY_PREFIX}.` };
-  const sources = { sources: runtime.options?.sources ?? [], cache: runtime.sourceCache, lookup: historyLookup(runtime.options?.mailActions, moveDeps.run) };
+  const sources = replySourcesFor({ sources: runtime.options?.sources ?? [], mailActions: runtime.options?.mailActions }, runtime.sourceCache, moveDeps.run);
   if (body.action === "assistant.retry") {
     const retried = retryHandoff(db, id, name);
     if (retried.ok) void runtime.mailHandoff?.kick(db, Date.now, sources);

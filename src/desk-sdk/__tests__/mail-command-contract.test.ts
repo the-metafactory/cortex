@@ -57,6 +57,8 @@ describe("desk-sdk mail command results", () => {
     const found = { found: true, from: "ada@example.org", receivedAt: "2026-11-10T08:00:00.000Z", laterAt: "2026-11-12T08:00:00.000Z" };
     expect(MailHistoryCommandResultSchema.parse(JSON.stringify(found))).toEqual(found);
     expect(MailHistoryCommandResultSchema.parse({ found: false })).toEqual({ found: false });
+    expect(MailHistoryCommandResultSchema.parse({ found: false, place: "trash" })).toEqual({ found: false, place: "trash" });
+    expect(MailHistoryCommandResultSchema.safeParse({ found: false, place: "desk" }).success).toBe(false);
     expect(MailHistoryCommandResultSchema.safeParse("not json").success).toBe(false);
     expect(MailHistoryCommandResultSchema.safeParse({ found: "yes" }).success).toBe(false);
   });

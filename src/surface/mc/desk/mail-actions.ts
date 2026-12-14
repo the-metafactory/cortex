@@ -23,6 +23,7 @@ export interface MailActionsConfig {
   move?: string[];
   trash?: string[];
   draft?: string[];
+  history?: string[];
   timeoutSeconds: number;
 }
 

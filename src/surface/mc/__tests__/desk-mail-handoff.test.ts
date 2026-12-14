@@ -693,6 +693,10 @@ describe("Ivy's result card", () => {
       await act({ action: "assistant.retry", key: "assistant:hand-req-0001" });
       await settle();
       expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", error: HISTORY_NOTICE.gone });
+      historyAnswer = { found: false, place: "trash" };
+      await act({ action: "assistant.retry", key: "assistant:hand-req-0001" });
+      await settle();
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", error: HISTORY_NOTICE.removed });
       historyAnswer = { found: "maybe" };
       await act({ action: "assistant.retry", key: "assistant:hand-req-0001" });
       await settle();
