@@ -1,7 +1,7 @@
 import { fold } from "./attention";
 import { FOLDED_LABELS } from "./wording";
 export { clock } from "./time";
-import type { DeskFoldedGroup, DeskItem, DeskItemKind, DeskView } from "./types";
+import { deskLane, type DeskFoldedGroup, type DeskItem, type DeskItemKind, type DeskView } from "./types";
 
 export const ALL_AREAS = "all";
 
@@ -38,7 +38,10 @@ export function partOfDay(now: number): string {
 
 const count = (n: number, one: string, many: string): string => `${n === 0 ? "No" : n} ${n === 1 ? one : many}`;
 
-function reactiveBriefing(view: DeskView, selection: DeskSelection, areaLabel: string | null): { greeting: string; lines: string[] } {
+const personal = (items: DeskItem[]): DeskItem[] => items.filter((item) => deskLane(item) === "personal");
+
+function reactiveBriefing(view: DeskView, whole: DeskSelection, areaLabel: string | null): { greeting: string; lines: string[] } {
+  const selection = { ...whole, needsYou: personal(whole.needsYou), rest: personal(whole.rest) };
   const greeting = `${partOfDay(view.generatedAt)}${view.displayName ? `, ${view.displayName}` : ""}.`;
   const lines: string[] = [];
   const scope = areaLabel ? ` in ${areaLabel}` : "";
@@ -101,12 +104,13 @@ const sentence = (s: string): string => {
 export function spokenBriefing(view: DeskView, selection: DeskSelection, areaLabel: string | null): string {
   const brief = reactiveBriefing(view, selection, areaLabel);
   const rest = brief.lines.slice(1);
-  const top = selection.needsYou.slice(0, SPOKEN_ITEMS);
+  const needsYou = personal(selection.needsYou);
+  const top = needsYou.slice(0, SPOKEN_ITEMS);
   const parts = [brief.greeting];
   if (top.length === 0) parts.push(...brief.lines.map(sentence));
   else {
     const scope = areaLabel ? ` in ${areaLabel}` : "";
-    parts.push(`${count(selection.needsYou.length, "thing needs", "things need")} you${scope}.`);
+    parts.push(`${count(needsYou.length, "thing needs", "things need")} you${scope}.`);
     top.forEach((item, i) => parts.push(`${ORDINAL[i] ?? "Next"}: ${sentence(lowerFirst(item.title))} ${sentence(item.why)}`.trim()));
     parts.push(...rest.map(sentence));
   }

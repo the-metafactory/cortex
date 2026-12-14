@@ -101,7 +101,7 @@ describe("Desk interruptions", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("does not push a blocked agent that is not due today; it stays for the briefing", async () => {
+  it("does not push a blocked agent that is not due today; it stays served in the development lane", async () => {
     const ranger: RangerState = {
       current: [],
       needsYou: [{ key: "k", repo: "example/app", nodeId: "12", title: "Fix the login timeout", status: "parked", reason: { class: "blocked" } }],
@@ -114,7 +114,8 @@ describe("Desk interruptions", () => {
     expect(transport.sent).toEqual([]);
     const blocked = view.items.find((i) => i.kind === "agent-blocked");
     expect(blocked?.interrupt).toBeUndefined();
-    expect(briefing(view, selectItems(view, "all", new Set()), null).lines.join(" ")).toContain(blocked?.title ?? "missing");
+    expect(blocked?.lane).toBe("development");
+    expect(briefing(view, selectItems(view, "all", new Set()), null).lines.join(" ")).not.toContain(blocked?.title ?? "missing");
   });
 
   it("shows the item as urgent and records the failed delivery when the transport fails, without retrying", async () => {

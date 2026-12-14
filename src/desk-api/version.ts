@@ -11,7 +11,7 @@ import { WAITING_OPS } from "../surface/mc/desk/mail-waiting-schema";
 import { BRIEF_SYNTHESIS_FAILED_REASONS, BRIEF_SYNTHESIS_STATES, BRIEF_SYNTHESIS_UNAVAILABLE_REASONS } from "../surface/mc/desk/meeting-brief-contract";
 import { DEFERRABLE_ITEM_KINDS } from "../surface/mc/desk/item-defer";
 import { DESK_PHRASE_CODES } from "../surface/mc/desk/phrases";
-import { DESK_ITEM_KINDS, DESK_OUTCOMES } from "../surface/mc/desk/types";
+import { DESK_ITEM_KINDS, DESK_LANES, DESK_OUTCOMES } from "../surface/mc/desk/types";
 import { MAIL_ROUND_ACTIONS, MAIL_ROUND_GROUP_KINDS, MAIL_ROUND_UNDO_OUTCOMES } from "../surface/mc/desk/mail-round";
 import { OUTLINE_REPEAT_FIELDS, OUTLINE_REPEAT_MODES, OUTLINE_REPEAT_UNITS, OUTLINE_TIME_FIELDS } from "../surface/mc/desk/balance-command";
 import { DESK_SEARCH_OPEN_ROUTES } from "./wire/search";
@@ -47,6 +47,7 @@ export function deskContract() {
       WAITING_OPS,
       DESK_ITEM_KINDS,
       DESK_OUTCOMES,
+      DESK_LANES,
       MAIL_ROUND_GROUP_KINDS,
       MAIL_ROUND_ACTIONS,
       MAIL_ROUND_UNDO_OUTCOMES,

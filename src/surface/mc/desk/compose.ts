@@ -53,7 +53,7 @@ import type { PiSettings } from "../../../conversations/pi";
 import { digestTopics, digestView, listMailGroups, readDigestFlags, type DigestConfig, type DigestFlagger } from "./mail-digest";
 import { MAIL_ROUND_INTERRUPT_REASONS, readMailRound } from "./mail-round";
 import { rangerItemKey, readRangerState, type RangerFetch, type RangerState } from "./sources/ranger";
-import type { DeskEvent, DeskGoal, DeskItem, DeskItemKind, DeskView, StudioOptions } from "./types";
+import { deskLane, type DeskEvent, type DeskGoal, type DeskItem, type DeskItemKind, type DeskView, type StudioOptions } from "./types";
 import { rangerActionsReady, withoutHandled, type HandledLedger, type RangerCli } from "./actions";
 import { escalationEntries, RULING_NO_MODEL, RULING_POLICY_REFUSED, splitExplanations, type EscalationRulings, type RulingExplainLoop, type RulingLedger } from "./ruling";
 import type { ParserPermissions } from "../../../common/types/desk-parser";
@@ -495,7 +495,7 @@ export async function composeDesk(
   const digestFlags = readDigestFlags(db, digests.map((g) => g.id));
   const moved = movedKeys(db);
   const repositories = mentionRepositories(desk.areas, desk.conversationProjects ?? [], rangerResult?.state ?? null);
-  const dayItems = items.filter(i => !moved.has(sourceIdentity(i))).map(i => withAskReference(withMentions({ ...i, todoFingerprint: sourceIdentity(i) }, repositories)));
+  const dayItems = items.filter(i => !moved.has(sourceIdentity(i))).map(i => withAskReference(withMentions({ ...i, lane: deskLane(i), todoFingerprint: sourceIdentity(i) }, repositories)));
   const heldMail = roundMail.filter((m) => held.has(m.id));
   const heldInterrupting = heldMail.length > 0
     ? markInterrupts(mailItems({ ...mailItemOptions(heldMail), invitations: new Map() }), rules, readDeliveries(db), now, { switches: interruptSwitches, vips: vipSet, today: todayCalendar, feedback: readFeedback(db, now) })

@@ -123,7 +123,7 @@ describe("POST /api/desk/voice/transcribe", () => {
 const NOW = new Date("2026-10-31T10:00:00").getTime();
 const item = (n: number, area: string): DeskItem => ({
   key: `k${n}`,
-  kind: "escalation",
+  kind: "goal",
   source: "vigil",
   area,
   urgency: "today",
