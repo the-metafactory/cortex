@@ -205,7 +205,7 @@ export async function handleDeskMail(req: Request, db: Database, runtime: DeskRu
   if (body.action === "unsubscribe.rule") return answer(archiveWhatArrives(db, mail, now));
   if (body.action === "unsubscribe") {
     const flagged = readClassifications(db, [mail.id]).get(mail.id)?.suspicious === true ? new Set([mail.id]) : undefined;
-    const ctx = offerContext(db, runtime.options.mailUnsubscribe, suspicionContext(db, runtime.options.mailOwnDomains, runtime.options.mailOwnNames), flagged);
+    const ctx = offerContext(db, runtime.options.mailUnsubscribe, suspicionContext(db, runtime.options.mailIdentity), flagged);
     return answer(await unsubscribeMail(mail, ctx, { db, ledger: runtime.ledger, now, ...(deps.post ? { post: deps.post } : {}) }));
   }
   return answer(await moveMail(mail, body.action === "move" ? body.target : "trash", moveDeps));
@@ -236,8 +236,8 @@ export function undoAttachDeps(db: Database, runtime: DeskRuntime, now: number):
   return { now, listed, undoCapture: (id) => undoStudioCapture({ options: studio, areas: desk.areas, assistantName: assistantNameOf(desk), requestId: `undo-${id}`, id, db, now: new Date(now) }) };
 }
 
-const mailSuspicion = (db: Database, mail: ListedMail, desk: Pick<DeskOptions, "mailOwnDomains" | "mailOwnNames"> | undefined): SuspicionReason[] =>
-  suspicionOf(mail, suspicionContext(db, desk?.mailOwnDomains, desk?.mailOwnNames), readClassifications(db, [mail.id]).get(mail.id)?.suspicious === true);
+const mailSuspicion = (db: Database, mail: ListedMail, desk: Pick<DeskOptions, "mailIdentity"> | undefined): SuspicionReason[] =>
+  suspicionOf(mail, suspicionContext(db, desk?.mailIdentity), readClassifications(db, [mail.id]).get(mail.id)?.suspicious === true);
 
 type InviteBody = Extract<z.infer<typeof MailRequestSchema>, { action: "invite.propose" | "invite.reply" }>;
 

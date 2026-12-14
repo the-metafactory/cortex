@@ -12,7 +12,7 @@ import type { DeskItem } from "./types";
 import { isVip, listVips } from "./vips";
 import { attachMail, endLink, linkByRun, linkTargetOf, offDeskIds, type LinkTarget } from "./links";
 import { readClassifications } from "./classify";
-import { isSuspicious, suspicionContext, type SuspicionContext } from "./mail-suspicion";
+import { isSuspicious, suspicionContext, type MailIdentity, type SuspicionContext } from "./mail-suspicion";
 
 export { DEFAULT_MAIL_RULES, MAIL_RULES_SQL, type MailRulesConfig, type RuleTarget } from "./mail-rules-schema";
 import type { MailRule, MailRuleView } from "../../../desk-api/wire/mail";
@@ -453,8 +453,7 @@ export interface RulePassDeps {
   run: WriterRunner;
   now: () => number;
   config: MailRulesConfig;
-  ownDomains?: readonly string[];
-  ownNames?: readonly string[];
+  identity?: MailIdentity;
   newId?: () => string;
   attach?: RuleAttach;
 }
@@ -548,7 +547,7 @@ export async function runMailRules(readings: readonly SourceReading[], deps: Rul
   if (!rulesRun(db)) return pass;
   const rules = listRules(db).filter((r) => r.on);
   if (rules.length === 0) return pass;
-  const suspicion = suspicionContext(db, deps.ownDomains, deps.ownNames);
+  const suspicion = suspicionContext(db, deps.identity);
   const listed = readings.filter((r) => r.error === null).flatMap((r) => r.mail.filter((m) => m.unread).map((m): ListedMail => ({ ...m, sourceId: r.id })));
   const ran = ranIds(db, listed.map((m) => m.id));
   const flagged = flaggedByClassifier(db, listed.map((m) => m.id));

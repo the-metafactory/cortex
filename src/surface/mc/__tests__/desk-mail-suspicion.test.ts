@@ -6,7 +6,7 @@ import { setGrant } from "../desk/autonomy";
 import { saveClassification, validateAnswer } from "../desk/classify";
 import { composeDesk, type DeskOptions, type DeskRuntime } from "../desk/compose";
 import { createRule, pendingRuleMail, ruleFor, runMailRules, listRules } from "../desk/mail-rules";
-import { orgDomain, suspicionContext, suspicionOf, type SuspectMail, type SuspicionContext } from "../desk/mail-suspicion";
+import { orgDomain, suspicionContext, suspicionLine, suspicionOf, type SuspectMail, type SuspicionContext } from "../desk/mail-suspicion";
 import { mailItems } from "../desk/rank";
 import { parseSourceOutput, SourceCache, type SourceMail, type SourceReading } from "../desk/sources/command";
 import { addVip } from "../desk/vips";
@@ -113,6 +113,14 @@ describe("the suspicion check", () => {
     expect(codes(mail({ from: from("me@own.example"), headers: { authResults: { spf: "pass", spfDomain: "own.example" } } }), own)).toEqual([]);
   });
 
+  it("does not count a bare DKIM pass without signer domains as an own-domain authentication", () => {
+    const own = ctx({ ownNames: new Set(["ada lovelace"]) });
+    const from = { name: "Ada Lovelace", address: "me@own.example" };
+    expect(codes(mail({ from, headers: { authResults: { spf: "none", dkim: "pass" } } }), own)).toEqual(["display-name"]);
+    expect(codes(mail({ from, headers: { authResults: { spf: "none", dkim: "pass", dmarc: "pass" } } }), own)).toEqual([]);
+    expect(codes(mail({ from, headers: { authResults: { spf: "pass", dkim: "pass", spfDomain: "own.example" } } }), own)).toEqual([]);
+  });
+
   it("still flags the principal's own name from a foreign domain, even when that mail authenticates", () => {
     const own = ctx({ ownNames: new Set(["ada lovelace"]) });
     expect(codes(mail({ from: { name: "Ada Lovelace", address: "me@bank.example" } }), own)).toEqual(["display-name"]);
@@ -133,22 +141,42 @@ describe("the suspicion check", () => {
     expect(codes(mail({ from: { name: "Ada Lovelace", address: "ada@corp-example.example" } }), own)).toEqual(["display-name"]);
   });
 
-  it("does not escalate a missing DKIM signature from a sender with earlier mail", () => {
+  it("softens a missing DKIM signature from a sender with earlier mail to an unverified-sender warning, never silence", () => {
     const m = mail({ headers: { authResults: { spf: "none", dkim: "none" } } });
-    expect(codes(m, ctx())).toEqual(["dkim"]);
-    expect(codes(m, ctx({ seenBefore: () => true }))).toEqual([]);
+    const unknown = suspicionOf(m, ctx());
+    expect(unknown.map((r) => r.unverified)).toEqual([undefined]);
+    expect(suspicionLine(unknown)).toStartWith("This may be phishing:");
+    const known = suspicionOf(m, ctx({ seenBefore: () => true }));
+    expect(known.map((r) => r.code)).toEqual(["dkim"]);
+    expect(known[0]?.unverified).toBe(true);
+    expect(suspicionLine(known)).toBe("This sender is unverified: It carries no DKIM signature from bank.example and nothing else vouches for the sender, though earlier mail came from this address.");
     expect(codes(m, ctx({ seenBefore: (address) => address === "other@bank.example" }))).toEqual(["dkim"]);
+  });
+
+  it("still warns about a forged From of a known sender with SPF none or softfail and no DMARC", () => {
+    const known = ctx({ seenBefore: () => true });
+    for (const spf of ["none", "softfail"] as const) {
+      const reasons = suspicionOf(mail({ headers: { authResults: { spf, dkim: "none" } } }), known);
+      expect(reasons.length).toBeGreaterThan(0);
+      expect(suspicionLine(reasons)).toMatch(/^This sender is unverified:/);
+    }
+  });
+
+  it("keeps the phishing wording when an unverified reason sits beside a stronger one", () => {
+    const reasons = suspicionOf(mail({ headers: { authResults: { spf: "none", dkim: "none" }, replyTo: "help@b4nk-help.example" } }), ctx({ seenBefore: () => true }));
+    expect(reasons.map((r) => r.code)).toEqual(["dkim", "reply-to"]);
+    expect(suspicionLine(reasons)).toStartWith("This may be phishing:");
   });
 
   it("keeps flagging failing authentication, and a signature by another domain, even from a sender with earlier mail", () => {
     const known = ctx({ seenBefore: () => true });
     expect(codes(mail({ headers: { authResults: { spf: "pass", dkim: "pass", dmarc: "fail", dkimDomains: ["bank.example"] } } }), known)).toEqual(["dmarc"]);
-    expect(codes(mail({ headers: { authResults: { spf: "fail", dkim: "none" } } }), known)).toEqual(["spf"]);
+    expect(codes(mail({ headers: { authResults: { spf: "fail", dkim: "none" } } }), known)).toEqual(["spf", "dkim"]);
     expect(codes(mail({ headers: { authResults: { spf: "none", dkim: "pass", dkimDomains: ["mailer.example"] } } }), known)).toEqual(["dkim"]);
   });
 
   it("builds own names and sender history from the config and the mail log", () => {
-    const c = suspicionContext(db, ["Own.Example"], ["Ada  Lovelace"]);
+    const c = suspicionContext(db, { ownDomains: ["Own.Example"], ownNames: ["Ada  Lovelace"] });
     expect(c.ownDomains).toEqual(["own.example"]);
     expect(c.ownNames?.has("ada lovelace")).toBe(true);
     const features = { messageId: "old@ci.example", account: "work", sourceId: "work-mail", sender: "ci@ci.example", senderDomain: "ci.example", listId: null, category: null, subject: "s", summary: null };
@@ -167,7 +195,7 @@ describe("the suspicion check", () => {
   it("builds its context from the VIP table and ignores short VIP names", () => {
     addVip(db, "ada@corp.example", "Ada Lovelace", NOW);
     addVip(db, "bo@corp.example", "Bo", NOW);
-    const c = suspicionContext(db, ["Own.Example"]);
+    const c = suspicionContext(db, { ownDomains: ["Own.Example"] });
     expect([...c.vipNames.values()]).toEqual(["Ada Lovelace"]);
     expect(c.ownDomains).toEqual(["own.example"]);
   });
@@ -224,7 +252,7 @@ describe("a suspicious mail on the Desk", () => {
     expect(created.ok).toBe(true);
     setGrant(db, "mail.rules", true, NOW);
     const rules = listRules(db);
-    const context = suspicionContext(db, []);
+    const context = suspicionContext(db);
     expect(ruleFor(rules, phish, context)).toBeUndefined();
     expect(ruleFor(rules, mail({ id: "ok@bank.example" }), context)?.id).toBe("rule-bank");
     const flaggedByModel = mail({ id: "model@bank.example" });

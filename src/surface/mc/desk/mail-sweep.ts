@@ -5,7 +5,7 @@ import { logMailDecision, mailFeatures, type MailFeatures } from "./mail-log";
 import { movedTarget, moveMail, refuse, undoMove, type MoveDeps, type MoveTarget } from "./mail-move";
 import { digestedIds, pendingRuleMail } from "./mail-rules";
 import { DEFAULT_SIMILARITY, groupBySimilarity, loggedAction, mailText, precedentLine, readVectors, textHash, vectorModel, type EmbedderConfig } from "./mail-similar";
-import { suspicionContext, suspicionOf, type SuspicionContext } from "./mail-suspicion";
+import { suspicionContext, suspicionOf, type MailIdentity, type SuspicionContext } from "./mail-suspicion";
 import type { SourceReading } from "./sources/command";
 import { SWEEP_WORDS } from "./mail-sweep-schema";
 import { DAY_MS } from "./time";
@@ -149,23 +149,20 @@ export const bundledKeys = (groups: readonly SweepGroup[]): Set<string> =>
 
 export interface SweepContext {
   embedder?: EmbedderConfig;
-  ownDomains?: string[];
-  ownNames?: string[];
+  identity?: MailIdentity;
   handled?: { has(key: string): boolean };
   held?: ReadonlySet<string>;
 }
 
 export interface SweepOptions {
   mailEmbedder?: EmbedderConfig;
-  mailOwnDomains?: string[];
-  mailOwnNames?: string[];
+  mailIdentity?: MailIdentity;
 }
 
 export function sweepContext(desk: SweepOptions, handled?: SweepContext["handled"]): SweepContext {
   return {
     ...(desk.mailEmbedder ? { embedder: desk.mailEmbedder } : {}),
-    ...(desk.mailOwnDomains ? { ownDomains: desk.mailOwnDomains } : {}),
-    ...(desk.mailOwnNames ? { ownNames: desk.mailOwnNames } : {}),
+    ...(desk.mailIdentity ? { identity: desk.mailIdentity } : {}),
     ...(handled ? { handled } : {}),
   };
 }
@@ -191,7 +188,7 @@ export function listSweeps(db: Database, readings: readonly SourceReading[], ctx
   const ids = readings.flatMap((r) => r.mail.map((m) => m.id));
   const digested = digestedIds(db, ids);
   const mail = readings.flatMap((r) => r.mail.filter((m) => m.unread && !digested.has(m.id) && !ctx.held?.has(m.id) && (!ctx.handled || movedTarget(ctx.handled, m.id) === undefined)).map((m) => ({ ...m, area: r.area, sourceId: r.id })));
-  const suspicion = suspicionContext(db, ctx.ownDomains, ctx.ownNames);
+  const suspicion = suspicionContext(db, ctx.identity);
   return buildSweeps({
     now,
     mail,
