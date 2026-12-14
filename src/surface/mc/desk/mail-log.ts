@@ -95,12 +95,13 @@ export function mailFeatures(db: Database, mail: SourceMail & { sourceId?: strin
   };
 }
 
-/** The newest decision on one message, or null. */
+/** Whether the log holds mail from this sender other than this message. */
 export function priorMailFrom(db: Database): (sender: string, messageId: string | undefined) => boolean {
   const query = db.query<{ found: number }, [string, string]>("SELECT 1 AS found FROM desk_mail_log WHERE sender = ?1 AND message_id <> ?2 LIMIT 1");
   return (sender, messageId) => query.get(sender, messageId ?? "") !== null;
 }
 
+/** The newest decision on one message, or null. */
 export function lastMailDecision(db: Database, messageId: string): MailLogEntry | null {
   const row = db.query<Row, [string]>(`SELECT ${COLUMNS} FROM desk_mail_log WHERE message_id = ? AND action <> 'opened' ORDER BY created_at DESC, id DESC LIMIT 1`).get(messageId);
   return row ? entry(row) : null;
