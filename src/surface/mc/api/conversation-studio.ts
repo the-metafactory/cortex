@@ -14,7 +14,8 @@ import { SessionEndSchema, StudioSessionSchema, type SessionEnd, type StudioSess
 import { buildStudioView, effectivePolicy } from "../desk/studio/view";
 import { runStudioTransaction } from "../desk/studio/writer";
 import { assistantNameOf } from "../desk/assistant-name";
-import type { ConversationAskStart } from "../../../desk-api";
+import type { AskReferenceView, ConversationAskStart } from "../../../desk-api";
+import { AskCardReferenceSchema, AskRefused, referenceContext, resolveReference, type AskCards } from "../desk/ask-reference";
 import type { Expect, SameShape } from "../../../common/types/same-shape";
 
 export interface StudioConversationDeps {
@@ -22,11 +23,13 @@ export interface StudioConversationDeps {
   runtime: DeskRuntime | undefined;
   now?: () => Date;
   git?: GitRunner;
+  cards?: AskCards;
 }
 
 export const StartSchema = z.object({ startId: z.uuid(), source: ObjectRefSchema }).strict();
 export const ImportSchema = z.object({ sessionId: z.uuid() }).strict();
-export const AskStartSchema = FIELD_SCHEMAS.conversation.extend({ startId: z.uuid() }).strict();
+export const AskStartSchema = FIELD_SCHEMAS.conversation.extend({ startId: z.uuid(), reference: AskCardReferenceSchema.optional(), localOnly: z.literal(true).optional() }).strict()
+  .refine(ask => ask.reference === undefined || ask.localOnly === true, "A card reference is processed locally only.");
 type _WireAskStart = Expect<SameShape<z.infer<typeof AskStartSchema>, ConversationAskStart>>;
 export const OutcomeSchema = z.union([
   z.object({ proposalId: z.uuid(), outcome: SessionEndSchema }).strict(),
@@ -130,11 +133,28 @@ export async function startFromSource(host: ConversationHost, deps: StudioConver
   return startCreate(host, { title: studioTitle(Boolean(note), original), links: [source], origin: { kind: "studio", ref: slug }, policy: thread.policy }, principal, { key, scope, titleFromSource: true });
 }
 
-export async function startFromAsk(host: ConversationHost, areas: DeskOptions["areas"], body: z.infer<typeof AskStartSchema>, principal: string): Promise<ConversationMeta> {
-  const policy = body.area ? effectivePolicy([body.area], areas).policy : "cloud";
-  const conversation = await startCreate(host, { title: clip(body.text), links: [], origin: { kind: "web", ref: "desk-ask" }, policy }, principal, { key: `desk-ask:${body.startId}` });
-  await host.submit(conversation.id, { inputId: `desk-ask:${body.startId}`, transport: "web", text: body.text, mode: "queue" });
-  return host.meta(conversation.id);
+async function retainedReference(reference: NonNullable<z.infer<typeof AskStartSchema>["reference"]>, deps: StudioConversationDeps | undefined): Promise<{ reference?: AskReferenceView }> {
+  try { return { reference: (await resolveReference(reference, deps?.cards, deps?.runtime?.options)).view }; }
+  catch (error) {
+    if (error instanceof AskRefused) return {};
+    throw error;
+  }
+}
+
+interface AskStarted { conversation: ConversationMeta; reference?: AskReferenceView }
+
+export async function startFromAsk(host: ConversationHost, deps: StudioConversationDeps | undefined, body: z.infer<typeof AskStartSchema>, principal: string): Promise<AskStarted> {
+  const key = `desk-ask:${body.startId}`;
+  const existing = (await host.keyed("desk-ask:")).get(body.startId);
+  if (existing) return { conversation: await host.meta(existing), ...(body.reference ? await retainedReference(body.reference, deps) : {}) };
+  const attached = body.reference ? await resolveReference(body.reference, deps?.cards, deps?.runtime?.options) : null;
+  if ((body.reference || body.localOnly) && !host.routeFor("local")) throw new AskRefused("local-unavailable", body.reference?.card, body.reference?.evidence ?? []);
+  const policy = body.localOnly ? "local" : body.area ? effectivePolicy([body.area], deps?.runtime?.options?.areas ?? []).policy : "cloud";
+  const origin = { kind: "web" as const, ref: attached ? `desk-card:${attached.card.key}` : "desk-ask" };
+  const conversation = await startCreate(host, { title: clip(body.text), links: [], origin, policy }, principal, { key });
+  const text = attached ? `${body.text}\n\n${referenceContext(attached.card, attached.view)}` : body.text;
+  await host.submit(conversation.id, { inputId: key, transport: "web", text, mode: "queue" });
+  return { conversation: await host.meta(conversation.id), ...(attached ? { reference: attached.view } : {}) };
 }
 
 export async function importStudioSession(host: ConversationHost, deps: StudioConversationDeps, sessionId: string, principal: string): Promise<ConversationMeta> {

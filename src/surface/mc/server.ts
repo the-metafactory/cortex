@@ -709,7 +709,7 @@ async function handleApi(
   const { conversations, connectionSetup, adapterAssets, graphScope, graphSurfaces, balanceSurfaces, flowSurfaces, vigil } = views;
   const { pathname } = url;
   if (pathname === DESK_DRAFTS_PATH || pathname.startsWith(`${DESK_DRAFTS_PATH}/`)) return handleDeskDrafts(req, url, guard, views.drafts);
-  if (pathname === "/api/conversations" || pathname.startsWith("/api/conversations/")) return handleConversations(req, url, guard, conversations, { db, runtime: desk });
+  if (pathname === "/api/conversations" || pathname.startsWith("/api/conversations/")) return handleConversations(req, url, guard, conversations, { db, runtime: desk, ...(desk ? { cards: async key => (await currentDayItems(db, desk, vigil)).find(item => item.key === key) } : {}) });
 
   if (pathname === DESK_PLACEMENT_PATH) return handleDeskPlacement(req, guard, views.placement);
   if (pathname === DESK_OUTCOMES_PATH) return handlePortfolioOutcomes(req, guard, db, desk?.options);

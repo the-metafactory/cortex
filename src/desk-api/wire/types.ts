@@ -1,6 +1,7 @@
 import type { INTERRUPT_REASON_CODES } from "../../desk-sdk/interrupt-reason";
 import type { DeskPhrase } from "./phrases";
 import type { MyDayView } from "./my-day";
+import type { DeadlineEvidenceLink, DeskCardSource } from "./ask-reference";
 import type { CalendarAvailability, DeskCalendar, EventAvailability } from "./calendar";
 import type { RulingExplanation } from "./ruling";
 import type { DeskVoice } from "./voice";
@@ -122,6 +123,8 @@ export interface DeskItem {
   outcome?: DeskOutcome;
   dueAt?: string;
   dueFrom?: DeadlineSource;
+  conversationSource?: DeskCardSource;
+  deadlineEvidence?: DeadlineEvidenceLink[];
   sourceRevision?: string;
   todoFingerprint?: string;
   key: string;

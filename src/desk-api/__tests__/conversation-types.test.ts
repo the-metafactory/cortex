@@ -9,8 +9,8 @@ import type { DeclaredReply } from "../route-types";
 type Body<K extends keyof Published.DeskApiRouteTypes> = Published.DeskApiRouteTypes[K]["response"];
 type Request<K extends keyof Published.DeskApiRouteTypes> = Published.DeskApiRouteTypes[K] extends { request: infer R } ? R : never;
 
-type _AsksRequest = Expect<SameShape<Request<"POST /api/conversations/asks">, { text: string; area?: string; startId: string }>>;
-type _Asks = Expect<SameShape<Body<"POST /api/conversations/asks">, { ok: true; conversation: Server.ConversationMeta }>>;
+type _AsksRequest = Expect<SameShape<Request<"POST /api/conversations/asks">, { text: string; area?: string; startId: string; reference?: Published.AskCardReference; localOnly?: true }>>;
+type _Asks = Expect<SameShape<Body<"POST /api/conversations/asks">, { ok: true; conversation: Server.ConversationMeta; reference?: Published.AskReferenceView } | Published.AskRefusal>>;
 type _Detail = Expect<SameShape<Body<"GET /api/conversations/{id}">, Server.ConversationDetail & { ok: true; discord: NonNullable<Server.ConversationDetail["discord"]> }>>;
 type _Entries = Expect<SameShape<Body<"GET /api/conversations/{id}/entries">, { ok: true; entries: Server.ConversationEntry[]; next?: string }>>;
 type _InputsRequest = Expect<SameShape<Request<"POST /api/conversations/{id}/inputs">, { inputId: string; text: string; mode: "queue" | "steer"; transport: "web" }>>;
