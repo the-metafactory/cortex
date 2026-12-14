@@ -11,6 +11,7 @@ import { CLOSE_RETRY_MS, MAX_CLOSE_TRIES, taskCloser } from "../desk/mail-handof
 import { workMailNoLocalLane, handoffRoute, MailHandoffWorker, piHandoffOwner, readHandoff, readHandoffAnswer, type HandoffJob, type HandoffOwner } from "../desk/mail-handoff";
 import { SourceCache, type SourceMail } from "../desk/sources/command";
 import { offersHandoff } from "../desk/rank";
+import { HISTORY_NOTICE, STALE_TARGET } from "../desk/mail-reply-history";
 import type { DeskItem } from "../desk/types";
 import type { TurnRequest } from "../../../conversations/model";
 import { piArguments, resolvePiSettings } from "../../../conversations/pi";
@@ -36,11 +37,13 @@ let jobs: HandoffJob[];
 let owner: HandoffOwner;
 let items: Record<string, unknown[]>;
 let closerFails: boolean;
+let historyAnswer: Record<string, unknown>;
 
 const run: WriterRunner = async (argv, stdin) => {
   commands.push({ argv, stdin: JSON.parse(stdin) as Record<string, unknown> });
   if (argv[0] === "task-writer") return { code: 0, stdout: JSON.stringify({ id: "owner/desk#9", url: "https://github.com/owner/desk/issues/9" }), stderr: "" };
   if (argv[0] === "task-closer") return closerFails ? { code: 1, stdout: "", stderr: "gh could not close owner/desk#9: HTTP 502" } : { code: 0, stdout: JSON.stringify({ id: "owner/desk#9", message: "Closed owner/desk#9 as done." }), stderr: "" };
+  if (argv[0] === "mail-move") return { code: 0, stdout: JSON.stringify(historyAnswer), stderr: "" };
   return { code: 0, stdout: "{}", stderr: "" };
 };
 const post = (body: unknown): Request => new Request("http://localhost/api/desk/mail", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -59,6 +62,7 @@ beforeEach(async () => {
   commands = [];
   jobs = [];
   closerFails = false;
+  historyAnswer = { found: false };
   owner = async (job) => { jobs.push(job); return { findings: ["Ada asked for a review by Friday.", "You have Friday afternoon free."], reply: "Dear Ada,\n\nI will send my notes on Friday.\n\nJens", model: "spark/longctx" }; };
   options = {
     enabled: true, displayName: "Ada", topN: 5, rangerUrl: "", areas: AREAS,
@@ -653,6 +657,47 @@ describe("Ivy's result card", () => {
     expect((await act({ action: "assistant.retry", key: "assistant:hand-req-0001" })).status).toBe(200);
     await settle();
     expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "ready", draft: "Yes.", error: null });
+  });
+
+  describe("a retry after the original left the recent reading", () => {
+    const FOUND = { found: true, from: "ada@example.org", receivedAt: "2026-11-02T08:00:00.000Z" };
+    beforeEach(async () => {
+      options.mailActions = { draft: ["draft-cmd"], move: ["mail-move"], timeoutSeconds: 30 };
+      owner = () => Promise.reject(new Error("Offline"));
+      await hand("mail:w1");
+      await settle();
+      items.work = [mail("w2")];
+      await compose();
+      owner = async () => ({ findings: ["Found it."], reply: "Yes.", model: "spark/longctx" });
+    });
+
+    it("looks the original up by Message-ID and works the hand-off", async () => {
+      historyAnswer = FOUND;
+      expect((await act({ action: "assistant.retry", key: "assistant:hand-req-0001" })).status).toBe(200);
+      await settle();
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "ready", draft: "Yes." });
+      const asked = writes("mail-move").map((c) => c.stdin);
+      expect(asked.length).toBeGreaterThan(0);
+      for (const request of asked) expect(request).toEqual({ action: "history", account: "work", messageId: "w1" });
+    });
+
+    it("stays failed with the later-reply notice when the lookup finds a later answer", async () => {
+      historyAnswer = { ...FOUND, laterAt: "2026-11-02T10:00:00.000Z" };
+      await act({ action: "assistant.retry", key: "assistant:hand-req-0001" });
+      await settle();
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", error: STALE_TARGET });
+    });
+
+    it("says which of gone and lookup-failed stopped it", async () => {
+      historyAnswer = { found: false };
+      await act({ action: "assistant.retry", key: "assistant:hand-req-0001" });
+      await settle();
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", error: HISTORY_NOTICE.gone });
+      historyAnswer = { found: "maybe" };
+      await act({ action: "assistant.retry", key: "assistant:hand-req-0001" });
+      await settle();
+      expect(readHandoff(db, "hand-req-0001")).toMatchObject({ state: "failed", error: HISTORY_NOTICE.lookupFailed });
+    });
   });
 
   it("a new hand-off of a mail closes its earlier failed one", async () => {

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   MailDraftCommandRequestSchema, MailDraftCommandResultSchema,
   MailInvitationReplyCommandRequestSchema, MailInvitationReplyCommandResultSchema,
+  MailHistoryCommandRequestSchema, MailHistoryCommandResultSchema,
   MailLocateCommandRequestSchema, MailLocateCommandResultSchema,
   MailMoveCommandRequestSchema, MailMoveCommandResultSchema,
   MailReportCommandRequestSchema, MailReportCommandResultSchema,
@@ -19,6 +20,7 @@ describe("desk-sdk mail command requests", () => {
       [MailRestoreCommandRequestSchema, { action: "restore", ...ref, from: "junk" }],
       [MailTrashCommandRequestSchema, { action: "trash", ...ref }],
       [MailLocateCommandRequestSchema, { action: "locate", ...ref }],
+      [MailHistoryCommandRequestSchema, { action: "history", ...ref }],
       [MailDraftCommandRequestSchema, { action: "draft", ...ref, to: "sender@example.org", subject: "Re: Hello", body: "A reply" }],
       [MailReportCommandRequestSchema, { action: "report", ...ref }],
       [MailReportCommandRequestSchema, { action: "report", ...ref, to: "report@example.org" }],
@@ -49,6 +51,14 @@ describe("desk-sdk mail command results", () => {
       expect(MailInvitationReplyCommandResultSchema.parse(stdout)).toEqual({ message: "" });
       expect(MailLocateCommandResultSchema.safeParse(stdout).success).toBe(false);
     }
+  });
+
+  test("history reads found with its times, gone, and refuses anything else", () => {
+    const found = { found: true, from: "ada@example.org", receivedAt: "2026-11-10T08:00:00.000Z", laterAt: "2026-11-12T08:00:00.000Z" };
+    expect(MailHistoryCommandResultSchema.parse(JSON.stringify(found))).toEqual(found);
+    expect(MailHistoryCommandResultSchema.parse({ found: false })).toEqual({ found: false });
+    expect(MailHistoryCommandResultSchema.safeParse("not json").success).toBe(false);
+    expect(MailHistoryCommandResultSchema.safeParse({ found: "yes" }).success).toBe(false);
   });
 
   test("locate accepts only the five known places and only literal true means unread", () => {
