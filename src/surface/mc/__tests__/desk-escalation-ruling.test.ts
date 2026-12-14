@@ -6,7 +6,7 @@ import { listVigilSubjects } from "../../../vigil/subjects-view";
 import { handleDeskRuling } from "../api/desk-ruling";
 import { HandledLedger, type RangerRunner } from "../desk/actions";
 import { composeCurrentDay, composeDesk, currentDayItems, type DeskOptions } from "../desk/compose";
-import { EscalationRulings, escalationEntries, RULING_STATUS_FRESH_MS, RULING_STATUS_RETRY_MS, explainRuling, RULING_BODY_UNREADABLE, RULING_MODEL_FAILED, RULING_NOT_GROUNDED, RULING_NO_MODEL, RULING_POLICY_REFUSED, RulingExplainLoop, RulingLedger } from "../desk/ruling";
+import { EscalationRulings, escalationEntries, RULING_STATUS_FRESH_MS, RULING_STATUS_RETRY_MS, explainRuling, RULING_BODY_UNREADABLE, RULING_MODEL_FAILED, RULING_NOT_GROUNDED, RULING_NO_MODEL, RULING_POLICY_DECLINE, RulingExplainLoop, RulingLedger } from "../desk/ruling";
 import type { WaitingTask } from "../desk/sources/waiting";
 import type { DeskView } from "../desk/types";
 import { initDatabase } from "../db/init";
@@ -88,9 +88,10 @@ describe("Vigil escalation explanations and answers", () => {
     for (const areas of [[], [{ id: "private", label: "Private", color: "gray", repos: ["example/app"], goals: [], policy: "local" as const }]]) {
       const view = await compose(async () => node(), loop, { ...DESK, areas, rulingExplainer: model });
       expect(view.items[0]?.explanation).toBeUndefined();
-      expect(view.items[0]?.detail.summary).not.toContain(RULING_POLICY_REFUSED);
-      expect(view.items[0]?.why).not.toContain(RULING_POLICY_REFUSED);
-      expect(explainerSources(view)).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_POLICY_REFUSED }]);
+      expect(view.items[0]?.explanationDeclined).toEqual({ reason: "source-policy", text: RULING_POLICY_DECLINE });
+      expect(view.items[0]?.detail.summary).toContain(RULING_POLICY_DECLINE);
+      expect(view.items[0]?.why).not.toContain(RULING_POLICY_DECLINE);
+      expect(explainerSources(view)).toEqual([]);
     }
     expect(reads).toBe(0);
     const allowed = { ...DESK, areas: [{ id: "public", label: "Public", color: "gray", repos: ["example/app"], goals: [], policy: "cloud" as const }], rulingExplainer: model };
@@ -195,6 +196,7 @@ describe("Vigil escalation explanations and answers", () => {
     const noModel = await compose(async () => node());
     expect(noModel.items[0]?.detail.summary).not.toContain(RULING_NO_MODEL);
     expect(noModel.items[0]?.why).not.toContain(RULING_NO_MODEL);
+    expect(noModel.items[0]?.explanationDeclined).toBeUndefined();
     expect(explainerSources(noModel)).toEqual([{ id: "ruling-explainer", ok: false, error: RULING_NO_MODEL }]);
     const loop = new RulingExplainLoop(async () => EXPLANATION, async () => null);
     await loop.warm(await entries());

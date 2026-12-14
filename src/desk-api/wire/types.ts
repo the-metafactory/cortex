@@ -3,7 +3,7 @@ import type { DeskPhrase } from "./phrases";
 import type { MyDayView } from "./my-day";
 import type { DeadlineEvidenceLink, DeskCardSource } from "./ask-reference";
 import type { CalendarAvailability, DeskCalendar, EventAvailability } from "./calendar";
-import type { RulingExplanation } from "./ruling";
+import type { RulingDecline, RulingExplanation } from "./ruling";
 import type { DeskVoice } from "./voice";
 import type { RoutineView } from "./routines";
 import type { ObjectReference } from "./object-reference";
@@ -165,6 +165,7 @@ export interface DeskItem {
   checking?: boolean;
   question?: { condition: string | null; reason: string };
   explanation?: RulingExplanation;
+  explanationDeclined?: RulingDecline;
   mailDecision?: MailDecisionSummary;
   yesFilter?: MailYesFilter;
   reply?: { to: string; subject: string };

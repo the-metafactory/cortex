@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.18.0";
+export declare const DESK_API_VERSION = "2.19.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -1680,6 +1680,10 @@ export interface RulingChoice {
 	consequence: string;
 	ruling: string;
 }
+export interface RulingDecline {
+	reason: "source-policy";
+	text: string;
+}
 export interface RulingExplanation {
 	sentence: string;
 	choices: RulingChoice[];
@@ -2233,6 +2237,7 @@ export interface DeskItem {
 		reason: string;
 	};
 	explanation?: RulingExplanation;
+	explanationDeclined?: RulingDecline;
 	mailDecision?: MailDecisionSummary;
 	yesFilter?: MailYesFilter;
 	reply?: {
