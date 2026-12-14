@@ -148,6 +148,7 @@ export interface DigestContext {
   config: DigestConfig;
   handled?: { has(key: string): boolean };
   ownDomains?: string[];
+  ownNames?: string[];
 }
 
 /** The digests over the sources' last reading. Mail already moved by the Desk or still moving is left out. */
@@ -161,7 +162,7 @@ export function listDigests(db: Database, readings: readonly SourceReading[], ct
     classified: readClassifications(db, ids),
     ruleHeld: digestedIds(db, ids),
     kept: readKept(db, ids),
-    suspicion: suspicionContext(db, ctx.ownDomains),
+    suspicion: suspicionContext(db, ctx.ownDomains, ctx.ownNames),
   });
 }
 
@@ -219,7 +220,7 @@ export type MailGroupOptions = SweepOptions & { mailDigest?: DigestConfig };
 export function listMailGroups(db: Database, listed: readonly SourceReading[], desk: MailGroupOptions, handled: { has(key: string): boolean } | undefined, now: number): MailGroups {
   const readings = withoutSnoozed(listed, offDeskIds(db));
   const digests = desk.mailDigest
-    ? listDigests(db, readings, { config: desk.mailDigest, ...(handled ? { handled } : {}), ...(desk.mailOwnDomains ? { ownDomains: desk.mailOwnDomains } : {}) }, now)
+    ? listDigests(db, readings, { config: desk.mailDigest, ...(handled ? { handled } : {}), ...(desk.mailOwnDomains ? { ownDomains: desk.mailOwnDomains } : {}), ...(desk.mailOwnNames ? { ownNames: desk.mailOwnNames } : {}) }, now)
     : { groups: [], held: new Set<string>(), kept: new Set<string>() };
   return { digests, sweeps: listSweeps(db, readings, { ...sweepContext(desk, handled), held: new Set([...digests.held, ...digests.kept]) }, now) };
 }

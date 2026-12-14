@@ -38,6 +38,7 @@ export interface MailJudgementStoreOptions {
   authorize(binding: MailConnectionBinding, request: DispatchRequest): Promise<boolean>;
   moves?: MailJudgementMoves;
   ownDomains?: readonly string[];
+  ownNames?: readonly string[];
   now?: () => number;
 }
 
@@ -197,7 +198,7 @@ export class MailJudgementStore {
         })();
         message = `${entry} is unimportant.`;
       } else if (input.action === "not-phishing") {
-        const reasons = suspicionOf(mail, suspicionContext(this.db, this.options.ownDomains), readClassifications(this.db, [id]).get(id)?.suspicious);
+        const reasons = suspicionOf(mail, suspicionContext(this.db, this.options.ownDomains, this.options.ownNames), readClassifications(this.db, [id]).get(id)?.suspicious);
         const result = dismissSuspicion(this.db, mail, reasons, now);
         if (!result.ok) return refuse("judgement_conflict", result.error);
         if (result.undo) undo = { kind: "trust", dismissal: result.undo };

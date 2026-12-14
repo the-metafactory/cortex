@@ -150,6 +150,7 @@ export const bundledKeys = (groups: readonly SweepGroup[]): Set<string> =>
 export interface SweepContext {
   embedder?: EmbedderConfig;
   ownDomains?: string[];
+  ownNames?: string[];
   handled?: { has(key: string): boolean };
   held?: ReadonlySet<string>;
 }
@@ -157,12 +158,14 @@ export interface SweepContext {
 export interface SweepOptions {
   mailEmbedder?: EmbedderConfig;
   mailOwnDomains?: string[];
+  mailOwnNames?: string[];
 }
 
 export function sweepContext(desk: SweepOptions, handled?: SweepContext["handled"]): SweepContext {
   return {
     ...(desk.mailEmbedder ? { embedder: desk.mailEmbedder } : {}),
     ...(desk.mailOwnDomains ? { ownDomains: desk.mailOwnDomains } : {}),
+    ...(desk.mailOwnNames ? { ownNames: desk.mailOwnNames } : {}),
     ...(handled ? { handled } : {}),
   };
 }
@@ -188,7 +191,7 @@ export function listSweeps(db: Database, readings: readonly SourceReading[], ctx
   const ids = readings.flatMap((r) => r.mail.map((m) => m.id));
   const digested = digestedIds(db, ids);
   const mail = readings.flatMap((r) => r.mail.filter((m) => m.unread && !digested.has(m.id) && !ctx.held?.has(m.id) && (!ctx.handled || movedTarget(ctx.handled, m.id) === undefined)).map((m) => ({ ...m, area: r.area, sourceId: r.id })));
-  const suspicion = suspicionContext(db, ctx.ownDomains);
+  const suspicion = suspicionContext(db, ctx.ownDomains, ctx.ownNames);
   return buildSweeps({
     now,
     mail,

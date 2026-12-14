@@ -8,7 +8,7 @@ import { calendarAvailability } from "../desk/calendar-availability";
 import { listCalendars } from "../desk/calendars";
 import { readClassifications } from "../desk/classify";
 import type { Database } from "bun:sqlite";
-import type { DeskRuntime } from "../desk/compose";
+import type { DeskOptions, DeskRuntime } from "../desk/compose";
 import { spawnWithStdin, type WriterRunner } from "../desk/create";
 import { correctMail, draftReply, MAIL_CORRECTIONS, markUnimportant, reportMail, resolveListedMail, type ListedMail } from "../desk/mail-actions";
 import { logMailDecision, mailFeatures, recordMailOpened } from "../desk/mail-log";
@@ -143,7 +143,7 @@ export async function handleDeskMail(req: Request, db: Database, runtime: DeskRu
     const recorded = recordMailOpened(db, mail, now);
     return Response.json({ ok: true, recorded, messagePhrase: { code: "mail.opened", params: { recorded } } }, { headers: noStore });
   }
-  if (body.action === "not-phishing") return answer(dismissSuspicion(db, mail, mailSuspicion(db, mail, runtime.options.mailOwnDomains), now, deps.newId));
+  if (body.action === "not-phishing") return answer(dismissSuspicion(db, mail, mailSuspicion(db, mail, runtime.options), now, deps.newId));
   if (body.action === "snooze") return answer(snoozeMail(db, mail, body.until, { now, readings: runtime.sourceCache?.cached() ?? [] }));
   if (body.action === "hide") return answer(hideMail(db, mail, now));
   if (body.action === "attach") return answer(await attachToTarget(db, runtime, mail, body, now, deps.newId ?? (() => crypto.randomUUID())));
@@ -156,7 +156,7 @@ export async function handleDeskMail(req: Request, db: Database, runtime: DeskRu
     const problem = handoffSetupError(runtime.options, worker, contentFrom(localSources, [mail.sourceId]).local, name);
     if (problem !== null || !worker || !runtime.options.mailHandoff) return fail(409, problem ?? `Handing mail to ${name} is not set up on this stack.`);
     const readings = runtime.sourceCache?.cached() ?? [];
-    const suspicious = mailSuspicion(db, mail, runtime.options.mailOwnDomains).length > 0;
+    const suspicious = mailSuspicion(db, mail, runtime.options).length > 0;
     const sources = { sources: runtime.options.sources, cache: runtime.sourceCache };
     if (mail.account && !suspicious) {
       const history = await refreshReplyHistory(mail, sources, now);
@@ -205,7 +205,7 @@ export async function handleDeskMail(req: Request, db: Database, runtime: DeskRu
   if (body.action === "unsubscribe.rule") return answer(archiveWhatArrives(db, mail, now));
   if (body.action === "unsubscribe") {
     const flagged = readClassifications(db, [mail.id]).get(mail.id)?.suspicious === true ? new Set([mail.id]) : undefined;
-    const ctx = offerContext(db, runtime.options.mailUnsubscribe, suspicionContext(db, runtime.options.mailOwnDomains), flagged);
+    const ctx = offerContext(db, runtime.options.mailUnsubscribe, suspicionContext(db, runtime.options.mailOwnDomains, runtime.options.mailOwnNames), flagged);
     return answer(await unsubscribeMail(mail, ctx, { db, ledger: runtime.ledger, now, ...(deps.post ? { post: deps.post } : {}) }));
   }
   return answer(await moveMail(mail, body.action === "move" ? body.target : "trash", moveDeps));
@@ -236,8 +236,8 @@ export function undoAttachDeps(db: Database, runtime: DeskRuntime, now: number):
   return { now, listed, undoCapture: (id) => undoStudioCapture({ options: studio, areas: desk.areas, assistantName: assistantNameOf(desk), requestId: `undo-${id}`, id, db, now: new Date(now) }) };
 }
 
-const mailSuspicion = (db: Database, mail: ListedMail, ownDomains: readonly string[] | undefined): SuspicionReason[] =>
-  suspicionOf(mail, suspicionContext(db, ownDomains), readClassifications(db, [mail.id]).get(mail.id)?.suspicious === true);
+const mailSuspicion = (db: Database, mail: ListedMail, desk: Pick<DeskOptions, "mailOwnDomains" | "mailOwnNames"> | undefined): SuspicionReason[] =>
+  suspicionOf(mail, suspicionContext(db, desk?.mailOwnDomains, desk?.mailOwnNames), readClassifications(db, [mail.id]).get(mail.id)?.suspicious === true);
 
 type InviteBody = Extract<z.infer<typeof MailRequestSchema>, { action: "invite.propose" | "invite.reply" }>;
 
@@ -246,7 +246,7 @@ async function answerInvitation(db: Database, runtime: DeskRuntime, mail: Listed
   const invitation = mail.invitation;
   if (!desk) return fail(409, "The Desk is turned off on this stack.");
   if (!invitation) return fail(409, "This mail carries no calendar invitation.");
-  const suspicious = mailSuspicion(db, mail, desk.mailOwnDomains).length > 0;
+  const suspicious = mailSuspicion(db, mail, desk).length > 0;
   if (body.action === "invite.propose") {
     if (suspicious) return fail(409, "This mail may be phishing, so the Desk does not answer its invitation.");
     const readings = runtime.sourceCache?.cached() ?? [];

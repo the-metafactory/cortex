@@ -173,6 +173,7 @@ export interface DeskOptions {
   mailHandoff?: { lanes: HandoffLanes; pi: PiSettings; senderNames?: Readonly<Record<string, string>> };
   dispatch?: DispatchOptions;
   mailOwnDomains?: string[];
+  mailOwnNames?: string[];
   mailLinks?: EvidenceLinks;
   voice?: VoiceOptions;
 }
@@ -305,7 +306,7 @@ export async function composeDesk(
   const mail = roundMail.filter((m) => !held.has(m.id));
   const vips = listVips(db);
   const vipSet = new Set(vips.map((v) => v.address));
-  const suspicion = suspicionContext(db, desk.mailOwnDomains);
+  const suspicion = suspicionContext(db, desk.mailOwnDomains, desk.mailOwnNames);
   const ruleBound = pendingRuleMail(db, mail, suspicion);
   const unimportant = listSenders(db, "unimportant").map((s) => s.address);
   const corrections = readCorrections(db);

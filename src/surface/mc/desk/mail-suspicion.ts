@@ -14,6 +14,8 @@ export interface SuspicionContext {
   vips: ReadonlySet<string>;
   vipNames: ReadonlyMap<string, string>;
   ownDomains: readonly string[];
+  ownNames?: ReadonlySet<string>;
+  seenBefore?: (address: string, messageId: string | undefined) => boolean;
   dismissed?: Dismissals;
 }
 
@@ -77,7 +79,7 @@ const textDomain = (text: string): string | null => {
   return host && HOST.test(host) && !/^\d+(\.\d+)+$/.test(host) ? host : null;
 };
 
-function authReasons(mail: SuspectMail): SuspicionReason[] {
+function authReasons(mail: SuspectMail, ctx: SuspicionContext): SuspicionReason[] {
   const auth = mail.headers?.authResults;
   if (!auth || (!auth.spf && !auth.dkim && !auth.dmarc && auth.dkimDomains === undefined)) return [];
   const from = domainOf(mail.from.address);
@@ -92,7 +94,8 @@ function authReasons(mail: SuspectMail): SuspicionReason[] {
   const signed = signers !== undefined ? signers.some((d) => sameOrg(d, from)) : auth.dkim === "pass";
   const spfAligned = auth.spf === "pass" && auth.spfDomain !== undefined && sameOrg(auth.spfDomain, from);
   const otherwiseAuthenticated = auth.dmarc === "pass" || spfAligned;
-  if (!signed && !otherwiseAuthenticated) {
+  const knownSender = !signers?.length && ctx.seenBefore?.(senderKey(mail.from.address), mail.id) === true;
+  if (!signed && !otherwiseAuthenticated && !knownSender) {
     out.push({ code: "dkim", text: signers?.length ? `It is not signed by ${from} (DKIM), only by ${signers.slice(0, 2).join(" and ")}, and nothing else vouches for the sender.` : `It carries no DKIM signature from ${from}, and nothing else vouches for the sender.` });
   }
   return out;
@@ -125,7 +128,7 @@ function displayNameReason(mail: SuspectMail, ctx: SuspicionContext): SuspicionR
   const named = textDomain(lower.replace(ADDRESS_IN_TEXT, " "));
   if (named && isOwn(named, ctx.ownDomains) && !isOwn(from, ctx.ownDomains)) return [{ code: "display-name", text: `The sender's name says ${named}, your own domain, but the mail comes from ${from}.` }];
   const vip = ctx.vipNames.get(nameKey(name));
-  if (vip && !isVip(ctx.vips, address)) return [{ code: "display-name", text: `The sender's name matches your VIP ${vip}, but ${address} is not on your VIP list.` }];
+  if (vip && !isVip(ctx.vips, address) && !ctx.ownNames?.has(nameKey(name))) return [{ code: "display-name", text: `The sender's name matches your VIP ${vip}, but ${address} is not on your VIP list.` }];
   return [];
 }
 
@@ -171,7 +174,7 @@ export function waivedSuspicion(mail: SuspectMail, ctx: SuspicionContext, classi
 
 function everyReason(mail: SuspectMail, ctx: SuspicionContext, classifierSuspicious: boolean): SuspicionReason[] {
   return [
-    ...authReasons(mail),
+    ...authReasons(mail, ctx),
     ...replyToReason(mail),
     ...displayNameReason(mail, ctx),
     ...linkReasons(mail),
@@ -183,15 +186,16 @@ export const isSuspicious = (mail: SuspectMail, ctx: SuspicionContext, classifie
 
 const MIN_VIP_NAME = 5;
 
-/** The VIP list and its names, from the Desk's VIP table, plus the stack's own domains. */
-export function suspicionContext(db: Database, ownDomains: readonly string[] = []): SuspicionContext {
+/** The VIP list and its names, from the Desk's VIP table, plus the stack's own domains and the principal's own sender names. */
+export function suspicionContext(db: Database, ownDomains: readonly string[] = [], ownNames: readonly string[] = []): SuspicionContext {
+  const priorMail = db.query<{ found: number }, [string, string]>("SELECT 1 AS found FROM desk_mail_log WHERE sender = ?1 AND message_id <> ?2 LIMIT 1");
   const vips = listVips(db);
   const vipNames = new Map<string, string>();
   for (const v of vips) {
     const key = v.label ? nameKey(v.label) : "";
     if (v.label && key.replace(/\s/g, "").length >= MIN_VIP_NAME) vipNames.set(key, v.label);
   }
-  return { vips: new Set(vips.map((v) => v.address)), vipNames, ownDomains: ownDomains.map((d) => d.toLowerCase()), dismissed: readDismissals(db) };
+  return { vips: new Set(vips.map((v) => v.address)), vipNames, ownDomains: ownDomains.map((d) => d.toLowerCase()), ownNames: new Set(ownNames.map(nameKey)), seenBefore: (address, messageId) => priorMail.get(address, messageId ?? "") !== null, dismissed: readDismissals(db) };
 }
 
 function readDismissals(db: Database): Dismissals {

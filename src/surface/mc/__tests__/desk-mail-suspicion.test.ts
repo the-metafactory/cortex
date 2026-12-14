@@ -10,6 +10,7 @@ import { orgDomain, suspicionContext, suspicionOf, type SuspectMail, type Suspic
 import { mailItems } from "../desk/rank";
 import { parseSourceOutput, SourceCache, type SourceMail, type SourceReading } from "../desk/sources/command";
 import { addVip } from "../desk/vips";
+import { logMailDecision } from "../desk/mail-log";
 import { McSchema } from "../../../common/types/config";
 import { initDatabase } from "../db/init";
 import { mailDesk, queue } from "./desk-mail-fixtures";
@@ -100,6 +101,44 @@ describe("the suspicion check", () => {
 
   it("adds the classifier's judgment", () => {
     expect(suspicionOf(mail(), ctx(), true)).toEqual([{ code: "classifier", text: "The mail classifier judged it to look like phishing." }]);
+  });
+
+  it("never reads the principal's own name as an impersonated VIP, from any address", () => {
+    const own = ctx({ ownNames: new Set(["ada lovelace"]) });
+    expect(codes(mail({ from: { name: "Ada Lovelace", address: "me@bank.example" } }), ctx())).toEqual(["display-name"]);
+    expect(codes(mail({ from: { name: "Ada Lovelace", address: "me@bank.example" } }), own)).toEqual([]);
+    expect(codes(mail({ from: { name: "Lovelace, Ada", address: "other@elsewhere.example" } }), own)).toEqual([]);
+  });
+
+  it("still flags a VIP's name that is not the principal's own, and a lookalike VIP address", () => {
+    const own = ctx({ ownNames: new Set(["grace hopper"]) });
+    expect(codes(mail({ from: { name: "Ada Lovelace", address: "ada@corp-example.example" } }), own)).toEqual(["display-name"]);
+  });
+
+  it("does not escalate a missing DKIM signature from a sender with earlier mail", () => {
+    const m = mail({ headers: { authResults: { spf: "none", dkim: "none" } } });
+    expect(codes(m, ctx())).toEqual(["dkim"]);
+    expect(codes(m, ctx({ seenBefore: () => true }))).toEqual([]);
+    expect(codes(m, ctx({ seenBefore: (address) => address === "other@bank.example" }))).toEqual(["dkim"]);
+  });
+
+  it("keeps flagging failing authentication, and a signature by another domain, even from a sender with earlier mail", () => {
+    const known = ctx({ seenBefore: () => true });
+    expect(codes(mail({ headers: { authResults: { spf: "pass", dkim: "pass", dmarc: "fail", dkimDomains: ["bank.example"] } } }), known)).toEqual(["dmarc"]);
+    expect(codes(mail({ headers: { authResults: { spf: "fail", dkim: "none" } } }), known)).toEqual(["spf"]);
+    expect(codes(mail({ headers: { authResults: { spf: "none", dkim: "pass", dkimDomains: ["mailer.example"] } } }), known)).toEqual(["dkim"]);
+  });
+
+  it("builds own names and sender history from the config and the mail log", () => {
+    const c = suspicionContext(db, ["Own.Example"], ["Ada  Lovelace"]);
+    expect(c.ownDomains).toEqual(["own.example"]);
+    expect(c.ownNames?.has("ada lovelace")).toBe(true);
+    const features = { messageId: "old@ci.example", account: "work", sourceId: "work-mail", sender: "ci@ci.example", senderDomain: "ci.example", listId: null, category: null, subject: "s", summary: null };
+    logMailDecision(db, features, "opened", "desk", NOW);
+    const known = suspicionContext(db);
+    expect(known.seenBefore?.("ci@ci.example", "new@ci.example")).toBe(true);
+    expect(known.seenBefore?.("ci@ci.example", "old@ci.example")).toBe(false);
+    expect(known.seenBefore?.("stranger@ci.example", "new@ci.example")).toBe(false);
   });
 
   it("finds the registrable domain of a host", () => {

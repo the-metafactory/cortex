@@ -454,6 +454,7 @@ export interface RulePassDeps {
   now: () => number;
   config: MailRulesConfig;
   ownDomains?: readonly string[];
+  ownNames?: readonly string[];
   newId?: () => string;
   attach?: RuleAttach;
 }
@@ -547,7 +548,7 @@ export async function runMailRules(readings: readonly SourceReading[], deps: Rul
   if (!rulesRun(db)) return pass;
   const rules = listRules(db).filter((r) => r.on);
   if (rules.length === 0) return pass;
-  const suspicion = suspicionContext(db, deps.ownDomains);
+  const suspicion = suspicionContext(db, deps.ownDomains, deps.ownNames);
   const listed = readings.filter((r) => r.error === null).flatMap((r) => r.mail.filter((m) => m.unread).map((m): ListedMail => ({ ...m, sourceId: r.id })));
   const ran = ranIds(db, listed.map((m) => m.id));
   const flagged = flaggedByClassifier(db, listed.map((m) => m.id));
