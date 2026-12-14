@@ -210,9 +210,11 @@ export async function refreshReplyHistory(target: ReplyTarget, context: ReplySou
   return judgeLookup(await context.lookup({ account: target.account, id: bareMessageId(target.id) }), target);
 }
 
+const RECEIVED_TOLERANCE_MS = 2 * 60_000;
+
 function judgeLookup(found: Awaited<ReturnType<HistoryLookup>>, target: ReplyTarget): ReplyHistory {
   if (found.kind === "gone") return "gone";
   if (found.kind === "failed") return "lookupFailed";
-  if (found.from.toLowerCase() !== target.from.address.toLowerCase() || Date.parse(found.receivedAt) !== Date.parse(target.receivedAt)) return "unknown";
+  if (found.from.toLowerCase() !== target.from.address.toLowerCase() || Math.abs(Date.parse(found.receivedAt) - Date.parse(target.receivedAt)) > RECEIVED_TOLERANCE_MS) return "unknown";
   return laterThan(found.laterAt ? Date.parse(found.laterAt) : undefined, target.receivedAt) ? "superseded" : "incomplete";
 }

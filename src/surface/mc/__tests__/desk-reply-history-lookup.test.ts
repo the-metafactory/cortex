@@ -40,6 +40,12 @@ describe("reply history for an original that left the recent reading", () => {
     expect((await history(found({ receivedAt: "2026-11-11T08:00:00.000Z" }))).result).toBe("unknown");
   });
 
+  it("accepts a receive time within two minutes, since the reading and the lookup may round or order it differently", async () => {
+    expect((await history(found({ receivedAt: "2026-11-10T08:01:59.000Z" }))).result).toBe("incomplete");
+    expect((await history(found({ receivedAt: "2026-11-10T07:58:30.000Z" }))).result).toBe("incomplete");
+    expect((await history(found({ receivedAt: "2026-11-10T08:02:01.000Z" }))).result).toBe("unknown");
+  });
+
   it("does not look up a message the reading lists, and stays unknown without a lookup", async () => {
     const listed = { ...target, id: "recent@example.org", from: { address: "bob@example.org" }, receivedAt: recent.receivedAt };
     const { result, asked } = await history(found(), listed);
