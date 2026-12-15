@@ -14,6 +14,7 @@ import { calendarsOnly, invitationDecisions, invitationView, withoutAnsweredRead
 import { withSyncedBalance } from "./studio-my-day";
 import { movedKeys, readMyDay, sourceIdentity } from "./my-day";
 import { calendarName, calendarSetting, discoverCalendars, type ReturnedCalendars } from "./calendars";
+import { invitationCalendars } from "./invitation-calendar";
 import { calendarAvailability } from "./calendar-availability";
 import type { Database } from "bun:sqlite";
 import type { GoalWordingResolver } from "../../../vigil/goal-wording";
@@ -418,8 +419,12 @@ export async function composeDesk(
   const checkReply = replyHistory(readings);
   const invited = mail.filter((m) => m.invitation);
   const answers = invitationDecisions(db, invited.map((m) => m.id));
-  const invitations = new Map(invited.flatMap((m): [string, InvitationView][] => {
-    const view = invitationView(m, calendarsOnly(availability, readings), desk.mailInvitations, answers.get(m.id));
+  const listedMail = withoutAnsweredRead(mail, answers);
+  const cards = listedMail.filter(m => m.invitation);
+  const routine = calendarsOnly(availability, readings);
+  const windows = await invitationCalendars(cards, { routine, cache, sources: desk.sources, readings, calendars: [...calendars.values()], now });
+  const invitations = new Map(cards.flatMap((m): [string, InvitationView][] => {
+    const view = invitationView(m, windows.get(m.id) ?? routine, desk.mailInvitations, answers.get(m.id));
     return view ? [[m.id, view]] : [];
   }));
   const studioSlugs = new Map([...myDay.studioTasks, ...myDay.studioProjects].map(link => [link.id, link.slug]));
@@ -453,7 +458,6 @@ export async function composeDesk(
   const interruptContext = { switches: interruptSwitches, vips: vipSet, today: todayCalendar, feedback: readFeedback(db, now) };
   const deferredIds = waitingMailIds(db);
   const deferredReadings = readings.flatMap((r) => r.mail.filter((m) => deferredIds.has(m.id)).map((m) => ({ ...m, area: r.area, sourceId: r.id })));
-  const listedMail = withoutAnsweredRead(mail, answers);
   const { rows: handoffRows, superseded } = checkedHandoffs(db, checkReply, [...listedMail, ...deferredReadings], Boolean(handing));
   const handoffOf = handoffsByMail(handoffRows);
   const withReplyStatus = (targets: typeof mail) => (item: DeskItem, index: number) => {

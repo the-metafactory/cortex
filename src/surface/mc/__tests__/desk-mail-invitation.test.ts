@@ -4,13 +4,15 @@ import { initDatabase } from "../db/init";
 import { handleDeskMail } from "../api/desk-mail";
 import { HandledLedger } from "../desk/actions";
 import type { CalendarAvailability, CalendarInterval } from "../desk/calendar-availability";
-import type { DeskOptions } from "../desk/compose";
+import { mailDesk } from "./desk-mail-fixtures";
+import { changeCalendar } from "../desk/calendars";
+import { composeDesk, type DeskOptions } from "../desk/compose";
 import type { WriterRunner } from "../desk/create";
 import type { ListedMail } from "../desk/mail-actions";
 import { calendarsOnly, freeSlots, invitationConflicts, invitationDecisions, invitationView, invitePayload, proposalBody, replyToInvitation, withoutAnsweredRead, type InvitationDecision, type InvitationsConfig, type InviteReplyDeps } from "../desk/mail-invitation";
 import { queryMailLog } from "../desk/mail-log";
 import { mailItems } from "../desk/rank";
-import { SourceCache, SourceMailSchema, type MailInvitation, type SourceReading } from "../desk/sources/command";
+import { SourceCache, spawnCommand, SourceMailSchema, type MailInvitation, type SourceReading } from "../desk/sources/command";
 import { startOfDay } from "../desk/time";
 
 const DAY = 86_400_000;
@@ -357,4 +359,136 @@ test("a failed refresh keeps the capabilities of the last good reading", async (
   const [reading] = cache.cached();
   expect(reading?.error).toBe("down");
   expect(reading?.capabilities).toEqual(["attention"]);
+});
+
+describe("invitation calendar window", () => {
+  const iso = (time: number) => new Date(time).toISOString();
+  const start = iso(NOW + 28 * DAY);
+  const end = iso(NOW + 28 * DAY + 3_600_000);
+  const request = { ...INVITATION, start, end };
+  const meeting = (title: string) => ({ id: title, calendarId: "a", calendar: "Primary", title, start, end, availability: { status: "busy", provenance: "fixture" } });
+  const routine = { from: iso(NOW), to: iso(NOW + 5 * DAY) };
+  const complete = { from: start, to: end, status: "complete", calendars: [{ id: "a", name: "Primary" }], provenance: "fixture" };
+  const report = (events: unknown[] = [], coverage = complete) => JSON.stringify({ capabilities: ["calendar"], calendarCoverage: coverage, events });
+  let db: ReturnType<typeof initDatabase>;
+  beforeEach(() => { db = initDatabase(":memory:"); });
+  afterEach(() => db.close());
+
+  function setup(target: (id: string) => string | Promise<string>, invitation = request, count = 2, routineRead: (id: string) => string = () => report([], { ...complete, ...routine })) {
+    const calls: unknown[] = [];
+    const sources = ["mail", "one", "two"].map(id => ({ id, command: [id], everySeconds: 60, timeoutSeconds: 30 }));
+    const items = Array.from({ length: count }, (_, i) => mail({ id: `message-${i}`, invitation: i < 2 ? invitation : { ...invitation, start: iso(Date.parse(start) + i * DAY), end: iso(Date.parse(end) + i * DAY) } }));
+    const sourceCache = new SourceCache(async ([id], _timeout, env) => {
+      if (env) {
+        calls.push([id, env.DESK_CALENDAR_FROM, env.DESK_CALENDAR_TO]);
+        return target(id!);
+      }
+      return id === "mail" ? JSON.stringify({ capabilities: ["attention"], items }) : routineRead(id!);
+    });
+    const read = async (now = NOW) => {
+      const view = await composeDesk(db, { ...mailDesk(undefined), sources }, undefined, { now, sourceCache });
+      expect(view.calendarAvailability?.events).toHaveLength(sourceCache.cached().flatMap(r => r.events).length);
+      if (now === NOW) expect(sourceCache.cached().find(r => r.id === "one")?.calendarCoverage?.to).toBe(routine.to);
+      return view.items.flatMap(item => item.invitation ? [item.invitation.conflicts] : []);
+    };
+    return { read, calls };
+  }
+
+  test("shares one UTC query per calendar for repeated cards and compositions, ignoring the invitation itself", async () => {
+    const { read, calls } = setup(() => report([meeting(request.summary)], { ...complete, from: iso(NOW + 27 * DAY) }));
+    const [a, b] = await Promise.all([read(), read()]);
+    expect(a).toEqual([{ kind: "clear" }, { kind: "clear" }]);
+    expect(b).toEqual(a);
+    expect(await read()).toEqual(a);
+    expect(calls).toEqual([["one", start, end], ["two", start, end]]);
+    await read(NOW + 61_000);
+    expect(calls).toHaveLength(4);
+  });
+
+  test("keeps conflicts when another reader fails and applies current preferences to cached results", async () => {
+    const { read, calls } = setup(id => {
+      if (id === "two") throw new Error("offline");
+      return report([meeting("Review")]);
+    });
+    expect((await read())[0]).toMatchObject({ kind: "conflicts", events: [{ title: "Review" }] });
+    expect(changeCalendar(db, { source: "one", name: "Primary", calendarId: "a", enabled: false })).toBe(true);
+    expect((await read())[0]?.kind).toBe("unknown");
+    expect(calls).toHaveLength(2);
+  });
+
+  test.each([
+    report([], { ...complete, ...routine }),
+    report([], { ...complete, status: "partial" }),
+    report([], { ...complete, calendars: [{ id: "b", name: "Primary" }] }),
+    report([], { ...complete, to: iso(Date.parse(end) - 1) }),
+    report([{}]),
+    report([{ ...meeting("Review"), start: iso(Date.parse(start) - 60_000), end: undefined }]),
+    JSON.stringify({ capabilities: ["attention"], items: [] }),
+  ])("one incomplete or unsupported calendar leaves the card unknown", async bad => {
+    const { read, calls } = setup(id => id === "one" ? report() : bad);
+    expect((await read())[0]?.kind).toBe("unknown");
+    expect(calls).toHaveLength(2);
+  });
+
+  test("returns promptly on slow reads, drains queued intervals and reuses fresh results when routine readings expire", async () => {
+    const gate = Promise.withResolvers<string>();
+    const { read, calls } = setup(() => gate.promise, request, 4);
+    const cards = await read();
+    expect(cards.map(card => card.kind)).toEqual(["unknown", "unknown", "unknown", "unknown"]);
+    expect(calls).toHaveLength(4);
+    const pending = await Promise.race([read(), Bun.sleep(180).then(() => undefined)]);
+    expect(pending?.[0]?.kind).toBe("unknown");
+    gate.resolve(report());
+    await Bun.sleep(10);
+    expect(calls).toHaveLength(6);
+    expect((await read(NOW + 60_000))[0]?.kind).toBe("clear");
+    expect(calls).toHaveLength(6);
+  });
+
+  test("a failed routine refresh prevents a late result from establishing clear", async () => {
+    const gate = Promise.withResolvers<string>();
+    let offline = false;
+    const { read } = setup(() => gate.promise, request, 2, () => {
+      if (offline) throw new Error("offline");
+      return report([], { ...complete, ...routine });
+    });
+    await read();
+    offline = true;
+    gate.resolve(report());
+    await Bun.sleep(5);
+    expect((await read(NOW + 60_000))[0]?.kind).toBe("unknown");
+    expect((await read(NOW + 60_001))[0]?.kind).toBe("unknown");
+  });
+
+  test("an unverified routine event prevents clear when a second reader covers the requested window", async () => {
+    const unverified = { ...meeting("Review"), start: iso(Date.parse(start) - 60_000), end: undefined };
+    const { read, calls } = setup(() => report(), request, 2, id => id === "one" ? report([], { ...complete, ...routine }) : report([unverified], { ...complete, from: routine.from }));
+    expect((await read())[0]?.kind).toBe("unknown");
+    expect(calls).toEqual([["one", start, end]]);
+  });
+
+  test("checks later invitations across refresh cycles even when there are more windows than cache entries", async () => {
+    const { read, calls } = setup(() => report(), request, 21);
+    for (let poll = 0; poll < 4; poll++) await read(NOW + poll * 61_000);
+    expect(new Set(calls.map(call => JSON.stringify(call))).size).toBe(40);
+  });
+
+  test("zero-length events before an invitation do not make it uncertain", async () => {
+    const earlier = iso(Date.parse(start) - 60_000);
+    const { read } = setup(() => report([{ ...meeting("Earlier"), start: earlier, end: earlier }]));
+    expect((await read())[0]?.kind).toBe("clear");
+  });
+
+  test("passes the UTC window only to the child reader", async () => {
+    const env = { DESK_CALENDAR_FROM: start, DESK_CALENDAR_TO: end };
+    const argv = [process.execPath, "-e", "console.log(process.env.DESK_CALENDAR_FROM, process.env.DESK_CALENDAR_TO)"];
+    expect((await spawnCommand(argv, 2000, env)).trim()).toBe(start + " " + end);
+    expect((await spawnCommand(argv, 2000)).trim()).toBe("undefined undefined");
+  });
+
+  test("uses routine coverage for near invitations", async () => {
+    const { read, calls } = setup(() => report(), { ...request, start: INVITATION.start, end: INVITATION.end! });
+    expect((await read())[0]?.kind).toBe("clear");
+    expect(calls).toEqual([]);
+  });
 });
