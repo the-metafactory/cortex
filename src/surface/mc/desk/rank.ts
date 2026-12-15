@@ -457,6 +457,7 @@ export interface MailInput {
   invitations?: ReadonlyMap<string, InvitationView>;
 }
 
+const MIN_SHARED_MEETING_WORDS = 2;
 const STOPWORDS = new Set(["agenda", "meeting", "update", "about", "with", "from", "your", "termin", "sitzung", "einladung", "invitation", "accepted", "re", "fw", "aw", "wg"]);
 const words = (s: string): Set<string> =>
   new Set(s.toLowerCase().split(/[^\p{L}]+/u).filter((w) => w.length >= 4 && !STOPWORDS.has(w)));
@@ -471,10 +472,10 @@ function subjectDates(subject: string): string[] {
 
 export function meetingFor(subject: string, events: SourceEvent[], now: number): SourceEvent | undefined {
   const subjectWords = words(subject);
-  if (subjectWords.size < 2) return undefined;
+  if (subjectWords.size < MIN_SHARED_MEETING_WORDS) return undefined;
   const dates = subjectDates(subject);
   let best: SourceEvent | undefined;
-  let bestCount = 1;
+  let bestCount = MIN_SHARED_MEETING_WORDS - 1;
   for (const event of upcomingMeetings(events, now)) {
     if (dates.some(date => date !== localDay(Date.parse(event.start)))) continue;
     const shared = [...words(event.title)].filter(word => subjectWords.has(word)).length;

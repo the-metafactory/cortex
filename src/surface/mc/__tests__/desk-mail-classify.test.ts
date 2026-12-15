@@ -79,6 +79,7 @@ describe("the rules fallback", () => {
     expect(item?.whyContent?.meetingTitle).toBe(today.title);
     expect(meetingFor(subject, [today, tomorrow], NOW)).toBeUndefined();
     expect(meetingFor(subject + " 1.11.2026", [today, tomorrow], NOW)).toBe(tomorrow);
+    expect(meetingFor(subject + " moved from 31.10.2026 to 1.11.2026", [today], NOW)).toBeUndefined();
   });
 });
 
