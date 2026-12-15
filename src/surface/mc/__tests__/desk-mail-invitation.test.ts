@@ -377,7 +377,7 @@ describe("invitation calendar window", () => {
   function setup(target: (id: string) => string | Promise<string>, invitation = request, count = 2, routineRead: (id: string) => string = () => report([], { ...complete, ...routine })) {
     const calls: unknown[] = [];
     const sources = ["mail", "one", "two"].map(id => ({ id, command: [id], everySeconds: 60, timeoutSeconds: 30 }));
-    const items = Array.from({ length: count }, (_, i) => mail({ id: "message-" + i, invitation: i < 2 ? invitation : { ...invitation, start: iso(Date.parse(start) + i * DAY), end: iso(Date.parse(end) + i * DAY) } }));
+    const items = Array.from({ length: count }, (_, i) => mail({ id: `message-${i}`, invitation: i < 2 ? invitation : { ...invitation, start: iso(Date.parse(start) + i * DAY), end: iso(Date.parse(end) + i * DAY) } }));
     const sourceCache = new SourceCache(async ([id], _timeout, env) => {
       if (env) {
         calls.push([id, env.DESK_CALENDAR_FROM, env.DESK_CALENDAR_TO]);
@@ -436,6 +436,8 @@ describe("invitation calendar window", () => {
     const cards = await read();
     expect(cards.map(card => card.kind)).toEqual(["unknown", "unknown", "unknown", "unknown"]);
     expect(calls).toHaveLength(4);
+    const pending = await Promise.race([read(), Bun.sleep(180).then(() => undefined)]);
+    expect(pending?.[0]?.kind).toBe("unknown");
     gate.resolve(report());
     await Bun.sleep(10);
     expect(calls).toHaveLength(6);
@@ -463,6 +465,18 @@ describe("invitation calendar window", () => {
     const { read, calls } = setup(() => report(), request, 2, id => id === "one" ? report([], { ...complete, ...routine }) : report([unverified], { ...complete, from: routine.from }));
     expect((await read())[0]?.kind).toBe("unknown");
     expect(calls).toEqual([["one", start, end]]);
+  });
+
+  test("checks later invitations across refresh cycles even when there are more windows than cache entries", async () => {
+    const { read, calls } = setup(() => report(), request, 21);
+    for (let poll = 0; poll < 4; poll++) await read(NOW + poll * 61_000);
+    expect(new Set(calls.map(call => JSON.stringify(call))).size).toBe(40);
+  });
+
+  test("zero-length events before an invitation do not make it uncertain", async () => {
+    const earlier = iso(Date.parse(start) - 60_000);
+    const { read } = setup(() => report([{ ...meeting("Earlier"), start: earlier, end: earlier }]));
+    expect((await read())[0]?.kind).toBe("clear");
   });
 
   test("passes the UTC window only to the child reader", async () => {

@@ -383,6 +383,41 @@ export const spawnCommand: CommandRunner = async (argv, timeoutMs, window) => {
   return stdout;
 };
 
+const MAX_WINDOWS = 32;
+const MAX_ACTIVE_WINDOWS = 4;
+const MAX_QUEUED_WINDOWS = 8;
+const MAX_WINDOW_TIMEOUT_MS = 10_000;
+const CARD_WAIT_MS = 250;
+
+class WindowSlots {
+  private readonly queued: (() => void)[] = [];
+  private active = 0;
+
+  get full() { return this.queued.length >= MAX_QUEUED_WINDOWS; }
+
+  async use<T>(run: () => Promise<T>): Promise<T> {
+    if (this.active >= MAX_ACTIVE_WINDOWS) await new Promise<void>(resolve => this.queued.push(resolve));
+    else this.active++;
+    try {
+      return await run();
+    } finally {
+      const resume = this.queued.shift();
+      if (resume) resume();
+      else this.active--;
+    }
+  }
+}
+
+async function firstCardWait(result: Promise<SourceReading | undefined>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>(resolve => { timer = setTimeout(() => { resolve(undefined); }, CARD_WAIT_MS); });
+  try {
+    return await Promise.race([result, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Runs each source at most once per `everySeconds` and shares one run between concurrent requests.
  * An expired reading is served while the next run happens in the background, so only the very first
@@ -419,38 +454,29 @@ export class SourceCache {
   }
 
   private readonly windows = new Map<string, { expires: number; result: Promise<SourceReading | undefined> }>();
-  private readonly queuedWindows: (() => void)[] = [];
-  private activeWindows = 0;
+  private readonly windowSlots = new WindowSlots();
 
   readCalendarWindow(source: DeskSourceConfig, at: number, end: number, now: number): Promise<SourceReading | undefined> | undefined {
     const key = JSON.stringify([source.id, source.command, source.everySeconds, at, end]);
     for (const [id, entry] of this.windows) if (entry.expires <= now) this.windows.delete(id);
     const existing = this.windows.get(key);
     if (existing) return existing.result;
-    if (this.windows.size >= 32 || this.queuedWindows.length >= 8) return undefined;
+    if (this.windows.size >= MAX_WINDOWS || this.windowSlots.full) return undefined;
     const queuedAt = performance.now();
-    const run = async () => {
-      if (this.activeWindows >= 4) await new Promise<void>(resolve => this.queuedWindows.push(resolve));
-      else this.activeWindows++;
-      try {
-        const reading = await this.fetchCalendarWindow(source, at, end, now);
-        const completed = now + Math.floor(performance.now() - queuedAt);
-        const entry = this.windows.get(key);
-        if (entry) entry.expires = completed + source.everySeconds * 1000;
-        return reading && { ...reading, readAt: completed };
-      } finally {
-        const resume = this.queuedWindows.shift();
-        if (resume) resume();
-        else this.activeWindows--;
-      }
-    };
-    this.windows.set(key, { expires: Infinity, result: run() });
-    return this.windows.get(key)?.result;
+    const result = this.windowSlots.use(() => this.fetchCalendarWindow(source, at, end, now)).then(reading => {
+      const completed = now + Math.floor(performance.now() - queuedAt);
+      const value = reading && { ...reading, readAt: completed };
+      this.windows.set(key, { expires: completed + source.everySeconds * 1000, result: Promise.resolve(value) });
+      return value;
+    });
+    const initial = firstCardWait(result);
+    this.windows.set(key, { expires: Infinity, result: initial });
+    return initial;
   }
 
   private async fetchCalendarWindow(source: DeskSourceConfig, at: number, end: number, now: number): Promise<SourceReading | undefined> {
     try {
-      const stdout = await this.run(source.command, Math.min(source.timeoutSeconds * 1000, 10_000), {
+      const stdout = await this.run(source.command, Math.min(source.timeoutSeconds * 1000, MAX_WINDOW_TIMEOUT_MS), {
         DESK_CALENDAR_FROM: new Date(at).toISOString(), DESK_CALENDAR_TO: new Date(end).toISOString(),
       });
       const { capabilities, calendarCoverage, events, dropped, problems } = parseSourceOutput(stdout, now);

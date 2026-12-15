@@ -4,7 +4,7 @@ import { invitationSpan, type Slot } from "./mail-invitation";
 import type { DeskSourceConfig, MailInvitation, SourceCache, SourceReading } from "./sources/command";
 import { DAY_MS } from "./time";
 
-const CARD_WAIT_MS = 250;
+const firstDeferred = new WeakMap<SourceCache, string>();
 const MAX_SPAN = 7 * DAY_MS;
 type State = CalendarAvailability["sources"][number];
 
@@ -35,24 +35,36 @@ function reader(state: State, ctx: Context) {
   if (last?.kind === "calendar" && last.calendars.length) return { source, previous, last };
 }
 
-async function forSpan(span: Slot, ctx: Context): Promise<CalendarAvailability> {
+async function collectReadings(targets: { previous: SourceReading; result: Promise<SourceReading | undefined> }[]) {
+  const readings = await Promise.all(targets.map(async ({ previous, result }) => {
+    const reading = await result;
+    return reading && sameCalendars(previous, reading) ? reading : undefined;
+  }));
+  return readings.filter(reading => reading !== undefined);
+}
+
+function mergeEvents(events: CalendarAvailability["events"], span: Slot) {
+  const conflicts = new Map<string, CalendarAvailability["events"][number]>();
+  for (const event of events) {
+    if (event.availability.status === "free" || event.at >= span.end || (event.end !== undefined && event.end > event.at && event.end <= span.at)) continue;
+    const key = JSON.stringify([event.key, event.at, event.end]);
+    if (!conflicts.has(key) || event.availability.status === "busy") conflicts.set(key, event);
+  }
+  return [...conflicts.values()];
+}
+
+async function forSpan(span: Slot, ctx: Context, defer: () => void): Promise<CalendarAvailability> {
   const { routine, cache, now, calendars } = ctx;
   if (span.end <= now || span.end - span.at > MAX_SPAN) return routine;
   const targets = routine.sources.flatMap(state => {
     const eligible = reader(state, ctx);
     if (!eligible || (eligible.last.from <= span.at && eligible.last.to >= span.end)) return [];
     const result = cache.readCalendarWindow(eligible.source, span.at, span.end, now);
+    if (!result) defer();
     return result ? [{ ...eligible, result }] : [];
   });
   if (!targets.length) return routine;
-  const completed: SourceReading[] = [];
-  const pending = targets.map(async ({ previous, result }) => {
-    const reading = await result;
-    if (reading && sameCalendars(previous, reading)) completed.push(reading);
-  });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([Promise.all(pending), new Promise<void>(resolve => { timer = setTimeout(resolve, CARD_WAIT_MS); })]);
-  clearTimeout(timer);
+  const completed = await collectReadings(targets);
   const sources = targets.map(t => t.source);
   const latest = cache.cached().filter(r => sources.some(s => s.id === r.id));
   const current = calendarAvailability({ sources, readings: latest, calendars, now });
@@ -69,24 +81,29 @@ async function forSpan(span: Slot, ctx: Context): Promise<CalendarAvailability> 
     if (target.kind !== "calendar" || target.from > span.at || target.to < span.end) return state;
     return target;
   });
-  const conflicts = new Map<string, CalendarAvailability["events"][number]>();
-  for (const event of [...routine.events, ...current.events, ...targeted.events]) {
-    if (event.availability.status === "free" || event.at >= span.end || (event.end !== undefined && event.end > event.at && event.end <= span.at)) continue;
-    const key = JSON.stringify([event.key, event.at, event.end]);
-    if (!conflicts.has(key) || event.availability.status === "busy") conflicts.set(key, event);
-  }
-  return { sources: states, events: [...conflicts.values()] };
+  return { sources: states, events: mergeEvents([...routine.events, ...current.events, ...targeted.events], span) };
 }
 
 export async function invitationCalendars(invited: { id: string; invitation?: MailInvitation }[], ctx: Context) {
-  const windows = new Map<string, Promise<CalendarAvailability>>();
-  const entries = invited.map(async ({ id, invitation }) => {
-    if (!invitation) return [id, ctx.routine] as const;
+  const bySpan = new Map<string, { span: Slot; ids: string[] }>();
+  for (const { id, invitation } of invited) {
+    if (!invitation) continue;
     const span = invitationSpan(invitation);
     const key = JSON.stringify(span);
-    const result = windows.get(key) ?? forSpan(span, ctx);
-    windows.set(key, result);
-    return [id, await result] as const;
-  });
-  return new Map(await Promise.all(entries));
+    const group = bySpan.get(key);
+    if (group) group.ids.push(id);
+    else bySpan.set(key, { span, ids: [id] });
+  }
+  const windows = [...bySpan];
+  const cursor = firstDeferred.get(ctx.cache);
+  const start = Math.max(0, windows.findIndex(([key]) => key === cursor));
+  firstDeferred.delete(ctx.cache);
+  const cards = new Map<string, CalendarAvailability>();
+  await Promise.all([...windows.slice(start), ...windows.slice(0, start)].map(async ([key, { span, ids }]) => {
+    const availability = await forSpan(span, ctx, () => {
+      if (!firstDeferred.has(ctx.cache)) firstDeferred.set(ctx.cache, key);
+    });
+    for (const id of ids) cards.set(id, availability);
+  }));
+  return cards;
 }
