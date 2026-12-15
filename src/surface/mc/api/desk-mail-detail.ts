@@ -3,13 +3,7 @@ import { z } from "zod";
 import { isLoopbackSideband } from "../../../common/sideband/loopback";
 import type { DeskMailDetailResponse } from "../../../desk-api/wire";
 import type { DeskRuntime } from "../desk/compose";
-import { deferredItems } from "../desk/item-defer";
-import { offDeskIds } from "../desk/links";
-import { resolveListedMail, type ListedMail } from "../desk/mail-actions";
-import { readMailDetail } from "../desk/mail-detail";
-import { movedTarget } from "../desk/mail-move";
-import { digestedIds } from "../desk/mail-rules";
-import { mailMovedToMyDay } from "../desk/my-day";
+import { detailCardMail, readMailDetail } from "../desk/mail-detail";
 import { typedJson } from "../desk/typed-response";
 import { stackPrincipalOf } from "./desk-connections";
 import type { MutationGuardContext } from "./mutation-guard";
@@ -52,23 +46,6 @@ async function detailInput(req: Request): Promise<unknown> {
   }
 }
 
-function cardMail(db: Database, runtime: DeskRuntime, key: string): { mail: ListedMail; expiresAt: number } | undefined {
-  const options = runtime.options;
-  if (!options?.enabled || !runtime.mailDetailCards?.has(key)) return undefined;
-  const readings = runtime.sourceCache?.cached() ?? [];
-  const sources = new Map(options.sources.map(source => [source.id, source]));
-  const listed = resolveListedMail(readings.filter(reading => sources.has(reading.id)), key);
-  if (!listed.ok) return undefined;
-  const { mail } = listed;
-  const reading = readings.find(candidate => candidate.id === mail.sourceId);
-  const source = sources.get(mail.sourceId);
-  if (reading?.error !== null || !source) return undefined;
-  const now = (runtime.now ?? Date.now)();
-  if (offDeskIds(db).has(mail.id) || digestedIds(db, [mail.id]).has(mail.id) || movedTarget(runtime.ledger, mail.id)) return undefined;
-  if (mailMovedToMyDay(db, key) || deferredItems(db, now).some(item => item.key === key)) return undefined;
-  return { mail, expiresAt: reading.readAt + source.everySeconds * 1000 };
-}
-
 export async function handleDeskMailDetail(req: Request, db: Database, runtime: DeskRuntime | undefined, guard: MutationGuardContext, url: URL): Promise<Response> {
   if (req.method !== "POST") return new Response(null, { status: 405, headers: { ...headers, Allow: "POST" } });
   const principal = await stackPrincipalOf(req, guard);
@@ -79,13 +56,13 @@ export async function handleDeskMailDetail(req: Request, db: Database, runtime: 
   const parsed = MailDetailInput.safeParse(await detailInput(req));
   if (!parsed.success) return answer({ status: "invalid" });
   const { key } = parsed.data;
-  const card = cardMail(db, runtime, key);
+  const card = detailCardMail(db, runtime, key);
   if (!card?.mail.account || (runtime.now ?? Date.now)() > card.expiresAt) return answer({ status: "unknown" });
   const { mail } = card;
   const config = runtime.options.mailActions;
   if (!config?.detail?.length) return answer({ status: "unavailable" });
   const stillVisible = () => {
-    const visible = cardMail(db, runtime, key)?.mail;
+    const visible = detailCardMail(db, runtime, key)?.mail;
     return visible?.sourceId === mail.sourceId && visible.account === mail.account &&
       visible.receivedAt === mail.receivedAt && visible.from.address === mail.from.address && runtime.options?.mailActions === config;
   };

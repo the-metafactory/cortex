@@ -236,6 +236,7 @@ export interface DeskMailDetailRequest {
   key: string;
 }
 
+// glossary-ignore: message
 export interface DeskMailDetailMessage {
   messageId: string;
   place: "inbox" | "archive" | "sent";

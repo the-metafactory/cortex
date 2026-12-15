@@ -13,7 +13,7 @@ export const wallRoutes = {
   layouts: "/api/desk/wall/v1/layouts",
 } as const;
 
-export const DESK_MAIL_DETAIL_PATH = "/api/desk/mail/detail";
+export const DESK_MAIL_DETAIL_PATH = "/api/desk/mail/detail"; // glossary-ignore: path
 
 export const DESK_PLACEMENT_PATH = "/api/desk/placement";
 export const DESK_LIVE_WORK_PATH = "/api/desk/live-work";

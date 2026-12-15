@@ -334,6 +334,8 @@ Both commands require `account` on the source mail item. Their stdout is not a s
 
 ### Mail detail
 
+<!-- glossary-ignore: message -->
+
 Desk API 2.21.0 reads mail details on demand with `POST /api/desk/mail/detail` and JSON `{"key":"mail:reply@example.org"}`. The key must identify a mail card or round entry in the latest Desk view from a current, configured source. Cortex checks the stack principal and accepts a direct loopback connection. A client cannot provide an account, a Message-ID or a list of history keys. Responses are non-cacheable. An expired source reading returns `unknown` at admission. A reply already being read still requires the card and its identity to remain visible.
 
 Set `mc.desk.mail.actions.detail` to the argv of a reader that supports the SDK 1.26.0 `MailDetailCommandRequestSchema` and `MailDetailCommandResultSchema`. The command reads one JSON request from stdin. It must independently scope the lookup to the exact account and bare Message-ID. Its stdout is one result on exit 0.
