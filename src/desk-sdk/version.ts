@@ -1,1 +1,1 @@
-export const DESK_ADAPTER_SDK_VERSION = "1.24.0";
+export const DESK_ADAPTER_SDK_VERSION = "1.25.0";

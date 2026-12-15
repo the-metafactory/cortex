@@ -10,6 +10,12 @@ describe("desk-sdk command contract", () => {
     expect(SourceOutputSchema.safeParse(null).success).toBe(false);
   });
 
+  test("only an explicit boolean can identify the entire reply", () => {
+    expect(SourceMailSchema.parse({ ...mail, firstParagraphIsReply: true }).firstParagraphIsReply).toBe(true);
+    expect(SourceMailSchema.parse({ ...mail, firstParagraphIsReply: "true" }).firstParagraphIsReply).toBeUndefined();
+    expect(SourceMailSchema.parse(mail).firstParagraphIsReply).toBeUndefined();
+  });
+
   test("an event without start is refused", () => {
     expect(SourceEventSchema.safeParse({ title: "Standup" }).success).toBe(false);
   });
@@ -37,6 +43,6 @@ describe("desk-sdk command contract", () => {
   });
 
   test("the version is the one this contract shipped in", () => {
-    expect(DESK_ADAPTER_SDK_VERSION).toBe("1.24.0");
+    expect(DESK_ADAPTER_SDK_VERSION).toBe("1.25.0");
   });
 });

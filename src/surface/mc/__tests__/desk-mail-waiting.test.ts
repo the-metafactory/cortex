@@ -236,7 +236,7 @@ describe("source contract and the Desk view", () => {
 describe("delegated mail", () => {
   async function round(reply: Partial<SourceMail>, delegated = true, together = false) {
     const request = sent("request", { text: "Please correct the quote." });
-    const answer = inbox("answer", { firstParagraph: "Done!", headers: { inReplyTo: "<request>" }, ...reply });
+    const answer = inbox("answer", { firstParagraph: "Done!", firstParagraphIsReply: true, headers: { inReplyTo: "<request>" }, ...reply });
     const readings = [reading([request], together ? [answer] : [], "work-mail")];
     recordWaiting(db, readings, MONDAY);
     const classifier = new WaitingClassifier({ baseUrl: "https://model.example", model: "local", timeoutSeconds: 10 },
@@ -261,6 +261,13 @@ describe("delegated mail", () => {
     { from: { address: "other@example.org" } }, { account: "other" }, { headers: { references: ["request"] } }]) {
     it(`keeps an ordinary answer for ${JSON.stringify(reply)}`, async () => {
       await round(reply);
+      expect(readWaiting(db, "request")?.state).toBe("answered");
+    });
+  }
+
+  for (const firstParagraphIsReply of [false, undefined]) {
+    it(`leaves a possibly partial reply answered when firstParagraphIsReply is ${firstParagraphIsReply}`, async () => {
+      await round({ firstParagraph: "Done.", firstParagraphIsReply });
       expect(readWaiting(db, "request")?.state).toBe("answered");
     });
   }

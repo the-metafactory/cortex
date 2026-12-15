@@ -286,8 +286,11 @@ const whom = (recipients: readonly Address[]): string => {
   return rest.length === 0 ? nameOf(first) : `${nameOf(first)} and ${plural(rest.length, "other")}`;
 };
 
+const DELEGATION_PREFIX = "delegation:";
+const isDelegated = (w: WaitingRow): boolean => w.detectedBy.startsWith(DELEGATION_PREFIX);
+
 const detector = (w: WaitingRow): string =>
-  w.detectedBy.startsWith("delegation:") ? "You asked the recipient to complete a task." :
+  isDelegated(w) ? "You asked the recipient to complete a task." :
   w.detectedBy === "principal" ? "You said you expect an answer." : w.detectedBy === "follow-up" ? "It follows up on your earlier question in this conversation." : w.detectedBy.startsWith("model:") ? `The model ${w.detectedBy.slice("model:".length)} read it as asking for an answer.` : "It contains a question or a request.";
 
 const act = (id: string, role: DeskAction["role"]): DeskAction => ({ id, role, wired: true });
@@ -389,24 +392,37 @@ export function actOnWaiting(db: Database, key: string, op: WaitingOp, now: numb
 }
 
 function completionParent(mail: SourceMail): string | undefined {
+  if (!mail.firstParagraphIsReply) return undefined;
   if (!/^(?:done|completed|erledigt|fait)[.!]?$/iu.test(mail.firstParagraph?.trim() ?? "")) return undefined;
   const parents = parentsOf(mail.headers?.inReplyTo, undefined);
   return parents.length === 1 ? parents[0] : undefined;
 }
 
-export function withDelegationReport(db: Database, mail: ListedMail, item: DeskItem): DeskItem {
-  if (item.suspicious || mail.invitation || !mail.account) return item;
+function matchDelegationReport(db: Database, mail: ListedMail) {
+  if (mail.invitation || !mail.account) return null;
   const parent = completionParent(mail);
-  if (!parent) return item;
+  if (!parent) return null;
   const w = readWaiting(db, parent);
+  if (!w?.asks || !w.ask || !isDelegated(w)) return null;
+  if (w.sourceId !== mail.sourceId || w.account !== mail.account) return null;
   const sender = mail.from.address.toLowerCase();
-  if (!w?.asks || !w.ask || !w.detectedBy.startsWith("delegation:") || w.sourceId !== mail.sourceId || w.account !== mail.account) return item;
-  if (w.recipients.length !== 1 || w.recipients[0]?.address.toLowerCase() !== sender || sender === w.sender.toLowerCase()) return item;
-  if (!(Date.parse(mail.receivedAt) > w.sentAt) || threadReplies(db, parent).at(-1)?.id !== mail.id) return item;
-  if (w.state === "answered") {
-    db.query("UPDATE desk_mail_waiting SET state = 'done', closed_by = ?, closed_at = ? WHERE message_id = ? AND state = 'answered'").run(sender, Date.parse(mail.receivedAt), parent);
-  } else if (w.state !== "done" || w.closedBy !== sender) return item;
-  return { ...item, title: `${mail.from.name ?? sender} reported this task done: “${w.topic}”`, detail: { ...item.detail, summary: w.ask } };
+  if (w.recipients.length !== 1 || w.recipients[0]?.address.toLowerCase() !== sender || sender === w.sender.toLowerCase()) return null;
+  const at = Date.parse(mail.receivedAt);
+  if (!(at > w.sentAt) || threadReplies(db, parent).at(-1)?.id !== mail.id) return null;
+  if (w.state !== "answered" && !(w.state === "done" && w.closedBy === sender && w.closedAt === at)) return null;
+  return { parent, sender, at, ask: w.ask, topic: w.topic, answered: w.state === "answered" };
+}
+
+function closeReported(db: Database, parent: string, sender: string, at: number): void {
+  db.query("UPDATE desk_mail_waiting SET state = 'done', closed_by = ?, closed_at = ? WHERE message_id = ? AND state = 'answered'").run(sender, at, parent);
+}
+
+export function recordDelegationReport(db: Database, mail: ListedMail, item: DeskItem): DeskItem {
+  if (item.suspicious) return item;
+  const report = matchDelegationReport(db, mail);
+  if (!report) return item;
+  if (report.answered) closeReported(db, report.parent, report.sender, report.at);
+  return { ...item, title: `${mail.from.name ?? report.sender} reported this task done: “${report.topic}”`, detail: { ...item.detail, summary: report.ask } };
 }
 
 export const WAITING_PROMPT = [
@@ -497,7 +513,7 @@ export class WaitingClassifier {
       }
       this.retryAt.delete(s.id);
       db.query("UPDATE desk_mail_waiting SET asks = ?, topic = COALESCE(?, topic), ask = ?, detected_by = ? WHERE message_id = ? AND detected_by = 'heuristic'")
-        .run(answer.asks ? 1 : 0, answer.topic ?? null, answer.ask ?? null, `${answer.delegated ? "delegation" : "model"}:${classifierLabel(access)}`, s.id);
+        .run(answer.asks ? 1 : 0, answer.topic ?? null, answer.ask ?? null, `${answer.delegated ? DELEGATION_PREFIX : "model:"}${classifierLabel(access)}`, s.id);
     }
     for (const [id, at] of this.retryAt) if (at <= now) this.retryAt.delete(id);
   }

@@ -19,7 +19,7 @@
 
 import { z } from 'zod';
 
-export declare const DESK_ADAPTER_SDK_VERSION = "1.24.0";
+export declare const DESK_ADAPTER_SDK_VERSION = "1.25.0";
 declare const AUTH_VERDICTS: readonly [
 	"pass",
 	"fail",
@@ -148,6 +148,7 @@ export declare const SourceMailSchema: z.ZodObject<{
 	dueAt: z.ZodCatch<z.ZodOptional<z.ZodString>>;
 	unread: z.ZodBoolean;
 	firstParagraph: z.ZodOptional<z.ZodString>;
+	firstParagraphIsReply: z.ZodCatch<z.ZodOptional<z.ZodBoolean>>;
 	url: z.ZodOptional<z.ZodString>;
 	account: z.ZodOptional<z.ZodString>;
 	headers: z.ZodCatch<z.ZodOptional<z.ZodPipe<z.ZodObject<{

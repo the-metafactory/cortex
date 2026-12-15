@@ -37,7 +37,7 @@ import { DEFAULT_MAIL_RULES, digestedIds, heldItems, pendingRuleMail, proposalIt
 import { withMailOutcome } from "./mail-outcome";
 import { AHEAD_DAYS, TIMELINE_DAYS, type EvidenceLinks } from "./mail-triage";
 import { dmarcItems, dmarcWeek, type DmarcConfig, type DmarcLoop } from "./mail-dmarc";
-import { DEFAULT_WAITING, recordWaitingOnce, waitingItems, withDelegationReport, type WaitingClassifier, type WaitingConfig } from "./mail-waiting";
+import { DEFAULT_WAITING, recordWaitingOnce, waitingItems, recordDelegationReport, type WaitingClassifier, type WaitingConfig } from "./mail-waiting";
 import { bundledKeys, sweepView, type SweepMailView } from "./mail-sweep";
 import { applyItemDefers, deferredItems } from "./item-defer";
 import { cardBlocks, pruneCardBlocks, readKinds, withCardBlock } from "./card-blocks";
@@ -460,7 +460,7 @@ export async function composeDesk(
     const target = targets[index];
     if (!target) return item;
     const identity = replyTargetKey(target);
-    return withHandoff(withDelegationReport(db, target, item), handoffOf.get(identity), now, assistantName, superseded(target) || checkReply(target) === "superseded");
+    return withHandoff(recordDelegationReport(db, target, item), handoffOf.get(identity), now, assistantName, superseded(target) || checkReply(target) === "superseded");
   };
   const ratedDeferred = deferredReadings.length > 0 ? markInterrupts(mailItems({ ...mailItemOptions(deferredReadings), invitations: new Map() }).map(withReplyStatus(deferredReadings)), rules, readDeliveries(db), now, interruptContext) : [];
   const urgentIds = newlyUrgentIds(db, new Set(ratedDeferred.filter((item) => item.urgency === "now").map((item) => mailIdOf(item.key))));

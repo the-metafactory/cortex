@@ -122,6 +122,7 @@ export const SourceMailSchema = z.object({
   dueAt: isoDate.optional().catch(undefined),
   unread: z.boolean(),
   firstParagraph: z.string().optional(),
+  firstParagraphIsReply: z.boolean().optional().catch(undefined),
   url: safeLink.optional(),
   account: z.string().optional(),
   headers: MailHeadersSchema,
