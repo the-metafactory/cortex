@@ -3,7 +3,8 @@ import { McSchema } from "../../../common/types/config";
 import { DEFAULT_MAIL_ROUND_SLOTS } from "../../../common/types/desk-mail-rounds";
 import { saveClassification } from "../desk/classify";
 import { addVip } from "../desk/vips";
-import { openMailRoundRig, putBackPayload, readAnswer, roundAt, roundEvent, roundMail, type MailRoundRig } from "./fixtures/mail-round-rig";
+import { localDay } from "../desk/my-day";
+import { openMailRoundRig, postDeskJson, putBackPayload, readAnswer, roundAt, roundEvent, roundMail, type MailRoundRig } from "./fixtures/mail-round-rig";
 
 const iso = (day: number, hour: number, minute = 0): string => new Date(roundAt(day, hour, minute)).toISOString();
 
@@ -66,6 +67,21 @@ describe("a durable scheduled mail round", () => {
     expect(successor.mailRound?.id).not.toBe(first.mailRound?.id);
     expect(successor.mailRound).toMatchObject({ due: true, waiting: 0 });
     expect(successor.mailRound?.mails.map((m) => m.key)).toEqual(["mail:b"]);
+  });
+
+  it("drops a mail from the round once the principal made it a My day task, as the briefing does", async () => {
+    rig = await openMailRoundRig(roundAt(2, 8));
+    rig.setState({ mail: [roundMail("a", roundAt(2, 7)), roundMail("b", roundAt(2, 7, 5))] });
+    rig.setNow(roundAt(2, 8, 31));
+    const before = await rig.get();
+    expect(before.mailRound?.mails.map((m) => m.key).sort()).toEqual(["mail:a", "mail:b"]);
+    const seen = before.items.find((item) => item.key === "mail:a");
+    if (!seen) throw new Error("Missing the mail card");
+    const moved = await postDeskJson(rig.baseUrl(), "/api/desk/my-day", { date: localDay(roundAt(2, 8, 31)), requestId: crypto.randomUUID(), command: { op: "todo", key: seen.key, fingerprint: seen.todoFingerprint } });
+    expect(moved.status).toBe(200);
+    const after = await rig.get();
+    expect(after.items.some((item) => item.key === "mail:a")).toBe(false);
+    expect(after.mailRound?.mails.map((m) => m.key)).toEqual(["mail:b"]);
   });
 
   it("keeps an unfinished round through midnight and later slots without a duplicate", async () => {
