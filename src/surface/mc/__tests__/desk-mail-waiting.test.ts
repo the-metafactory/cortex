@@ -232,3 +232,54 @@ describe("source contract and the Desk view", () => {
     expect(card).toMatchObject({ kind: "mail-waiting", title: "No answer from Priya Shah about Venue quote since today" });
   });
 });
+
+describe("delegated mail", () => {
+  async function round(reply: Partial<SourceMail>, delegated = true, together = false) {
+    const request = sent("request", { text: "Please correct the quote." });
+    const answer = inbox("answer", { firstParagraph: "Done!", firstParagraphIsReply: true, headers: { inReplyTo: "<request>" }, ...reply });
+    const readings = [reading([request], together ? [answer] : [], "work-mail")];
+    recordWaiting(db, readings, MONDAY);
+    const classifier = new WaitingClassifier({ baseUrl: "https://model.example", model: "local", timeoutSeconds: 10 },
+      async () => ({ asks: true, delegated, ask: "You asked Priya to correct the quote." }));
+    await classifier.kick(db, readings, new Set(), MONDAY);
+    const options = mailDesk(undefined);
+    const rt = { options, ledger: new HandledLedger(), sourceCache: new SourceCache(async () => JSON.stringify({ items: [request, answer] })) };
+    const view = await composeWith(db, options, rt, FRIDAY);
+    return view.items.find(i => i.key === "mail:answer");
+  }
+
+  for (const together of [false, true]) {
+    it(`shows what the recipient finished when the request and reply arrive ${together ? "together" : "separately"}`, async () => {
+      const card = await round({}, true, together);
+      expect(readWaiting(db, "request")).toMatchObject({ state: "done", closedBy: "priya@example.org" });
+      expect(card?.title).toContain("reported this task done");
+      expect(card?.detail?.summary).toBe("You asked Priya to correct the quote.");
+    });
+  }
+
+  for (const reply of [{ firstParagraph: "Not done" }, { firstParagraph: "Done?" }, { firstParagraph: "Done, except the figures" },
+    { from: { address: "other@example.org" } }, { account: "other" }, { headers: { references: ["request"] } }]) {
+    it(`keeps an ordinary answer for ${JSON.stringify(reply)}`, async () => {
+      await round(reply);
+      expect(readWaiting(db, "request")?.state).toBe("answered");
+    });
+  }
+
+  for (const firstParagraphIsReply of [false, undefined]) {
+    it(`leaves a possibly partial reply answered when firstParagraphIsReply is ${firstParagraphIsReply}`, async () => {
+      await round({ firstParagraph: "Done.", firstParagraphIsReply });
+      expect(readWaiting(db, "request")?.state).toBe("answered");
+    });
+  }
+
+  it("keeps the warning on an unauthenticated completion report", async () => {
+    const card = await round({ headers: { inReplyTo: "request", authResults: { dmarc: "fail" } } });
+    expect(card?.suspicious).toBe(true);
+    expect(readWaiting(db, "request")?.state).toBe("answered");
+  });
+
+  it("does not complete a question", async () => {
+    await round({}, false);
+    expect(readWaiting(db, "request")?.state).toBe("answered");
+  });
+});
