@@ -129,7 +129,7 @@ describe("mail on the Desk", () => {
 
   it("raises mail that seems to be about a meeting in the next three days", () => {
     const events = [meeting("Visit of the partner CISOs", "08:45", 3), meeting("CISO Forum agenda", "09:00", 1)];
-    expect(meetingFor("Agenda for Monday's CISO visit", events, NOW)?.title).toBe("CISO Forum agenda");
+    expect(meetingFor("Agenda for Monday's CISO visit", events, NOW)).toBeUndefined();
     const [item] = mailItems({ now: NOW, mail: [mail({ from: { address: "coord@example.com" }, subject: "CISO forum: agenda" })], events, vips: new Set() });
     expect(item?.why).toBe('It may be about "CISO Forum agenda" tomorrow at 09:00.');
     expect(item?.more?.find((a) => a.id === "vip.add")).toMatchObject({ target: "coord@example.com", wired: true });

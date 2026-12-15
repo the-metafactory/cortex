@@ -58,8 +58,28 @@ describe("the rules fallback", () => {
     expect(item?.score).toBeLessThan(20);
   });
 
-  it("still matches on a shared alphabetic word", () => {
-    expect(meetingFor("Agenda Kundenmeeting", [KUNDEN], NOW)?.id).toBe("k1");
+  it("does not boost mail on a lone topic word or a conflicting workshop date", () => {
+    const events = [event("sync", "Harbor sync", at("10:00")), event("workshop", "Harbor workshop", at("12:00"))];
+    for (const subject of ["Agenda Kundenmeeting", "Harbor opening", "Re: Harbor opening on 12.1.2027", "Re: Harbor workshop on 12.1.2027", "Harbor workshop 2027-01-12"]) {
+      const [item] = mailItems({ now: NOW, mail: [mail("arrival", subject, { receivedAt: at("09:00") })], events: [...events, KUNDEN], vips: new Set() });
+      expect(item?.score).toBe(15);
+      expect(item?.whyPhrase?.code).toBe("mail.received");
+      expect(item?.whyContent?.meetingTitle).toBeUndefined();
+    }
+  });
+
+  it("prefers stronger evidence over proximity and abstains on tied occurrences unless the date resolves them", () => {
+    const weak = event("sync", "Harbor sync", at("10:00"));
+    const today = event("today", "Harbor workshop", at("11:00"));
+    const tomorrow = event("tomorrow", "Harbor workshop", at("11:00", 1));
+    const subject = "Re: Harbor workshop";
+    const [item] = mailItems({ now: NOW, mail: [mail("arrival", subject, { receivedAt: at("09:00") })], events: [weak, today], vips: new Set() });
+    expect(item?.score).toBe(55);
+    expect(item?.whyPhrase?.code).toBe("mail.meeting-possible");
+    expect(item?.whyContent?.meetingTitle).toBe(today.title);
+    expect(meetingFor(subject, [today, tomorrow], NOW)).toBeUndefined();
+    expect(meetingFor(subject + " 1.11.2026", [today, tomorrow], NOW)).toBe(tomorrow);
+    expect(meetingFor(subject + " moved from 31.10.2026 to 1.11.2026", [today], NOW)).toBeUndefined();
   });
 });
 
@@ -223,6 +243,27 @@ describe("composeDesk with a classifier", () => {
     mailClassifier: { ...CONFIG, apiKeyEnv: "DESK_TEST_KEY_THAT_IS_UNSET" },
   };
   const runner: CommandRunner = async ([cmd]) => JSON.stringify(cmd === "cal" ? { events: [KUNDEN] } : { items: [NEWSLETTER] });
+
+  it("shows arrival evidence for unrelated mail and a meeting hint for a strong match", async () => {
+    const sync = event("sync", "Harbor sync", at("10:00"));
+    const workshop = event("workshop", "Harbor workshop", at("11:00"));
+    const items = [
+      mail("unrelated", "Re: Harbor opening on 12.1.2027", { receivedAt: at("09:00") }),
+      mail("strong", "Re: Harbor workshop", { receivedAt: at("09:00") }),
+    ];
+    const sourceCache = new SourceCache(async ([command]) =>
+      JSON.stringify(command === "cal" ? { events: [sync, workshop] } : { items }));
+    const view = await composeDesk(db, { ...DESK, mailClassifier: undefined }, undefined, { now: NOW, sourceCache });
+
+    const unrelated = view.items.find(item => item.key === "mail:unrelated");
+    expect(unrelated).toMatchObject({ score: 15, whyPhrase: { code: "mail.received" } });
+    expect(unrelated?.whyContent?.meetingTitle).toBeUndefined();
+    expect(view.items.find(item => item.key === "mail:strong")).toMatchObject({
+      score: 55,
+      whyPhrase: { code: "mail.meeting-possible", params: { meetingStart: workshop.start } },
+      whyContent: { meetingTitle: workshop.title },
+    });
+  });
 
   it("answers from the rules first, then from the cache, without waiting for the model", async () => {
     let release: (v: unknown) => void = () => undefined;
