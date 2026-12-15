@@ -1,6 +1,6 @@
 import { calendarAvailability, type CalendarAvailability } from "./calendar-availability";
 import type { DeskCalendar } from "./calendars";
-import { invitationSpan, type Slot } from "./mail-invitation";
+import { eventTiming, invitationSpan, type Slot } from "./mail-invitation";
 import type { DeskSourceConfig, MailInvitation, SourceCache, SourceReading } from "./sources/command";
 import { DAY_MS } from "./time";
 
@@ -25,11 +25,13 @@ function sameCalendars(routine: SourceReading, target: SourceReading): boolean {
   return names.size === expected.length && new Set(expected.map(c => c.id)).size === expected.length && expected.every(c => names.get(c.id) === c.name);
 }
 
+const isStale = (state?: State) => state?.kind === "unknown" && state.reasonPhrase.code === "calendar.stale";
+
 function reader(state: State, ctx: Context) {
   const source = ctx.sources.find(s => s.id === state.id);
   const previous = ctx.readings.find(r => r.id === state.id);
   if (!source || !previous || previous.readAt > ctx.now) return;
-  const last = state.kind === "unknown" && state.reasonPhrase.code === "calendar.stale"
+  const last = isStale(state)
     ? calendarAvailability({ sources: [source], readings: [previous], calendars: ctx.calendars, now: previous.readAt }).sources[0]
     : state;
   if (last?.kind === "calendar" && last.calendars.length) return { source, previous, last };
@@ -46,7 +48,7 @@ async function collectReadings(targets: { previous: SourceReading; result: Promi
 function mergeEvents(events: CalendarAvailability["events"], span: Slot) {
   const conflicts = new Map<string, CalendarAvailability["events"][number]>();
   for (const event of events) {
-    if (event.availability.status === "free" || event.at >= span.end || (event.end !== undefined && event.end > event.at && event.end <= span.at)) continue;
+    if (event.availability.status === "free" || eventTiming(event, span) === "outside") continue;
     const key = JSON.stringify([event.key, event.at, event.end]);
     if (!conflicts.has(key) || event.availability.status === "busy") conflicts.set(key, event);
   }
@@ -71,7 +73,7 @@ async function forSpan(span: Slot, ctx: Context, defer: () => void): Promise<Cal
   const verified = completed.filter(reading => {
     const last = latest.find(r => r.id === reading.id);
     const state = current.sources.find(s => s.id === reading.id);
-    return last && sameCalendars(last, reading) && (state?.kind === "calendar" || (state?.kind === "unknown" && state.reasonPhrase.code === "calendar.stale"));
+    return last && sameCalendars(last, reading) && (state?.kind === "calendar" || isStale(state));
   });
   const targeted = calendarAvailability({ sources, readings: verified, calendars, now });
   const states = routine.sources.map((state): State => {
