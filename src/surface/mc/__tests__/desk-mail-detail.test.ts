@@ -61,9 +61,10 @@ function openFixture(answers: Record<string, unknown>, options: { mail?: SourceM
   const command = [Bun.which("bun")!, script, responses, calls];
   const desk = mailDesk({ timeoutSeconds: options.timeoutSeconds ?? 5, ...(options.reader === false ? { history: command } : { detail: command }) });
   const db = initDatabase(":memory:");
+  let now = NOW;
   const server = startServer({
     ...DEFAULT_CONFIG, port: 0, governance: { principals: [PRINCIPAL], localPrincipal: PRINCIPAL },
-  }, db, { deskNow: () => NOW, desk: {
+  }, db, { deskNow: () => now, desk: {
     ...desk, areas: [{ id: "private", label: "Private", color: "", policy: "local", repos: [], goals: [] }],
     sources: [{ id: "fixture", area: "private", command: ["/bin/cat", listing], everySeconds: 30, timeoutSeconds: 3 }],
   } });
@@ -71,6 +72,7 @@ function openFixture(answers: Record<string, unknown>, options: { mail?: SourceM
   return {
     db,
     base,
+    setNow: (at: number) => { now = at; },
     calls: () => readFileSync(calls, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as unknown),
     list: async (): Promise<DeskView> => (await fetch(`${base}/api/desk`)).json() as Promise<DeskView>,
     request: (input: unknown = { key: KEY }, headers: Record<string, string> = {}) =>
@@ -89,6 +91,12 @@ afterEach(async () => { await fixture?.close(); fixture = undefined; });
 
 const body = (response: Response): Promise<DeskMailDetailResponse> => response.json() as Promise<DeskMailDetailResponse>;
 const requestFor = (messageId: string) => ({ action: "detail", account: ACCOUNT, messageId });
+
+async function waitForCurrentRead(rig: ReturnType<typeof openFixture>): Promise<void> {
+  const until = Date.now() + 1500;
+  while (rig.calls().length === 0 && Date.now() < until) await Bun.sleep(10);
+  expect(rig.calls()).toEqual([requestFor(ID)]);
+}
 
 async function expectNoDetailAfterRemoval(rig: ReturnType<typeof openFixture>): Promise<void> {
   expect(await body(await rig.request())).toEqual({ status: "unknown" });
@@ -248,13 +256,22 @@ describe("Desk mail detail through the configured command", () => {
     expect(fixture.calls()).toEqual([requestFor(ID), requestFor(PREVIOUS), requestFor(nearest)]);
   });
 
+  it("requires a fresh reading at admission and preserves an authorized read as the cache ages", async () => {
+    fixture = openFixture({ [ID]: { delayMs: 400, output: found(ID) }, [PREVIOUS]: prior(PREVIOUS) });
+    await fixture.list();
+    const request = fixture.request();
+    await waitForCurrentRead(fixture);
+    fixture.setNow(NOW + 31_000);
+    expect(await body(await fixture.request())).toEqual({ status: "unknown" });
+    expect(await body(await request)).toMatchObject({ status: "found", current: { text: CURRENT_TEXT } });
+    expect(fixture.calls()).toEqual([requestFor(ID), requestFor(PREVIOUS)]);
+  });
+
   it("rechecks visibility before returning a reply that was hidden during its read", async () => {
     fixture = openFixture({ [ID]: { delayMs: 400, output: found(ID) } });
     await fixture.list();
     const request = fixture.request();
-    const until = Date.now() + 1500;
-    while (fixture.calls().length === 0 && Date.now() < until) await Bun.sleep(10);
-    expect(fixture.calls()).toEqual([requestFor(ID)]);
+    await waitForCurrentRead(fixture);
     hideMail(fixture.db, { ...CURRENT, sourceId: "fixture" }, NOW);
     expect(await body(await request)).toEqual({ status: "unknown" });
   });

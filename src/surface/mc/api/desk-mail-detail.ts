@@ -22,6 +22,12 @@ const STATUS: Record<DeskMailDetailResponse["status"], number> = {
 const headers = { "Cache-Control": "no-store" };
 const answer = (body: DeskMailDetailResponse, status = STATUS[body.status]) => typedJson(body, { status, headers });
 
+function isDirectLoopback(req: Request, guard: MutationGuardContext, url: URL): boolean {
+  const origin = req.headers.get("origin");
+  return guard.isLoopback && isLoopbackSideband(url.href) &&
+    (!origin || isLoopbackSideband(origin)) && !FORWARDED.some(header => req.headers.has(header));
+}
+
 async function detailInput(req: Request): Promise<unknown> {
   if (req.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json" || !req.body) return null;
   const reader = req.body.getReader();
@@ -46,7 +52,7 @@ async function detailInput(req: Request): Promise<unknown> {
   }
 }
 
-function cardMail(db: Database, runtime: DeskRuntime, key: string): ListedMail | undefined {
+function cardMail(db: Database, runtime: DeskRuntime, key: string): { mail: ListedMail; expiresAt: number } | undefined {
   const options = runtime.options;
   if (!options?.enabled || !runtime.mailDetailCards?.has(key)) return undefined;
   const readings = runtime.sourceCache?.cached() ?? [];
@@ -58,29 +64,28 @@ function cardMail(db: Database, runtime: DeskRuntime, key: string): ListedMail |
   const source = sources.get(mail.sourceId);
   if (reading?.error !== null || !source) return undefined;
   const now = (runtime.now ?? Date.now)();
-  if (now - reading.readAt > source.everySeconds * 1000) return undefined;
   if (offDeskIds(db).has(mail.id) || digestedIds(db, [mail.id]).has(mail.id) || movedTarget(runtime.ledger, mail.id)) return undefined;
   if (mailMovedToMyDay(db, key) || deferredItems(db, now).some(item => item.key === key)) return undefined;
-  return mail;
+  return { mail, expiresAt: reading.readAt + source.everySeconds * 1000 };
 }
 
 export async function handleDeskMailDetail(req: Request, db: Database, runtime: DeskRuntime | undefined, guard: MutationGuardContext, url: URL): Promise<Response> {
   if (req.method !== "POST") return new Response(null, { status: 405, headers: { ...headers, Allow: "POST" } });
   const principal = await stackPrincipalOf(req, guard);
   if (principal instanceof Response) return answer({ status: "forbidden" }, principal.status);
-  const origin = req.headers.get("origin");
-  if (!guard.isLoopback || !isLoopbackSideband(url.href) || (origin && !isLoopbackSideband(origin)) || FORWARDED.some(header => req.headers.has(header))) return answer({ status: "forbidden" });
+  if (!isDirectLoopback(req, guard, url)) return answer({ status: "forbidden" });
   if (url.search) return answer({ status: "invalid" });
   if (!runtime?.options?.enabled) return answer({ status: "unavailable" });
   const parsed = MailDetailInput.safeParse(await detailInput(req));
   if (!parsed.success) return answer({ status: "invalid" });
   const { key } = parsed.data;
-  const mail = cardMail(db, runtime, key);
-  if (!mail?.account) return answer({ status: "unknown" });
+  const card = cardMail(db, runtime, key);
+  if (!card?.mail.account || (runtime.now ?? Date.now)() > card.expiresAt) return answer({ status: "unknown" });
+  const { mail } = card;
   const config = runtime.options.mailActions;
   if (!config?.detail?.length) return answer({ status: "unavailable" });
   const stillVisible = () => {
-    const visible = cardMail(db, runtime, key);
+    const visible = cardMail(db, runtime, key)?.mail;
     return visible?.sourceId === mail.sourceId && visible.account === mail.account &&
       visible.receivedAt === mail.receivedAt && visible.from.address === mail.from.address && runtime.options?.mailActions === config;
   };
