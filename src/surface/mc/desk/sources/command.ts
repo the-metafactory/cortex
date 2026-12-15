@@ -372,10 +372,12 @@ export function withConfiguredTodoArea(reading: SourceReading, areaIds: readonly
   return { ...reading, error: TODO_AREA_UNKNOWN };
 }
 
-export type CommandRunner = (argv: string[], timeoutMs: number) => Promise<string>;
+export type CommandRunner = (argv: string[], timeoutMs: number, window?: { DESK_CALENDAR_FROM: string; DESK_CALENDAR_TO: string }) => Promise<string>;
 
-export const spawnCommand: CommandRunner = async (argv, timeoutMs) => {
-  const { code, signal, stdout } = await runCommand(argv, timeoutMs);
+export const spawnCommand: CommandRunner = async (argv, timeoutMs, window) => {
+  const { code, signal, stdout } = window
+    ? await runCommand(argv, timeoutMs, undefined, { ...process.env, ...window }, true, { maxOutputBytes: 2_000_000 })
+    : await runCommand(argv, timeoutMs);
   if (signal) throw new Error(`killed by ${signal}`);
   if (code !== 0) throw new Error(`exited ${code}`);
   return stdout;
@@ -414,6 +416,48 @@ export class SourceCache {
 
   async read(sources: DeskSourceConfig[], now: number, fresh = false): Promise<SourceReading[]> {
     return Promise.all(sources.map((s) => this.readOne(s, now, fresh)));
+  }
+
+  private readonly windows = new Map<string, { expires: number; result: Promise<SourceReading | undefined> }>();
+  private readonly queuedWindows: (() => void)[] = [];
+  private activeWindows = 0;
+
+  readCalendarWindow(source: DeskSourceConfig, at: number, end: number, now: number): Promise<SourceReading | undefined> | undefined {
+    const key = JSON.stringify([source.id, source.command, source.everySeconds, at, end]);
+    for (const [id, entry] of this.windows) if (entry.expires <= now) this.windows.delete(id);
+    const existing = this.windows.get(key);
+    if (existing) return existing.result;
+    if (this.windows.size >= 32 || this.queuedWindows.length >= 8) return undefined;
+    const queuedAt = performance.now();
+    const run = async () => {
+      if (this.activeWindows >= 4) await new Promise<void>(resolve => this.queuedWindows.push(resolve));
+      else this.activeWindows++;
+      try {
+        const reading = await this.fetchCalendarWindow(source, at, end, now);
+        const completed = now + Math.floor(performance.now() - queuedAt);
+        const entry = this.windows.get(key);
+        if (entry) entry.expires = completed + source.everySeconds * 1000;
+        return reading && { ...reading, readAt: completed };
+      } finally {
+        const resume = this.queuedWindows.shift();
+        if (resume) resume();
+        else this.activeWindows--;
+      }
+    };
+    this.windows.set(key, { expires: Infinity, result: run() });
+    return this.windows.get(key)?.result;
+  }
+
+  private async fetchCalendarWindow(source: DeskSourceConfig, at: number, end: number, now: number): Promise<SourceReading | undefined> {
+    try {
+      const stdout = await this.run(source.command, Math.min(source.timeoutSeconds * 1000, 10_000), {
+        DESK_CALENDAR_FROM: new Date(at).toISOString(), DESK_CALENDAR_TO: new Date(end).toISOString(),
+      });
+      const { capabilities, calendarCoverage, events, dropped, problems } = parseSourceOutput(stdout, now);
+      return { id: source.id, area: source.area ?? null, readAt: now, capabilities, calendarCoverage, events, dropped, problems, mail: [], error: null };
+    } catch (_err) {
+      return undefined;
+    }
   }
 
   async refreshAfterPoll(source: DeskSourceConfig, now: number) {

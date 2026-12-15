@@ -186,6 +186,14 @@ The Cortex SDK export `@the-metafactory/cortex/desk-sdk` carries the zod schemas
 
 Valid output exits 0 with the number of accepted events and mail items. Invalid output exits 1 and names the problems on stderr. The broken example names `events[0].start` and `items[0].unread`. A file argument of `-`, or no argument, reads stdin.
 
+### Invitation calendar reads
+
+When an open invitation extends beyond a calendar reader’s routine coverage, Desk can run that command with `DESK_CALENDAR_FROM` and `DESK_CALENDAR_TO`. Both are UTC timestamps from `Date.toISOString()`. Return events overlapping the half-open interval, including events that started earlier. Report actual coverage in `calendarCoverage`, even if wider. Readers that ignore these variables continue to work within their reported coverage.
+
+The card needs complete, fresh coverage for the same calendar IDs and names, with the principal’s current calendar preferences applied. A stale routine reading can identify the reader while it refreshes. Only fresh evidence can establish availability. Failed or incomplete readings leave availability unknown unless the card can show an overlap.
+
+Desk requests spans of up to seven days. Each server shares repeated requests by reader and interval for the reader’s refresh period from completion. It retains at most 32 requests, runs four at once and queues eight. The card waits up to 250 ms and can use later results on the next poll. Each command gets up to ten seconds within its configured timeout. These reads stay out of routine snapshots, history, Day, Week and invitation replies.
+
 ## Parsers and writers
 
 A parser interprets command-bar text before the person confirms a card. Its stdin is:
