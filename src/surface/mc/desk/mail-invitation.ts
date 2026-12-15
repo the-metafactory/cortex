@@ -44,6 +44,13 @@ const blocking = (event: CalendarInterval): boolean => event.availability.status
 
 const overlaps = (event: CalendarInterval, span: Slot): boolean => event.at < span.end && (event.end ?? event.at + 1) > span.at;
 
+export function eventTiming(event: CalendarInterval, span: Slot): "outside" | "overlaps" | "unverified" {
+  if (event.at >= span.end) return "outside";
+  if (overlaps(event, span)) return "overlaps";
+  if (event.end === undefined || event.end < event.at || (event.end === event.at && event.at >= span.at)) return "unverified";
+  return "outside";
+}
+
 const unknownReason = (source: Extract<CalendarSourceState, { kind: "unknown" }>): string => `${source.id}: ${calendarReasons[source.reasonPhrase.code]}`;
 
 function qualifiedCalendars(calendar: CalendarAvailability, span: Slot): { covered: Map<string, string[]>; reasons: string[] } {
@@ -69,12 +76,15 @@ export function invitationConflicts(inv: Pick<MailInvitation, "summary" | "start
   const span = invitationSpan(inv);
   const { covered, reasons } = qualifiedCalendars(calendar, span);
   const events = calendar.events
-    .filter((e) => blocking(e) && overlaps(e, span) && !sameEvent(e, inv, span))
+    .filter((e) => blocking(e) && eventTiming(e, span) === "overlaps" && !sameEvent(e, inv, span))
     .filter((e) => covered.get(e.source)?.includes(e.calendarId) ?? reasons.length > 0)
     .sort((a, b) => a.at - b.at)
     .slice(0, MAX_CONFLICTS)
     .map((e): InvitationConflict => ({ title: e.title, at: e.at, ...(e.end !== undefined ? { end: e.end } : {}), calendar: e.calendar, maybe: e.availability.status === "unknown" }));
   if (events.length > 0) return { kind: "conflicts", events };
+  const uncertain = calendar.events.some(e => covered.get(e.source)?.includes(e.calendarId) && blocking(e) && !sameEvent(e, inv, span)
+    && eventTiming(e, span) === "unverified");
+  if (uncertain) reasons.push(calendarReasons["calendar.event-unverified"]);
   return reasons.length > 0 ? { kind: "unknown", reasons } : { kind: "clear" };
 }
 
