@@ -6,7 +6,7 @@ export type { MailRoundView } from "./mail-round";
 export type { RulingDecline, RulingExplanation } from "./ruling";
 export type { DeskSearchKind, DeskSearchOpenRoute, DeskSearchHit, DeskSearchResponse } from "./search";
 export type { BalanceDestination, BalanceProjectMiss, BalanceProjectResolved, BalanceDestinationsResponse } from "./balance";
-export type { SnoozeResult, SnoozeTime, SnoozeTimes } from "./mail";
+export type { SnoozeResult, SnoozeTime, SnoozeTimes, DeskMailDetailRequest, DeskMailDetailResponse, DeskMailDetailMessage, DeskMailDetailPrior } from "./mail";
 export type { RoutineDisplayMode, RoutineDisplayChoice, RoutineDisplaySource, RoutineDisplayEntry, RoutineDisplayResult } from "./routines";
 export type { DeskAskRouting, ConversationAskStart } from "./ask";
 export type { EvidenceAvailability, AskRefusalReason, DeskCardSource, DeadlineEvidenceLink, AskCardReference, AskReferenceView, AskRefusal } from "./ask-reference";

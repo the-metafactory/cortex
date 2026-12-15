@@ -231,3 +231,25 @@ export interface SnoozeResult {
   untilIso: string | null;
   labelPhrase?: DeskPhrase;
 }
+
+export interface DeskMailDetailRequest {
+  key: string;
+}
+
+export interface DeskMailDetailMessage {
+  messageId: string;
+  place: "inbox" | "archive" | "sent";
+  from: string;
+  receivedAt: string;
+  text: string;
+  quoted?: string;
+  truncated: boolean;
+}
+
+export type DeskMailDetailPrior =
+  | ({ status: "found" } & DeskMailDetailMessage)
+  | { status: "unknown" | "missing" | "failed" | "forbidden"; messageId: string };
+
+export type DeskMailDetailResponse =
+  | { status: "found"; current: DeskMailDetailMessage; prior: DeskMailDetailPrior[]; historyLimited: boolean }
+  | { status: "unknown" | "missing" | "failed" | "forbidden" | "unavailable" | "invalid" };

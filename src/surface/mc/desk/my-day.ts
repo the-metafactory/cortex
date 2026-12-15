@@ -91,6 +91,9 @@ export function readMyDay(db: Database, desk: DeskOptions, now: number, studio?:
 export function movedKeys(db: Database): Set<string> {
   return new Set(loadMeta(db).sources.map(s => s.fingerprint));
 }
+export function mailMovedToMyDay(db: Database, key: string): boolean {
+  return loadMeta(db).sources.some(source => source.kind === "mail" && source.key === key);
+}
 function requiredNode(state: AppState, id: string): OutlineNode {
   const node = findNode(state.outline, id);
   if (!node) throw new Error("That outline item no longer exists.");

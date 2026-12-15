@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.20.0";
+export declare const DESK_API_VERSION = "2.21.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -307,6 +307,32 @@ export interface SnoozeResult {
 	untilIso: string | null;
 	labelPhrase?: DeskPhrase;
 }
+export interface DeskMailDetailRequest {
+	key: string;
+}
+export interface DeskMailDetailMessage {
+	messageId: string;
+	place: "inbox" | "archive" | "sent";
+	from: string;
+	receivedAt: string;
+	text: string;
+	quoted?: string;
+	truncated: boolean;
+}
+export type DeskMailDetailPrior = ({
+	status: "found";
+} & DeskMailDetailMessage) | {
+	status: "unknown" | "missing" | "failed" | "forbidden";
+	messageId: string;
+};
+export type DeskMailDetailResponse = {
+	status: "found";
+	current: DeskMailDetailMessage;
+	prior: DeskMailDetailPrior[];
+	historyLimited: boolean;
+} | {
+	status: "unknown" | "missing" | "failed" | "forbidden" | "unavailable" | "invalid";
+};
 export type ParserProvider = "codex" | "pi";
 export type CandidateProvider = "claude" | ParserProvider;
 export type CandidateReason = "not-configured" | "not-permitted" | "already-attempted" | "parser-incapable" | "missing-reading" | "stale-reading" | "capped" | "quota-ineligible" | "eligible";
@@ -3647,6 +3673,10 @@ export interface DeskApiRouteTypes {
 	"POST /api/desk/wall/v1/layouts": {
 		request: WallLayoutRequest;
 		response: WallLayoutResponse;
+	};
+	"POST /api/desk/mail/detail": {
+		request: DeskMailDetailRequest;
+		response: DeskMailDetailResponse;
 	};
 	"GET /api/desk": {
 		response: DeskView | DeskDisabled;

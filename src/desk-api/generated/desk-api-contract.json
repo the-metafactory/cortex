@@ -1,5 +1,5 @@
 {
-  "version": "2.20.0",
+  "version": "2.21.0",
   "routes": [
     "DELETE /api/conversations/grants/{grantId}",
     "DELETE /api/desk/corrections",
@@ -108,6 +108,7 @@
     "POST /api/desk/items/defer",
     "POST /api/desk/links",
     "POST /api/desk/mail",
+    "POST /api/desk/mail/detail",
     "POST /api/desk/mail/dmarc",
     "POST /api/desk/mail/round",
     "POST /api/desk/mail/rules",
