@@ -67,12 +67,11 @@ async function forSpan(span: Slot, ctx: Context): Promise<CalendarAvailability> 
     if (!target) return state;
     if (target.kind === "unknown") return target;
     if (target.kind !== "calendar" || target.from > span.at || target.to < span.end) return state;
-    const uncertain = targeted.events.some(e => e.source === state.id && e.at < span.end && e.availability.status !== "free" && (e.end === undefined || e.end <= e.at));
-    return uncertain ? { id: state.id, kind: "unknown", reasonPhrase: { code: "calendar.event-unverified" } } : target;
+    return target;
   });
   const conflicts = new Map<string, CalendarAvailability["events"][number]>();
   for (const event of [...routine.events, ...current.events, ...targeted.events]) {
-    if (event.availability.status === "free" || event.at >= span.end || (event.end !== undefined && event.end <= span.at)) continue;
+    if (event.availability.status === "free" || event.at >= span.end || (event.end !== undefined && event.end > event.at && event.end <= span.at)) continue;
     const key = JSON.stringify([event.key, event.at, event.end]);
     if (!conflicts.has(key) || event.availability.status === "busy") conflicts.set(key, event);
   }

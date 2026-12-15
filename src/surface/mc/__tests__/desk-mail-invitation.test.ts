@@ -374,7 +374,7 @@ describe("invitation calendar window", () => {
   beforeEach(() => { db = initDatabase(":memory:"); });
   afterEach(() => db.close());
 
-  function setup(target: (id: string) => string | Promise<string>, invitation = request, count = 2, routineRead = () => report([], { ...complete, ...routine })) {
+  function setup(target: (id: string) => string | Promise<string>, invitation = request, count = 2, routineRead: (id: string) => string = () => report([], { ...complete, ...routine })) {
     const calls: unknown[] = [];
     const sources = ["mail", "one", "two"].map(id => ({ id, command: [id], everySeconds: 60, timeoutSeconds: 30 }));
     const items = Array.from({ length: count }, (_, i) => mail({ id: "message-" + i, invitation: i < 2 ? invitation : { ...invitation, start: iso(Date.parse(start) + i * DAY), end: iso(Date.parse(end) + i * DAY) } }));
@@ -383,11 +383,11 @@ describe("invitation calendar window", () => {
         calls.push([id, env.DESK_CALENDAR_FROM, env.DESK_CALENDAR_TO]);
         return target(id!);
       }
-      return id === "mail" ? JSON.stringify({ capabilities: ["attention"], items }) : routineRead();
+      return id === "mail" ? JSON.stringify({ capabilities: ["attention"], items }) : routineRead(id!);
     });
     const read = async (now = NOW) => {
       const view = await composeDesk(db, { ...mailDesk(undefined), sources }, undefined, { now, sourceCache });
-      expect(view.calendarAvailability?.events).toEqual([]);
+      expect(view.calendarAvailability?.events).toHaveLength(sourceCache.cached().flatMap(r => r.events).length);
       if (now === NOW) expect(sourceCache.cached().find(r => r.id === "one")?.calendarCoverage?.to).toBe(routine.to);
       return view.items.flatMap(item => item.invitation ? [item.invitation.conflicts] : []);
     };
@@ -456,6 +456,13 @@ describe("invitation calendar window", () => {
     await Bun.sleep(5);
     expect((await read(NOW + 60_000))[0]?.kind).toBe("unknown");
     expect((await read(NOW + 60_001))[0]?.kind).toBe("unknown");
+  });
+
+  test("an unverified routine event prevents clear when a second reader covers the requested window", async () => {
+    const unverified = { ...meeting("Review"), start: iso(Date.parse(start) - 60_000), end: undefined };
+    const { read, calls } = setup(() => report(), request, 2, id => id === "one" ? report([], { ...complete, ...routine }) : report([unverified], { ...complete, from: routine.from }));
+    expect((await read())[0]?.kind).toBe("unknown");
+    expect(calls).toEqual([["one", start, end]]);
   });
 
   test("passes the UTC window only to the child reader", async () => {

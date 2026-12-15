@@ -75,6 +75,9 @@ export function invitationConflicts(inv: Pick<MailInvitation, "summary" | "start
     .slice(0, MAX_CONFLICTS)
     .map((e): InvitationConflict => ({ title: e.title, at: e.at, ...(e.end !== undefined ? { end: e.end } : {}), calendar: e.calendar, maybe: e.availability.status === "unknown" }));
   if (events.length > 0) return { kind: "conflicts", events };
+  const uncertain = calendar.events.some(e => covered.get(e.source)?.includes(e.calendarId) && blocking(e) && !sameEvent(e, inv, span)
+    && e.at < span.end && (e.end === undefined || e.end <= e.at));
+  if (uncertain) reasons.push(calendarReasons["calendar.event-unverified"]);
   return reasons.length > 0 ? { kind: "unknown", reasons } : { kind: "clear" };
 }
 
