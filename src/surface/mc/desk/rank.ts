@@ -6,7 +6,7 @@ import type { RangerMap, RangerMapNode, RangerNeedsYou, RangerState } from "./so
 import { laneHolderName, rangerItemKey, rangerTitles } from "./sources/ranger";
 import { approvable, retryable } from "./actions";
 import { agentQuestion, RULING_ACTION, type RulingExplanation } from "./ruling";
-import { clock, DAY_MS, startOfDay } from "./time";
+import { clock, DAY_MS, localDay, startOfDay } from "./time";
 import { isUnimportant, isVip } from "./vips";
 import { deadlineLine, deadlineToday } from "./deadline";
 import { eventKey, UNIMPORTANT_REASON, upcomingMeetings, type ClassifierEvent, type MailCategory, type MailClassification } from "./classify";
@@ -457,13 +457,35 @@ export interface MailInput {
   invitations?: ReadonlyMap<string, InvitationView>;
 }
 
-const STOPWORDS = new Set(["meeting", "update", "about", "with", "from", "your", "termin", "sitzung", "einladung", "invitation", "accepted", "re", "fw", "aw", "wg"]);
+const STOPWORDS = new Set(["agenda", "meeting", "update", "about", "with", "from", "your", "termin", "sitzung", "einladung", "invitation", "accepted", "re", "fw", "aw", "wg"]);
 const words = (s: string): Set<string> =>
   new Set(s.toLowerCase().split(/[^\p{L}]+/u).filter((w) => w.length >= 4 && !STOPWORDS.has(w)));
 
+function subjectDates(subject: string): string[] {
+  const dates = subject.match(/\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\.\d{1,2}\.\d{4})\b/g) ?? [];
+  return dates.map(date => {
+    const parts = date.includes(".") ? date.split(".").reverse() : date.split("-");
+    return parts.map(part => part.padStart(2, "0")).join("-");
+  });
+}
+
 export function meetingFor(subject: string, events: SourceEvent[], now: number): SourceEvent | undefined {
   const subjectWords = words(subject);
-  return upcomingMeetings(events, now).find((e) => [...words(e.title)].some((w) => subjectWords.has(w)));
+  if (subjectWords.size < 2) return undefined;
+  const dates = subjectDates(subject);
+  let best: SourceEvent | undefined;
+  let bestCount = 1;
+  for (const event of upcomingMeetings(events, now)) {
+    if (dates.some(date => date !== localDay(Date.parse(event.start)))) continue;
+    const shared = [...words(event.title)].filter(word => subjectWords.has(word)).length;
+    if (shared > bestCount) {
+      best = event;
+      bestCount = shared;
+    } else if (shared === bestCount) {
+      best = undefined;
+    }
+  }
+  return best;
 }
 
 const dayName = (at: number, now: number): string => {
