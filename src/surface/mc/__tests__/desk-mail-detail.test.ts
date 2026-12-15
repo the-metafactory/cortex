@@ -90,6 +90,12 @@ afterEach(async () => { await fixture?.close(); fixture = undefined; });
 const body = (response: Response): Promise<DeskMailDetailResponse> => response.json() as Promise<DeskMailDetailResponse>;
 const requestFor = (messageId: string) => ({ action: "detail", account: ACCOUNT, messageId });
 
+async function expectNoDetailAfterRemoval(rig: ReturnType<typeof openFixture>): Promise<void> {
+  expect(await body(await rig.request())).toEqual({ status: "unknown" });
+  expect((await rig.list()).items.some(item => item.key === KEY)).toBe(false);
+  expect(rig.calls()).toEqual([]);
+}
+
 describe("Desk mail detail through the configured command", () => {
   it("reads the complete reply with quoted history only on demand and follows the exact Sent reference", async () => {
     fixture = openFixture({ [ID]: found(ID, { references: [PREVIOUS] }), [PREVIOUS]: prior(PREVIOUS) });
@@ -165,9 +171,7 @@ describe("Desk mail detail through the configured command", () => {
       action: "snooze", key: KEY, until: { kind: "date", date: "2026-12-17" },
     });
     expect(snoozed.status).toBe(200);
-    expect(await body(await fixture.request())).toEqual({ status: "unknown" });
-    expect((await fixture.list()).items.some(item => item.key === KEY)).toBe(false);
-    expect(fixture.calls()).toEqual([]);
+    await expectNoDetailAfterRemoval(fixture);
   });
 
   it("refuses an inbox copy also listed as Junk and never accepts the Junk card key", async () => {
@@ -188,9 +192,7 @@ describe("Desk mail detail through the configured command", () => {
       command: { op: "todo", key: KEY, fingerprint: card?.todoFingerprint },
     });
     expect(moved.status).toBe(200);
-    expect(await body(await fixture.request())).toEqual({ status: "unknown" });
-    expect((await fixture.list()).items.some(item => item.key === KEY)).toBe(false);
-    expect(fixture.calls()).toEqual([]);
+    await expectNoDetailAfterRemoval(fixture);
   });
 
   it("refuses an ambiguous account before invoking the command", async () => {
