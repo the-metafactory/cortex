@@ -503,12 +503,13 @@ export async function composeDesk(
   const repositories = mentionRepositories(desk.areas, desk.conversationProjects ?? [], rangerResult?.state ?? null);
   const decorate = (i: DeskItem): DeskItem => withCardBlock(withAskReference(withMentions({ ...i, lane: deskLane(i), todoFingerprint: sourceIdentity(i) }, repositories)), blocks, myDay);
   const dayItems = items.filter(i => !moved.has(sourceIdentity(i))).map(decorate);
+  const movedMail = new Set(items.filter((i) => i.kind === "mail" && moved.has(sourceIdentity(i))).map((i) => mailIdOf(i.key)));
   const heldMail = roundMail.filter((m) => held.has(m.id));
   const heldInterrupting = heldMail.length > 0
     ? markInterrupts(mailItems({ ...mailItemOptions(heldMail), invitations: new Map() }), rules, readDeliveries(db), now, { switches: interruptSwitches, vips: vipSet, today: todayCalendar, feedback: readFeedback(db, now) })
     : [];
   const interrupting = new Set([...corrected, ...heldInterrupting].filter((item) => item.kind === "mail" && item.interrupt?.reason && (MAIL_ROUND_INTERRUPT_REASONS as readonly string[]).includes(item.interrupt.reason.code)).map((item) => item.key));
-  const mailRound = readMailRound(db, { now, slots: desk.mailRounds?.slots, availability, mail: roundMail, sweeps, digests, interrupting, readings });
+  const mailRound = readMailRound(db, { now, slots: desk.mailRounds?.slots, availability, mail: roundMail.filter((m) => !movedMail.has(m.id)), sweeps, digests, interrupting, readings });
   const balance = loadBalanceState(db);
   const dayOff = dayOffOrder(desk.myDay?.dayOff, now, myDay, dayItems, ranger, balance);
   return {
