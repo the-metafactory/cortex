@@ -666,6 +666,7 @@ export const DeskSchema = z.object({
           trash: z.array(z.string().min(1)).min(1).optional(),
           draft: z.array(z.string().min(1)).min(1).optional(),
           history: z.array(z.string().min(1)).min(1).optional(),
+          detail: z.array(z.string().min(1)).min(1).optional(),
           timeoutSeconds: z.number().int().min(1).max(120).default(30),
         })
         .optional(),

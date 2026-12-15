@@ -19,7 +19,7 @@
 
 import { z } from 'zod';
 
-export declare const DESK_ADAPTER_SDK_VERSION = "1.25.0";
+export declare const DESK_ADAPTER_SDK_VERSION = "1.26.0";
 declare const AUTH_VERDICTS: readonly [
 	"pass",
 	"fail",
@@ -508,6 +508,39 @@ export declare const MailInvitationReplyCommandRequestSchema: z.ZodObject<{
 	}>;
 	requestId: z.ZodString;
 }, z.core.$strip>;
+export declare const MailDetailCommandRequestSchema: z.ZodObject<{
+	account: z.ZodString;
+	messageId: z.ZodString;
+	action: z.ZodLiteral<"detail">;
+}, z.core.$strict>;
+export declare const MailDetailCommandResultSchema: z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodDiscriminatedUnion<[
+	z.ZodObject<{
+		status: z.ZodLiteral<"found">;
+		place: z.ZodEnum<{
+			archive: "archive";
+			inbox: "inbox";
+			sent: "sent";
+		}>;
+		from: z.ZodString;
+		to: z.ZodOptional<z.ZodArray<z.ZodString>>;
+		receivedAt: z.ZodISODateTime;
+		text: z.ZodString;
+		quoted: z.ZodOptional<z.ZodString>;
+		truncated: z.ZodBoolean;
+		references: z.ZodArray<z.ZodString>;
+		account: z.ZodString;
+		messageId: z.ZodString;
+	}, z.core.$strict>,
+	z.ZodObject<{
+		status: z.ZodEnum<{
+			unknown: "unknown";
+			missing: "missing";
+			failed: "failed";
+		}>;
+		account: z.ZodString;
+		messageId: z.ZodString;
+	}, z.core.$strict>
+], "status">>;
 export declare const MailMoveCommandResultSchema: z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodCatch<z.ZodObject<{
 	message: z.ZodCatch<z.ZodString>;
 	folder: z.ZodCatch<z.ZodPipe<z.ZodString, z.ZodTransform<string | null, string>>>;

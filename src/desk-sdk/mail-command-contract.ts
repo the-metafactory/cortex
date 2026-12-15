@@ -22,6 +22,26 @@ function commandJson(output: unknown): unknown {
   }
 }
 
+const detailIdentifier = z.string().min(1).max(998).refine(value => value.trim() === value && !/[\r\n\0]/.test(value));
+const detailMessageId = detailIdentifier.refine(value => !/[\s<>]/.test(value));
+const detailTarget = { account: detailIdentifier, messageId: detailMessageId };
+export const MailDetailCommandRequestSchema = z.strictObject({ action: z.literal("detail"), ...detailTarget });
+export const MailDetailCommandResultSchema = z.preprocess(commandJson, z.discriminatedUnion("status", [
+  z.strictObject({
+    ...detailTarget,
+    status: z.literal("found"),
+    place: z.enum(["inbox", "archive", "sent"]),
+    from: z.string().min(1).max(998),
+    to: z.array(z.string().min(1).max(998)).max(100).optional(),
+    receivedAt: z.iso.datetime({ offset: true }),
+    text: z.string().max(262144),
+    quoted: z.string().max(262144).optional(),
+    truncated: z.boolean(),
+    references: z.array(detailMessageId).max(100),
+  }),
+  z.strictObject({ ...detailTarget, status: z.enum(["unknown", "missing", "failed"]) }),
+]));
+
 const optionalMessage = z.string().catch("");
 const optionalFolder = z.string().trim().transform(folder => folder ? folder.slice(0, 200) : null).catch(null);
 

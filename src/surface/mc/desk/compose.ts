@@ -107,6 +107,7 @@ export interface DeskRuntime {
   options?: DeskOptions;
   ledger: HandledLedger;
   sourceCache?: SourceCache;
+  mailDetailCards?: ReadonlySet<string>;
   recentWrites?: RecentCalendarWrites;
   autonomy?: InterruptLoop | null;
   goalChecks?: GoalChecks;

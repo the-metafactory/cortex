@@ -332,6 +332,39 @@ The recipient and subject come from the cached source reading. The person writes
 
 Both commands require `account` on the source mail item. Their stdout is not a structured result contract. On a timeout, Cortex warns that the operation may have completed. A command should independently validate the account, message id, and operation before changing anything.
 
+### Mail detail
+
+<!-- glossary-ignore: message -->
+
+Desk API 2.21.0 reads mail details on demand with `POST /api/desk/mail/detail` and JSON `{"key":"mail:reply@example.org"}`. The key must identify a mail card or round entry in the latest Desk view from a current, configured source. Cortex checks the stack principal and accepts a direct loopback connection. A client cannot provide an account, a Message-ID or a list of history keys. Responses are non-cacheable. An expired source reading returns `unknown` at admission. A reply already being read still requires the card and its identity to remain visible.
+
+Set `mc.desk.mail.actions.detail` to the argv of a reader that supports the SDK 1.26.0 `MailDetailCommandRequestSchema` and `MailDetailCommandResultSchema`. The command reads one JSON request from stdin. It must independently scope the lookup to the exact account and bare Message-ID. Its stdout is one result on exit 0.
+
+```json
+{"action":"detail","account":"work","messageId":"reply@example.org"}
+```
+
+```json
+{
+  "status": "found",
+  "account": "work",
+  "messageId": "reply@example.org",
+  "place": "inbox",
+  "from": "sender@example.org",
+  "receivedAt": "2026-12-15T09:00:00Z",
+  "text": "Thank you.\n\nThe second section needs a measured estimate.",
+  "quoted": "> Can you review the second section?",
+  "truncated": false,
+  "references": ["previous@example.org"]
+}
+```
+
+Use bare addresses in `from` and in optional `to`. For Sent, include the actual recipients in `to` and use the sent timestamp for `receivedAt`. For inbox and archive, use the timestamp used by the source listing. Return references from the mail's reply headers, oldest first, with the direct parent last when known. Do not infer references from the subject. Search the configured account's Inbox, Archive and Sent independently of the recent listing. Keep line breaks in current text. Return `quoted` only when the split is clear. Keep uncertain text inline. Each field can hold up to 262,144 characters and `truncated` is required when text was shortened.
+
+If the reader cannot establish the exact identity, return `status: "unknown"` with the requested account and Message-ID. Use `"missing"` when the scoped search completed and the mail is absent, and `"failed"` when the search could not complete. These outcomes carry no message fields. The separate `history` command remains a status check and cannot answer detail requests.
+
+The HTTP result returns `status: "found"`, `current`, `prior` and `historyLimited`. Cortex follows at most four explicit, distinct references and accepts older messages from the same account. A prior message must be dated before the current reply. A prior incoming message must have the same sender. A Sent message must include the current sender in its recipients. A mismatch is withheld with a typed status. `historyLimited` indicates more references than the four-read limit. The request has a shared 12-second command deadline and accepts up to eight million bytes of cumulative command output. The feature does not poll, persist, log or send detail text to models.
+
 ## Transports
 
 With `interruptions.transport: command`, the transport receives:

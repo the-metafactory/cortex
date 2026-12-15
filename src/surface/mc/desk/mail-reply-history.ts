@@ -36,7 +36,7 @@ export const INDIRECT_REPLY = "handoff-reply-uncertain";
 export const STALE_TARGET = "reply-target-superseded";
 
 // glossary-ignore: message
-const bareMessageId = (id: string) => id.trim().replace(/^<|>$/g, "");
+export const bareMessageId = (id: string) => id.trim().replace(/^<|>$/g, "");
 const key = (account: string, id: string) => JSON.stringify([account, bareMessageId(id)]);
 
 export const replyTargetKey = (target: Pick<ReplyTarget, "sourceId" | "account" | "id">) =>
@@ -213,11 +213,15 @@ export async function refreshReplyHistory(target: ReplyTarget, context: ReplySou
 
 const RECEIVED_TOLERANCE_MS = 2 * 60_000;
 
+export function sameMailReceivedAt(readAt: string | undefined, listedAt: string): boolean {
+  const delta = readAt ? Math.abs(Date.parse(readAt) - Date.parse(listedAt)) : NaN;
+  return Number.isFinite(delta) && delta <= RECEIVED_TOLERANCE_MS;
+}
+
 function judgeLookup(found: Awaited<ReturnType<HistoryLookup>>, target: ReplyTarget): ReplyHistory {
   if (found.kind === "gone") return "gone";
   if (found.kind === "removed") return "removed";
   if (found.kind === "failed") return "lookupFailed";
-  const delta = found.receivedAt ? Math.abs(Date.parse(found.receivedAt) - Date.parse(target.receivedAt)) : NaN;
-  if (found.from?.toLowerCase() !== target.from.address.toLowerCase() || !Number.isFinite(delta) || delta > RECEIVED_TOLERANCE_MS) return "unknown";
+  if (found.from?.toLowerCase() !== target.from.address.toLowerCase() || !sameMailReceivedAt(found.receivedAt, target.receivedAt)) return "unknown";
   return laterThan(found.laterAt ? Date.parse(found.laterAt) : undefined, target.receivedAt) ? "superseded" : "incomplete";
 }

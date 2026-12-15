@@ -43,6 +43,6 @@ describe("desk-sdk command contract", () => {
   });
 
   test("the version is the one this contract shipped in", () => {
-    expect(DESK_ADAPTER_SDK_VERSION).toBe("1.25.0");
+    expect(DESK_ADAPTER_SDK_VERSION).toBe("1.26.0");
   });
 });

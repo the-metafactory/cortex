@@ -4,7 +4,7 @@ import { handleDiscovery } from "./api/portfolio-discovery";
 import { wallRoutes } from "./api/wall-routes";
 import { displayRequest, layoutInput, manageDisplays, startWall } from "./api/wall";
 import { handleProjectEdit } from "./api/portfolio-projects";
-import { DESK_OUTCOMES_PATH, DESK_PORTFOLIO_PLAN_PATH, DESK_DISCOVERY_PATH, DESK_PROJECTS_PATH, DESK_LIVE_WORK_PATH, DESK_PLACEMENT_PATH } from "../../desk-api/routes";
+import { DESK_OUTCOMES_PATH, DESK_PORTFOLIO_PLAN_PATH, DESK_DISCOVERY_PATH, DESK_PROJECTS_PATH, DESK_LIVE_WORK_PATH, DESK_PLACEMENT_PATH, DESK_MAIL_DETAIL_PATH } from "../../desk-api/routes";
 import { handleWallCatalog } from "./api/wall-catalog";
 import { handleDeskLiveWork, handleDeskPlacement, type PlacementAccess } from "./api/desk-live-work";
 import type { LiveWorkAccess } from "./desk/live-work";
@@ -113,6 +113,7 @@ import { handleDeskTaskHandoff } from "./api/desk-task-handoff";
 import type { TaskDispatchBus } from "./desk/task-handoff";
 import { handleDeskLinks } from "./api/desk-links";
 import { DESK_MEETING_BRIEF_PATH, handleDeskMeetingBrief } from "./api/desk-meeting-brief";
+import { handleDeskMailDetail } from "./api/desk-mail-detail";
 import { DESK_MEETING_PREVIOUS_PATH, handleDeskMeetingPrevious } from "./api/desk-meeting-previous";
 import { handleDeskGraphRepositories } from "./api/desk-graph-repositories";
 import { handleDeskGraphSurfaces } from "./api/desk-graph-surfaces";
@@ -494,7 +495,7 @@ export function startServer(
 
       if (url.pathname.startsWith("/api/")) {
         if (req.method === "GET" && /^\/api\/conversations\/[^/]+\/stream$/.test(url.pathname)) server.timeout(req, 0);
-        if (req.method === "POST" && ["/api/desk/studio/session", "/api/desk/mail", DESK_OUTLINE_ASK_PATH].includes(url.pathname)) server.timeout(req, 180);
+        if (req.method === "POST" && ["/api/desk/studio/session", "/api/desk/mail", DESK_MAIL_DETAIL_PATH, DESK_OUTLINE_ASK_PATH].includes(url.pathname)) server.timeout(req, 180);
         if (req.method === "POST" && ["/api/desk/ask", "/api/desk/create", "/api/desk/routines", "/api/desk/routine-capability", "/api/desk/routine-editor"].includes(url.pathname)) server.timeout(req, 0);
         if (req.method === "POST" && /^\/api\/attention\/[^/]+\/resolve$/.test(url.pathname)) {
           server.timeout(req, 0);
@@ -736,6 +737,8 @@ async function handleApi(
 
   if (pathname === DESK_ADAPTER_FRAMES_PATH || pathname.startsWith(`${DESK_ADAPTER_FRAMES_PATH}/`)) return handleDeskAdapterFrames(req, url, guard, views.adapterFrames);
   if (pathname === DESK_ADAPTER_ASSET_PATH || pathname.startsWith(`${DESK_ADAPTER_ASSET_PATH}/`)) return handleDeskAdapterAssets(req, url, guard, adapterAssets);
+
+  if (pathname === DESK_MAIL_DETAIL_PATH) return handleDeskMailDetail(req, db, desk, guard, url);
 
   const deskFlowsRead = pathname === DESK_FLOWS_PATH || pathname.startsWith(`${DESK_FLOWS_PATH}/`);
   const studioDraftRoute = /^\/api\/desk\/studio\/([^/]+)\/draft$/.exec(pathname);

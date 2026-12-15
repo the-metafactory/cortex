@@ -1,4 +1,4 @@
-import type { OutcomeRequest, OutcomeWorkspace, PortfolioPlanRequest, PortfolioPlanResponse, PortfolioDiscoveryRequest, PortfolioDiscoveryResponse, WallApproval, WallAudience, StrategicEdit, StrategicResult, WallCatalog, WallCatalogEdit, WallCommand, WallDisplays, WallSelection, WallSignal, WallSnapshot, WallLayoutRequest, WallLayoutResponse, AskReferenceView, AskRefusal, ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
+import type { OutcomeRequest, OutcomeWorkspace, PortfolioPlanRequest, PortfolioPlanResponse, PortfolioDiscoveryRequest, PortfolioDiscoveryResponse, WallApproval, WallAudience, StrategicEdit, StrategicResult, WallCatalog, WallCatalogEdit, WallCommand, WallDisplays, WallSelection, WallSignal, WallSnapshot, WallLayoutRequest, WallLayoutResponse, AskReferenceView, AskRefusal, ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, DeskMailDetailRequest, DeskMailDetailResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
 
 declare const BODY: unique symbol;
 
@@ -87,6 +87,7 @@ export interface DeskApiRouteTypes {
   "GET /api/desk/wall/v1/snapshot": { selection: WallSelection; response: WallSnapshot };
   "GET /api/desk/wall/v1/changes": { selection: WallSelection; response: never; frame: WallSignal };
   "POST /api/desk/wall/v1/layouts": { request: WallLayoutRequest; response: WallLayoutResponse };
+  "POST /api/desk/mail/detail": { request: DeskMailDetailRequest; response: DeskMailDetailResponse };
   "GET /api/desk": { response: DeskView | DeskDisabled };
   "GET /api/desk/live-work": { response: LiveWorkSnapshot };
   "GET /api/desk/placement": { response: PlacementSnapshot };
