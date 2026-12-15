@@ -1,4 +1,4 @@
-import type { OutcomeRequest, OutcomeWorkspace, PortfolioPlanRequest, PortfolioPlanResponse, PortfolioDiscoveryRequest, PortfolioDiscoveryResponse, WallApproval, WallAudience, StrategicEdit, StrategicResult, WallCatalog, WallCatalogEdit, WallCommand, WallDisplays, WallSelection, WallSignal, WallSnapshot, WallLayoutRequest, WallLayoutResponse, AskReferenceView, AskRefusal, ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, DeskMailDetailRequest, DeskMailDetailResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
+import type { OutcomeTrendRequest, OutcomeTrendWorkspace, OutcomeRequest, OutcomeWorkspace, PortfolioPlanRequest, PortfolioPlanResponse, PortfolioDiscoveryRequest, PortfolioDiscoveryResponse, WallApproval, WallAudience, StrategicEdit, StrategicResult, WallCatalog, WallCatalogEdit, WallCommand, WallDisplays, WallSelection, WallSignal, WallSnapshot, WallLayoutRequest, WallLayoutResponse, AskReferenceView, AskRefusal, ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, DeskMailDetailRequest, DeskMailDetailResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
 
 declare const BODY: unique symbol;
 
@@ -71,6 +71,8 @@ export interface ConversationAskResponse extends ConversationWrittenResponse {
 
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
 export interface DeskApiRouteTypes {
+  "GET /api/desk/portfolio/outcomes/trend": { response: OutcomeTrendWorkspace };
+  "POST /api/desk/portfolio/outcomes/trend": { request: OutcomeTrendRequest; response: OutcomeTrendWorkspace };
   "GET /api/desk/portfolio/outcomes": { response: OutcomeWorkspace };
   "POST /api/desk/portfolio/outcomes": { request: OutcomeRequest; response: OutcomeWorkspace };
   "GET /api/desk/portfolio/plan": { response: PortfolioPlanResponse };
