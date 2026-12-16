@@ -1,3 +1,4 @@
+import { OUTCOME_TREND_SQL, OUTCOME_TREND_TABLES } from "../desk/portfolio-outcome-trend-schema";
 import { DISCOVERY_SQL } from "../desk/portfolio-discovery-schema";
 import { ATTENTION_KINDS, ATTENTION_RESOLUTIONS } from "../types";
 import { MAIL_LOG_SQL, MAIL_VECTORS_SQL } from "../desk/mail-log-schema";
@@ -115,6 +116,7 @@ export const TABLE_NAMES = [
   "wall_observations",
   "wall_metric_grants",
   "wall_catalog",
+  ...OUTCOME_TREND_TABLES,
   "desk_portfolio_outcomes",
   "desk_portfolio_outcome_reviews",
   "desk_portfolio_outcome_receipts",
@@ -233,6 +235,7 @@ export const SCHEMA_SQL: string[] = [
   ...SWEEP_SQL,
   ...TRUST_SQL,
   ...DISCOVERY_SQL,
+  ...OUTCOME_TREND_SQL,
   `CREATE TABLE IF NOT EXISTS desk_portfolio_outcomes (
     scope TEXT NOT NULL, id TEXT NOT NULL, goal TEXT NOT NULL, title TEXT NOT NULL,
     criterion TEXT NOT NULL, trial TEXT NOT NULL, PRIMARY KEY(scope, id)

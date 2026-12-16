@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.21.0";
+export declare const DESK_API_VERSION = "2.22.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -3571,6 +3571,62 @@ export interface PortfolioPlanResponse {
 	handoff: PlanExport | null;
 	enforcement: false;
 }
+export type OutcomeOpeningScore = "helped" | "missed" | "unknown";
+export type OutcomeMaturity = "provisional" | "advanced";
+export interface OutcomeOpening {
+	id: string;
+	at: number;
+	score: OutcomeOpeningScore;
+	upkeepMinutes: number | null;
+	unsupportedClaim: boolean;
+}
+export interface OutcomeCounterevidence {
+	repository: string;
+	number: number;
+	day: string;
+	at: number;
+}
+export interface OutcomeTrendRequest {
+	approved: true;
+	expectedVersion: string;
+	action: {
+		kind: "open";
+		openingId: string;
+	} | ({
+		kind: "score";
+		openingId: string;
+	} & Pick<OutcomeOpening, "score" | "upkeepMinutes" | "unsupportedClaim">) | ({
+		kind: "counterevidence";
+	} & Omit<OutcomeCounterevidence, "at">) | {
+		kind: "confirm";
+		proposalId: string;
+	};
+}
+export interface OutcomeTrendWorkspace {
+	version: string;
+	day: string;
+	dayStartedAt: number;
+	canRecord: boolean;
+	trend: {
+		outcome: "situational-awareness";
+		goal: "G11";
+		maturity: OutcomeMaturity;
+		openings: OutcomeOpening[];
+		counterevidence: OutcomeCounterevidence[];
+		helped: number | null;
+		missed: number | null;
+		unknown: number | null;
+		upkeepMinutes: number | null;
+		proposal: {
+			id: string;
+			target: OutcomeMaturity;
+		} | null;
+	};
+	receipt?: {
+		requestId: string;
+		replayed: boolean;
+	};
+}
 declare const BODY: unique symbol;
 /** A `Response` that carries the JSON body type it was built from, so a handler that declares it as its return type cannot send another shape. */
 export interface TypedResponse<Body> extends Response {
@@ -3607,6 +3663,13 @@ export interface ConversationAskResponse extends ConversationWrittenResponse {
 }
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
 export interface DeskApiRouteTypes {
+	"GET /api/desk/portfolio/outcomes/trend": {
+		response: OutcomeTrendWorkspace;
+	};
+	"POST /api/desk/portfolio/outcomes/trend": {
+		request: OutcomeTrendRequest;
+		response: OutcomeTrendWorkspace;
+	};
 	"GET /api/desk/portfolio/outcomes": {
 		response: OutcomeWorkspace;
 	};
