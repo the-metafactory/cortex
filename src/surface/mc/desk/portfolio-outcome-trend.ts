@@ -73,7 +73,9 @@ function append(db: Database, scope: string, current: OutcomeTrendWorkspace, act
         VALUES (?, ?, ?, ?, ?) ON CONFLICT(scope, id) DO NOTHING`, [scope, action.openingId, current.day, now, next]).changes;
     case "score": {
       const changes = db.run(`UPDATE desk_strategy_openings
-        SET score = ?, upkeep_minutes = ?, unsupported = ?, scored = ? WHERE scope = ? AND id = ? AND day = ?`,
+        SET score = ?1, upkeep_minutes = ?2, unsupported = ?3,
+            scored = CASE WHEN score <> ?1 THEN ?4 ELSE scored END
+        WHERE scope = ?5 AND id = ?6 AND day = ?7`,
       [action.score, action.upkeepMinutes, Number(action.unsupportedClaim), next, scope, action.openingId, current.day]).changes;
       return changes || { error: "invalid" };
     }

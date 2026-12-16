@@ -98,6 +98,16 @@ test("fresh Helped openings after adverse evidence can advance across local days
   expect(read().trend).toMatchObject({ helped: 1, missed: 0, maturity: "provisional", proposal: { target: "advanced" } });
 });
 
+test("editing upkeep on a previously recorded Missed does not propose reversion", () => {
+  using db = initDatabase(":memory:");
+  const { act, open, read, score } = scenario(db);
+  const earlier = open();
+  score(earlier, "missed", 1);
+  for (let index = 0; index < 3; index++) score(open(), "helped", 1);
+  act({ kind: "confirm", proposalId: read().trend.proposal?.id ?? "" });
+  expect(score(earlier, "missed", 3).trend).toMatchObject({ maturity: "advanced", missed: 1, upkeepMinutes: 6, proposal: null });
+});
+
 test("versioned trend HTTP authorizes the local principal and persists opening receipts", async () => {
   const fixture = await catalogFixture();
   try {
