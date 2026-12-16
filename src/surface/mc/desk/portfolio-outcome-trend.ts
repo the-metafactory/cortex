@@ -7,6 +7,7 @@ import { portfolioScope } from "./portfolio-discovery-store";
 import { revision } from "./portfolio-reader";
 import { localDay, startOfDay } from "./time";
 
+const outcome = "situational-awareness";
 const uuid = z.uuid().refine(value => !value.startsWith("00000000-0000-0000-0000-")).transform(value => value.toLowerCase());
 const day = z.iso.date();
 const repository = z.string().max(140).regex(/^[a-z\d](?:[a-z\d-]{0,38})\/[a-z\d_.-]{1,100}$/i)
@@ -33,12 +34,12 @@ function proposedTarget(db: Database, scope: string, state: Maturity): OutcomeMa
       .get(scope, state.confirmed);
     return missed ? "provisional" : null;
   }
-  const results = db.query<{ helped: number; blocked: number }, [string, number]>(
-    `SELECT count(*) FILTER (WHERE score = 'helped') AS helped,
-            count(*) FILTER (WHERE score = 'missed' OR unsupported = 1) AS blocked
-     FROM desk_strategy_openings WHERE scope = ? AND opened > ?`,
-  ).get(scope, state.confirmed);
-  return results && results.helped >= 3 && results.blocked === 0 ? "advanced" : null;
+  const results = db.query<{ helped: number }, [string, number, string, number]>(
+    `SELECT count(*) AS helped FROM desk_strategy_openings WHERE scope = ? AND score = 'helped'
+       AND opened > (SELECT coalesce(max(opened), ?) FROM desk_strategy_openings
+         WHERE scope = ? AND opened > ? AND (score = 'missed' OR unsupported = 1))`,
+  ).get(scope, state.confirmed, scope, state.confirmed);
+  return results && results.helped >= 3 ? "advanced" : null;
 }
 
 function snapshot(db: Database, scope: string, now: number, sequence: number, canRecord: boolean): OutcomeTrendWorkspace {
@@ -60,7 +61,7 @@ function snapshot(db: Database, scope: string, now: number, sequence: number, ca
   const upkeepMinutes = openings.length && openings.every(row => row.upkeepMinutes !== null)
     ? openings.reduce((sum, row) => sum + (row.upkeepMinutes ?? 0), 0) : null;
   return { version, day: today, dayStartedAt, canRecord, trend: {
-    outcome: "situational-awareness", goal: "G11", maturity: state.maturity, openings, counterevidence,
+    outcome, goal: "G11", maturity: state.maturity, openings, counterevidence,
     helped: count("helped"), missed: count("missed"), unknown: count("unknown"), upkeepMinutes, proposal,
   } };
 }
@@ -97,7 +98,8 @@ function append(db: Database, scope: string, current: OutcomeTrendWorkspace, act
 
 export function outcomeTrend(db: Database, context: Context, now: number, input?: Mutation) {
   const run = db.transaction((): OutcomeTrendWorkspace | ErrorResult => {
-    const scope = context.desk.catalogHome ? portfolioScope(context) : discoveryHash([context.principal.trim().toLowerCase()]);
+    const principalScope = context.desk.catalogHome ? portfolioScope(context) : context.principal.trim().toLowerCase();
+    const scope = discoveryHash([outcome, principalScope]);
     const sequence = db.query<{ revision: number }, [string]>(
       "SELECT revision FROM desk_strategy_receipts WHERE scope = ? ORDER BY revision DESC LIMIT 1",
     ).get(scope)?.revision ?? 0;

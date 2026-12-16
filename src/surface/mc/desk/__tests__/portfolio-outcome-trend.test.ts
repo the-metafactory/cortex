@@ -62,18 +62,21 @@ test("trend separates daily upkeep, unknowns and filed issues from the ongoing m
   expect(tomorrow.trend).toMatchObject({ helped: null, upkeepMinutes: null, counterevidence: [], proposal: { target: "advanced" } });
   expect(use(advance)).toEqual({ error: "conflict" });
   expect(use(request({ ...issue, day: tomorrow.day }))).toEqual({ error: "conflict" });
-  const confirmation = request({ kind: "confirm", proposalId: tomorrow.trend.proposal?.id ?? "" });
+  const delayed = open();
+  const confirmation = request({ kind: "confirm", proposalId: read().trend.proposal?.id ?? "" });
   expect(read(confirmation).trend).toMatchObject({ maturity: "advanced", proposal: null });
-  const after = score(open(), "missed", 5);
+  const miss = request({ kind: "score", openingId: delayed, score: "missed", upkeepMinutes: 5, unsupportedClaim: false });
+  const after = read(miss);
   expect(after.trend).toMatchObject({ maturity: "advanced", missed: 1, upkeepMinutes: 5, proposal: { target: "provisional" } });
   expect(read(confirmation).receipt?.replayed).toBe(true);
   expect(act({ kind: "confirm", proposalId: after.trend.proposal?.id ?? "" }).trend).toMatchObject({ maturity: "provisional", proposal: null });
+  expect(read(miss)).toMatchObject({ trend: { maturity: "provisional", proposal: null }, receipt: { replayed: true } });
   expect(outcomeTrend(db, { ...context, principal: "other@example.invalid" }, after.dayStartedAt)).toMatchObject({ trend: { openings: [], maturity: "provisional" } });
 });
 
-test("an initial Missed blocks advancement and a failed receipt commits no opening", () => {
+test("fresh Helped openings after adverse evidence can advance across local days", () => {
   using db = initDatabase(":memory:");
-  const { open, read, request, score } = scenario(db);
+  const { open, read, request, rollover, score } = scenario(db);
   const empty = read();
   const attempt = request({ kind: "open", openingId: crypto.randomUUID() });
   db.run("CREATE TRIGGER reject_trend BEFORE INSERT ON desk_strategy_receipts BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END");
@@ -81,9 +84,18 @@ test("an initial Missed blocks advancement and a failed receipt commits no openi
   expect(read()).toEqual(empty);
   db.run("DROP TRIGGER reject_trend");
   expect(read(attempt).receipt?.replayed).toBe(false);
+  const older = open();
   score(open(), "missed");
-  for (let count = 0; count < 3; count++) score(open(), "helped");
-  expect(read().trend).toMatchObject({ helped: 3, missed: 1, proposal: null });
+  score(open(), "helped");
+  score(open(), "helped", 0, true);
+  const firstFresh = open();
+  score(older, "helped");
+  score(firstFresh, "helped");
+  score(open(), "helped");
+  expect(read().trend).toMatchObject({ helped: 5, missed: 1, proposal: null });
+  rollover();
+  score(open(), "helped");
+  expect(read().trend).toMatchObject({ helped: 1, missed: 0, maturity: "provisional", proposal: { target: "advanced" } });
 });
 
 test("versioned trend HTTP authorizes the local principal and persists opening receipts", async () => {
@@ -113,7 +125,29 @@ test("versioned trend HTTP authorizes the local principal and persists opening r
     fixture.restart(undefined, fixture.home, true);
     const replay = await call(body, id);
     expect(replay.status).toBe(200);
-    expect(await replay.json()).toMatchObject({ canRecord: true, trend: { unknown: 1 }, receipt: { requestId: id, replayed: true } });
+    let current = await replay.json() as OutcomeTrendWorkspace;
+    expect(current).toMatchObject({ canRecord: true, trend: { unknown: 1 }, receipt: { requestId: id, replayed: true } });
+    const apply = async (action: OutcomeTrendRequest["action"]) => {
+      const response = await call({ approved: true, expectedVersion: current.version, action });
+      expect(response.status).toBe(200);
+      current = await response.json() as OutcomeTrendWorkspace;
+    };
+    const helped = (openingId: string) => apply({ kind: "score", openingId, score: "helped", unsupportedClaim: false, upkeepMinutes: 1 });
+    await helped(action.openingId);
+    for (let index = 0; index < 2; index++) {
+      const openingId = crypto.randomUUID();
+      await apply({ kind: "open", openingId });
+      await helped(openingId);
+    }
+    expect(current.trend).toMatchObject({ maturity: "provisional", helped: 3, upkeepMinutes: 3, proposal: { target: "advanced" } });
+    await apply({ kind: "confirm", proposalId: current.trend.proposal?.id ?? "" });
+    expect(current.trend).toMatchObject({ maturity: "advanced", proposal: null });
+    const openingId = crypto.randomUUID();
+    await apply({ kind: "open", openingId });
+    await apply({ kind: "score", openingId, score: "missed", unsupportedClaim: false, upkeepMinutes: null });
+    expect(current.trend).toMatchObject({ maturity: "advanced", missed: 1, upkeepMinutes: null, proposal: { target: "provisional" } });
+    await apply({ kind: "confirm", proposalId: current.trend.proposal?.id ?? "" });
+    expect(current.trend).toMatchObject({ maturity: "provisional", proposal: null });
   } finally {
     await fixture.close();
   }
