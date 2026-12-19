@@ -65,7 +65,7 @@ function resolveTarget(item: DeskItem, sources: DeskSourceConfig[], hit: Hit | n
 
 export async function verifyDeadlineMail(items: DeskItem[], sources: DeskSourceConfig[], readings: SourceReading[], now: number, classified?: Map<string, MailClassification>, deadline = AbortSignal.timeout(5000)): Promise<void> {
   const candidates = items.filter(item => item.kind === "mail" && item.dueFrom !== undefined && item.deadlineEvidence?.length === 1);
-  if (!candidates.length) return;
+  if (!candidates.length || !sources.some(source => source.availability?.length)) return;
   const index = indexMail(readings);
   const pending = candidates.map(item => resolveTarget(item, sources, index.get(item.key), now, classified)).filter(target => target !== undefined);
   const tasks = pending.values();
