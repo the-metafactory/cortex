@@ -1,6 +1,7 @@
+import { completeOutlineLeaf, reopenOutlineLeaf } from "../desk/balance-outline";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { DEFAULT_SETTINGS, type AppState } from "../../../balance";
+import { DEFAULT_SETTINGS, skipCompletionOccurrence, type AppState } from "../../../balance";
 import { scratchDirs } from "../../../conversations/__tests__/fixtures/scratch";
 import type { EveningReview } from "../../../desk-api";
 import { DEFAULT_CONFIG } from "../config";
@@ -126,5 +127,41 @@ test("the review stops exposing an externally owned or completed commitment", as
     saveBalanceState(s.db(), state);
     s.advance(startOfDay(NOW, 1));
     expect((await s.read()).carryOver).toEqual([]);
+  } finally { await s.stop(); }
+});
+
+test("reopening removes completion credit from the evening and preserves a confirmed carry", async () => {
+  const s = await fixture();
+  try {
+    s.seed();
+    const state = loadBalanceState(s.db())!;
+    const open = state.outline.children[0]!.children[2]!;
+    completeOutlineLeaf(state, open, DATE);
+    saveBalanceState(s.db(), state);
+    expect((await s.read()).intentions?.[2]?.status).toBe("handled");
+    reopenOutlineLeaf(state, open);
+    saveBalanceState(s.db(), state);
+    const review = await s.read();
+    expect(review.intentions?.[2]?.status).toBe("outstanding");
+    expect((await s.carry(open.id, review.version)).status).toBe(200);
+    s.advance(startOfDay(NOW, 1));
+    expect((await s.read()).carryOver.map(row => row.taskId)).toEqual([open.id]);
+  } finally { await s.stop(); }
+});
+
+test("a skipped occurrence is closed without completion credit or a carry action", async () => {
+  const s = await fixture();
+  try {
+    s.seed();
+    const state = loadBalanceState(s.db())!;
+    const open = state.outline.children[0]!.children[2]!;
+    open.repeat = { unit: "day", interval: 1 };
+    skipCompletionOccurrence(state, open.id, DATE, DATE);
+    open.done = true;
+    open.completedAt = DATE;
+    saveBalanceState(s.db(), state);
+    const review = await s.read();
+    expect(review.intentions?.[2]?.status).toBe("skipped");
+    expect((await s.carry(open.id, review.version)).status).toBe(409);
   } finally { await s.stop(); }
 });

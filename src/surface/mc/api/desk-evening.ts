@@ -50,12 +50,16 @@ function snapshot(db: Database, scope: string, desk: DeskOptions, now: number): 
     const task = lookup(taskId);
     const base = { taskId, carried: carried.has(taskId) };
     if (!task) return { taskId: discoveryHash([scope, day, taskId]), title: null, status: "unknown", carried: false };
-    const handled = task.done === true || state?.log.some(row => row.date === day && row.taskId === taskId);
-    return { ...base, title: task.title, status: handled ? "handled" : task.dueDate && task.dueDate < day ? "missed" : "outstanding" };
+    if (task.done) {
+      const skipped = task.repeat && state?.outcomes?.some(row =>
+        row.taskId === taskId && row.status === "skipped" && row.skippedOn === task.completedAt);
+      return { ...base, title: task.title, status: skipped ? "skipped" : "handled" };
+    }
+    return { ...base, title: task.title, status: task.dueDate && task.dueDate < day ? "missed" : "outstanding" };
   }) : null;
   const carryOver = records.flatMap(row => {
     const task = row.forDay === day ? lookup(row.taskId) : null;
-    if (!task || task.done || state?.log.some(event => event.taskId === row.taskId && event.date >= row.day)) return [];
+    if (!task || task.done) return [];
     return [{ taskId: row.taskId, title: task.title }];
   });
   return { day, intentions, carryOver, version: discoveryHash([scope, day, intentions]), weekly: weekly(db, scope, now) };

@@ -4,7 +4,7 @@ export interface EveningReview {
   intentions: null | {
     taskId: string;
     title: string | null;
-    status: "handled" | "missed" | "outstanding" | "unknown";
+    status: "handled" | "skipped" | "missed" | "outstanding" | "unknown";
     carried: boolean;
   }[];
   carryOver: { taskId: string; title: string }[];
