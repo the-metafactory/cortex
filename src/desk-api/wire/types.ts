@@ -2,7 +2,7 @@ import type { INTERRUPT_REASON_CODES } from "../../desk-sdk/interrupt-reason";
 import type { DeskPhrase } from "./phrases";
 import type { MyDayView } from "./my-day";
 import type { DeadlineEvidenceLink, DeskCardSource } from "./ask-reference";
-import type { CalendarAvailability, DeskCalendar, EventAvailability } from "./calendar";
+import type { CalendarDayCoverage, CalendarAvailability, DeskCalendar, EventAvailability } from "./calendar";
 import type { RulingDecline, RulingExplanation } from "./ruling";
 import type { DeskVoice } from "./voice";
 import type { RoutineView } from "./routines";
@@ -298,6 +298,7 @@ export interface DeskView {
   timeZone: string;
   snoozeTimes: SnoozeTimes;
   calendarAvailability?: CalendarAvailability;
+  calendarDays?: CalendarDayCoverage[];
   routines?: RoutineView;
   mailRules?: MailRuleView[];
   mailLearning?: boolean;

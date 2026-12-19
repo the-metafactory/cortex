@@ -18,6 +18,7 @@ import { movedKeys, readMyDay, sourceIdentity } from "./my-day";
 import { calendarName, calendarSetting, discoverCalendars, type ReturnedCalendars } from "./calendars";
 import { invitationCalendars } from "./invitation-calendar";
 import { calendarAvailability } from "./calendar-availability";
+import { calendarDays } from "./calendar-days";
 import type { Database } from "bun:sqlite";
 import type { GoalWordingResolver } from "../../../vigil/goal-wording";
 import type { VigilCadence } from "../../../vigil/staleness";
@@ -586,6 +587,7 @@ export async function composeDesk(
     interruptions: listReasons(rules, interruptSwitches, vips, desk.enabled),
     mailClassifier,
   };
+  view.calendarDays = calendarDays(view);
   deps.onDaySnapshot?.(view, attentionStamp, classified);
   const current = applyAttention(db, view);
   if (!deps.skipPrepared && desk.preparation && desk.interruptions && desk.interruptions.transport !== "none") current.prepared = preparedUpdate(db, current);

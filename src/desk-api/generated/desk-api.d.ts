@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.27.0";
+export declare const DESK_API_VERSION = "2.28.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -430,6 +430,18 @@ export interface DeskCalendar {
 	calendarId?: string;
 	enabled: boolean;
 	color: string;
+}
+export interface CalendarDayCoverage {
+	date: string;
+	coverage: "complete" | "partial" | "unknown";
+	missingSources: {
+		source: string;
+		reason: CalendarGapReason["code"];
+	}[];
+	disabled: {
+		source: string;
+		calendarId: string;
+	}[];
 }
 export type NodeId = string;
 export type Effort = 1 | 2 | 4;
@@ -2419,6 +2431,7 @@ export interface DeskView {
 	timeZone: string;
 	snoozeTimes: SnoozeTimes;
 	calendarAvailability?: CalendarAvailability;
+	calendarDays?: CalendarDayCoverage[];
 	routines?: RoutineView;
 	mailRules?: MailRuleView[];
 	mailLearning?: boolean;

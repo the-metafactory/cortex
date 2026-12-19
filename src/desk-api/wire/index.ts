@@ -3,7 +3,7 @@ export type { DeskPhrase } from "./phrases";
 export type { EveningRequest, EveningReceipt, EveningReview } from "./evening";
 export type { FollowRequest, FollowPreview, FollowReceipt } from "./follow";
 export type { MyDayView, MyDayResponse, TaskRecommendation, TaskRecommendationReason } from "./my-day";
-export type { CalendarGap, CalendarGapReason } from "./calendar";
+export type { CalendarDayCoverage, CalendarGap, CalendarGapReason } from "./calendar";
 export type { MailRoundView } from "./mail-round";
 export type { RulingDecline, RulingExplanation } from "./ruling";
 export type { DeskSearchKind, DeskSearchOpenRoute, DeskSearchHit, DeskSearchResponse } from "./search";
