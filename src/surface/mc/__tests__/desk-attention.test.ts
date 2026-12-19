@@ -131,6 +131,15 @@ test("planning uses the served classified deadline without writing mail rounds o
   } finally { rig.close(); }
 });
 
+test("deferring work after loading Day invalidates the snapshot before preview", async () => {
+  const rig = fixture(true);
+  try {
+    await rig.read();
+    rig.db.run("INSERT INTO desk_item_defers(item_key,kind,title,wait,label,state,created_at) VALUES ('reminder:x','reminder','test','time','later','snoozed',?)", [NOW]);
+    expect((await rig.post(morning)).status).toBe(409);
+  } finally { rig.close(); }
+});
+
 test("a deadline changed after loading Day requires a refresh before preview", async () => {
   const rig = fixture(true, true, true);
   try {

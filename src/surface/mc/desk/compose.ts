@@ -1,4 +1,4 @@
-import { applyAttention } from "./attention-period";
+import { applyAttention, attentionRevision } from "./attention-period";
 import { dayOffOrder } from "./day-off";
 import type { DayOffOptions } from "../../../common/types/config";
 import { adapterRowRef, readAdapterAttention, type AdapterAttentionAccess, type AdapterAttentionInput } from "./adapter-items";
@@ -192,7 +192,7 @@ export interface DeskVigilSource {
 
 export interface ComposeDeps {
   evidenceKey?: string;
-  onDaySnapshot?: (view: DeskView, classified?: Map<string, MailClassification>) => void;
+  onDaySnapshot?: (view: DeskView, revision: string, classified?: Map<string, MailClassification>) => void;
   adapterAttention?: AdapterAttentionInput;
   adapterDay?: BalanceDayAccess;
   conversations?: boolean;
@@ -513,6 +513,7 @@ export async function composeDesk(
   const repositories = mentionRepositories(desk.areas, desk.conversationProjects ?? [], rangerResult?.state ?? null);
   const decorate = (i: DeskItem): DeskItem => withCardBlock(withAskReference(withMentions({ ...i, lane: deskLane(i), todoFingerprint: sourceIdentity(i) }, repositories)), blocks, myDay);
   const dayItems = items.filter(i => !moved.has(sourceIdentity(i))).map(decorate);
+  const attentionStamp = deps.onDaySnapshot ? attentionRevision(db) : "";
   await verifyDeadlineMail(deps.evidenceKey ? dayItems.filter(i => i.key === deps.evidenceKey) : dayItems, desk.sources, readings, now, classified);
   const movedMail = new Set(items.filter((i) => i.kind === "mail" && moved.has(sourceIdentity(i))).map((i) => mailIdOf(i.key)));
   const heldMail = roundMail.filter((m) => held.has(m.id));
@@ -573,7 +574,7 @@ export async function composeDesk(
     interruptions: listReasons(rules, interruptSwitches, vips, desk.enabled),
     mailClassifier,
   };
-  deps.onDaySnapshot?.(view, classified);
+  deps.onDaySnapshot?.(view, attentionStamp, classified);
   return applyAttention(db, view);
 }
 
