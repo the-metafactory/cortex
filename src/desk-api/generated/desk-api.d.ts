@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.24.0";
+export declare const DESK_API_VERSION = "2.25.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2497,6 +2497,30 @@ export interface DeskAutonomy {
 		ok: boolean;
 	}[];
 }
+export interface FollowRequest {
+	conversationId: string;
+	checkAt: number;
+	version?: string;
+}
+export interface FollowPreview {
+	version: string;
+	title: string;
+	dueDate?: string;
+	checkAt: number;
+	timeZone: string;
+	destination: "inbox";
+	authority: "my-day";
+	existing: boolean;
+}
+export interface FollowReceipt {
+	requestId: string;
+	conversationId: string;
+	taskId?: string;
+	checkAt: number;
+	status: "created" | "existing" | "pending" | "unknown";
+	verifiedAt?: number;
+	due: boolean;
+}
 declare const DESK_SEARCH_KINDS: readonly [
 	"desk-note",
 	"desk-reminder",
@@ -3800,6 +3824,19 @@ export interface DeskApiRouteTypes {
 	"PUT /api/desk/studio/{thread}/draft": {
 		request: DeskStudioDraftWrite;
 		response: DeskStudioDraftResponse;
+	};
+	"GET /api/desk/follow": {
+		response: {
+			receipts: FollowReceipt[];
+		};
+	};
+	"POST /api/desk/follow": {
+		request: FollowRequest;
+		response: {
+			preview: FollowPreview;
+		} | {
+			receipt: FollowReceipt;
+		};
 	};
 	"GET /api/desk/my-day": {
 		response: MyDayResponse;

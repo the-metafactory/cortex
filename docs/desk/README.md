@@ -126,3 +126,11 @@ An interrupting item can reach you three ways. Each one is configured under `mc.
 - a chime in the open Desk tab (`chime`)
 - a browser notification while the tab is in the background (`notifications`). Browsers allow notifications only on https or `localhost`.
 - a push through a transport: a Discord DM through the stack's Discord adapter, or any command you name (`transport: command`)
+
+### Follow a local reminder into My Day
+
+Desk API 2.25 lets the local stack principal preview one Inbox task from a current local conversation started by asking about a due Desk reminder. The reminder must still be open and visible. The existing My Day task action creates the task, keeps its source mapping and leaves the underlying work open.
+
+Send a JSON POST to `/api/desk/follow` with a UUID in `X-Request-Id`, the `conversationId` and a `checkAt` instant in epoch milliseconds within the next 24 hours. Review the title, due date, destination and authority. Cancel by discarding the preview. To confirm, repeat the inputs with the preview’s `version` and a new UUID. A retry must reuse that confirmation UUID and identical inputs.
+
+GET `/api/desk/follow` checks each receipt against the current source mapping and task. A verified result means that the task exists. Pending or unknown results return with `due` set at the check-back instant. Cortex never retries the action automatically. The follow-up ledger retains only opaque identifiers, status and timing for seven days. The existing My Day task and its own action record retain their normal lifecycle.

@@ -17,6 +17,7 @@ import { isStackPrincipal } from "./api/conversations";
 import { handleDeskPlan } from "./api/desk-plan";
 import { handleDeskRoutineEvidence } from "./api/desk-routine-evidence";
 import { WaitingTasks } from "./desk/sources/waiting";
+import { expireFollow, handleFollow } from "./api/desk-follow";
 import { handleDeskMyDay } from "./api/desk-my-day";
 import { handleDeskCalendars } from "./api/desk-calendars";
 import { DESK_ADAPTER_ASSET_PATH, handleDeskAdapterAssets, type AdapterAssetAccess } from "./api/desk-adapter-assets";
@@ -656,7 +657,14 @@ export function startServer(
     }
   }
 
+  const expireReceipts = () => { expireFollow(db, deskRuntime.now?.() ?? Date.now()); };
+  expireReceipts();
   const pingInterval = setInterval(() => {
+    try {
+      expireReceipts();
+    } catch (error) {
+      console.error("Could not expire follow-up receipts", error instanceof Error ? error.name : "unknown error");
+    }
     wsRegistry.broadcast({ type: "ping" });
   }, SERVER_PING_INTERVAL_MS);
 
@@ -792,6 +800,8 @@ async function handleApi(
   }
 
   if (pathname === "/api/desk/plan") return handleDeskPlan(req, db, desk, vigil);
+
+  if (pathname === "/api/desk/follow") return handleFollow(req, guard, db, desk, conversations);
 
   if (pathname === "/api/desk/my-day") return handleDeskMyDay(req, db, desk, vigil);
 
