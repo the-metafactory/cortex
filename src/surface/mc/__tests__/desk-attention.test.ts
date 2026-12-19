@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Database } from "bun:sqlite";
 import { loadMeta, saveMeta } from "../desk/balance-sync";
 import { addVip } from "../desk/vips";
 import { saveClassification } from "../desk/classify";
@@ -12,10 +16,10 @@ import type { DeskOptions } from "../desk/compose";
 import { startServer } from "../server";
 import { FakeTransport, MIN, NOW, RULES, vipMail } from "./desk-interrupt-fixture";
 
-function fixture(authorized: boolean, browserOnly = false, classify = false, later = 30, initial = NOW) {
+function fixture(authorized: boolean, browserOnly = false, classify = false, later = 30, initial = NOW, filename = ":memory:") {
   let clock = initial;
   const principal = "owner@example.invalid";
-  const db = initDatabase(":memory:");
+  const db = initDatabase(filename);
   const items: (ReturnType<typeof vipMail> & { dueAt?: string })[] = [{ ...vipMail("later", NOW - MIN), dueAt: new Date(NOW + later * MIN).toISOString() }, { ...vipMail("today", NOW - MIN), dueAt: new Date(NOW + 7 * MIN).toISOString() }];
   if (classify) {
     items[1] = vipMail("today", NOW - MIN);
@@ -94,6 +98,7 @@ test("an evening work preview must be recent and match the approved interval", a
     const preview = async () => { await rig.read(); return (await rig.post(work)).json() as Promise<AttentionResponse>; };
     const first = await preview();
     rig.advance(evening + 6 * MIN);
+    await rig.read();
     expect((await rig.post({ ...work, version: first.version })).status).toBe(409);
     const latest = await preview();
     expect((await rig.post({ ...work, version: latest.version })).status).toBe(200);
@@ -131,13 +136,23 @@ test("planning uses the served classified deadline without writing mail rounds o
   } finally { rig.close(); }
 });
 
-test("deferring work after loading Day invalidates the snapshot before preview", async () => {
-  const rig = fixture(true);
+test("only attention inputs invalidate Day across connections", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "desk-attention-"));
+  const file = join(dir, "desk.db");
+  const rig = fixture(true, false, false, 30, NOW, file);
+  const writer = new Database(file);
   try {
     await rig.read();
-    rig.db.run("INSERT INTO desk_item_defers(item_key,kind,title,wait,label,state,created_at) VALUES ('reminder:x','reminder','test','time','later','snoozed',?)", [NOW]);
+    writer.run("CREATE TABLE unrelated (id INTEGER)");
+    const preview = await rig.post(morning);
+    expect(preview.status).toBe(200);
+    writer.run("INSERT INTO desk_item_defers(item_key,kind,title,wait,label,state,created_at) VALUES ('reminder:x','reminder','test','time','later','snoozed',?)", [NOW]);
     expect((await rig.post(morning)).status).toBe(409);
-  } finally { rig.close(); }
+  } finally {
+    writer.close();
+    rig.close();
+    rmSync(dir, { recursive: true });
+  }
 });
 
 test("a deadline changed after loading Day requires a refresh before preview", async () => {

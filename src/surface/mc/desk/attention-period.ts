@@ -21,31 +21,18 @@ type Item = Snapshot["items"][number];
 const identity = (item: Pick<Item, "key" | "sourceRevision" | "since">) => JSON.stringify([item.key, item.sourceRevision, item.since]);
 
 const freshFor = 60_000;
-const snapshots = new WeakMap<Database, { view: Snapshot; revision: string; deadlines?: string; timer: ReturnType<typeof setTimeout> }>();
+const snapshots = new WeakMap<Database, { view: Snapshot; revision: number; deadlines?: string; timer: ReturnType<typeof setTimeout> }>();
 
 function deadlines(view: Snapshot, classified?: Map<string, MailClassification>) {
   const mail = view.items.filter(item => item.kind === "mail");
   return JSON.stringify(mail.map(item => classified?.get(item.key.slice(5))?.deadline));
 }
 
-const tracking = new WeakSet<Database>();
-
 export function attentionRevision(db: Database) {
-  if (!tracking.has(db)) {
-    db.run("CREATE TEMP TABLE IF NOT EXISTS attention_revision (revision INTEGER DEFAULT 0)");
-    db.run("INSERT INTO attention_revision DEFAULT VALUES");
-    for (const table of ["desk_item_defers", "desk_notes", "desk_mail_snoozes", "desk_interrupt_switches", "desk_deliveries", "desk_my_day", "desk_balance", "desk_mail_classes"]) {
-      for (const event of ["INSERT", "UPDATE", "DELETE"]) {
-        db.run(`CREATE TEMP TRIGGER IF NOT EXISTS attention_${table}_${event} AFTER ${event} ON main.${table}
-          BEGIN UPDATE attention_revision SET revision=revision+1; END`);
-      }
-    }
-    tracking.add(db);
-  }
-  return JSON.stringify([db.query("SELECT revision FROM attention_revision").get(), db.query("PRAGMA data_version").get()]);
+  return db.query<{ revision: number }, []>("SELECT revision FROM desk_attention_revision WHERE id=1").get()!.revision;
 }
 
-export function rememberAttentionDay(db: Database, view: DeskView, revision: string, classified?: Map<string, MailClassification>) {
+export function rememberAttentionDay(db: Database, view: DeskView, revision: number, classified?: Map<string, MailClassification>) {
   const prior = snapshots.get(db);
   if (prior && prior.view.generatedAt > view.generatedAt) return;
   if (prior) clearTimeout(prior.timer);
