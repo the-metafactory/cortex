@@ -1,5 +1,5 @@
 {
-  "version": "2.26.0",
+  "version": "2.27.0",
   "routes": [
     "DELETE /api/conversations/grants/{grantId}",
     "DELETE /api/desk/corrections",
@@ -28,6 +28,7 @@
     "GET /api/desk/drafts",
     "GET /api/desk/drafts/{id}",
     "GET /api/desk/drafts/{id}/details",
+    "GET /api/desk/evening",
     "GET /api/desk/flows",
     "GET /api/desk/flows/card",
     "GET /api/desk/flows/{name}",
@@ -105,6 +106,7 @@
     "POST /api/desk/drafts/{id}/destination",
     "POST /api/desk/drafts/{id}/references",
     "POST /api/desk/drafts/{id}/refresh",
+    "POST /api/desk/evening",
     "POST /api/desk/follow",
     "POST /api/desk/goal",
     "POST /api/desk/interruptions",

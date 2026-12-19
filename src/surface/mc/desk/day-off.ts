@@ -1,4 +1,4 @@
-import { currentOccurrence, rankAll, recurrenceFinished, type AppState, type OutlineNode } from "../../../balance";
+import { currentOccurrence, isCalendarRepeat, rankAll, recurrenceFinished, type AppState, type OutlineNode } from "../../../balance";
 import type { DayOffOptions } from "../../../common/types/config";
 import type { DayOffEntry, DayOffOrder, DeskItem, MyDayView } from "../../../desk-api";
 import { rangerItemKey, type RangerState } from "./sources/ranger";
@@ -36,7 +36,7 @@ function personalToday(task: OutlineNode, date: string): boolean {
   const repeat = task.repeat;
   if (!repeat || recurrenceFinished(repeat, date)) return false;
   const scheduled = currentOccurrence(repeat);
-  if (scheduled) return scheduled === date;
+  if (isCalendarRepeat(repeat) && scheduled) return scheduled === date;
   if (repeat.interval !== 1) return false;
   return repeat.unit === "day" || (repeat.unit === "week" && repeat.weekdays?.includes(new Date(date + "T00:00Z").getUTCDay()) === true);
 }

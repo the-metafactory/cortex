@@ -23,7 +23,8 @@ function buildRepeat(node: OutlineNode, input: OutlineRepeatInput, anchorDate: s
   const stated = input.mode ?? existing?.mode;
   const effective = stated ?? (existing ? "completion" : "calendar");
   if (effective === "completion") {
-    const repeat: Recurrence = { ...rest, ...(stated ? { mode: stated } : {}), ...timesDone };
+    const occurrence = existing?.mode !== "calendar" && existing?.occurrence ? { occurrence: existing.occurrence } : {};
+    const repeat: Recurrence = { ...rest, ...(stated ? { mode: stated } : {}), ...occurrence, ...timesDone };
     validateRecurrence(repeat);
     return repeat;
   }

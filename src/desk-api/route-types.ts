@@ -1,4 +1,4 @@
-import type { FollowRequest, FollowPreview, FollowReceipt, AttentionRequest, AttentionResponse, OutcomeTrendRequest, OutcomeTrendWorkspace, OutcomeRequest, OutcomeWorkspace, PortfolioPlanRequest, PortfolioPlanResponse, PortfolioDiscoveryRequest, PortfolioDiscoveryResponse, WallApproval, WallAudience, StrategicEdit, StrategicResult, WallCatalog, WallCatalogEdit, WallCommand, WallDisplays, WallSelection, WallSignal, WallSnapshot, WallLayoutRequest, WallLayoutResponse, AskReferenceView, AskRefusal, ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, DeskMailDetailRequest, DeskMailDetailResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
+import type { EveningRequest, EveningReview, EveningReceipt, FollowRequest, FollowPreview, FollowReceipt, AttentionRequest, AttentionResponse, OutcomeTrendRequest, OutcomeTrendWorkspace, OutcomeRequest, OutcomeWorkspace, PortfolioPlanRequest, PortfolioPlanResponse, PortfolioDiscoveryRequest, PortfolioDiscoveryResponse, WallApproval, WallAudience, StrategicEdit, StrategicResult, WallCatalog, WallCatalogEdit, WallCommand, WallDisplays, WallSelection, WallSignal, WallSnapshot, WallLayoutRequest, WallLayoutResponse, AskReferenceView, AskRefusal, ConversationAskStart, ConversationDetail, ConversationDiscord, ConversationEntry, ConversationMeta, ConversationResponseUpdate, DeskStudioDraftResponse, DeskStudioDraftSnapshotResponse, DeskStudioDraftSnapshotsResponse, DeskStudioDraftWrite, DeskStudioResponse, DeskView, LiveWorkSnapshot, MyDayResponse, DeskMailDetailRequest, DeskMailDetailResponse, Organize, OverviewPage, PlacementSnapshot, StudioLookResponse, SubmissionView } from "./wire";
 
 declare const BODY: unique symbol;
 
@@ -100,6 +100,8 @@ export interface DeskApiRouteTypes {
   "GET /api/desk/studio/{thread}/draft/snapshots": { response: DeskStudioDraftSnapshotsResponse };
   "GET /api/desk/studio/{thread}/draft/snapshots/{snapshot}": { response: DeskStudioDraftSnapshotResponse };
   "PUT /api/desk/studio/{thread}/draft": { request: DeskStudioDraftWrite; response: DeskStudioDraftResponse };
+  "GET /api/desk/evening": { response: EveningReview };
+  "POST /api/desk/evening": { request: EveningRequest; response: EveningReceipt };
   "GET /api/desk/follow": { response: { receipts: FollowReceipt[] } };
   "POST /api/desk/follow": { request: FollowRequest; response: { preview: FollowPreview } | { receipt: FollowReceipt } };
   "GET /api/desk/my-day": { response: MyDayResponse };

@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.26.0";
+export declare const DESK_API_VERSION = "2.27.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2517,6 +2517,40 @@ export interface DeskAutonomy {
 		ok: boolean;
 	}[];
 }
+export interface EveningReview {
+	day: string;
+	version: string;
+	intentions: null | {
+		taskId: string;
+		title: string | null;
+		status: "handled" | "skipped" | "missed" | "outstanding" | "unknown";
+		carried: boolean;
+	}[];
+	carryOver: {
+		taskId: string;
+		title: string;
+	}[];
+	weekly: {
+		from: string;
+		through: string;
+		daysObserved: number;
+		helped: number | null;
+		missed: number | null;
+		unknown: number | null;
+		upkeepMinutes: number | null;
+	};
+}
+export interface EveningRequest {
+	taskId: string;
+	version: string;
+	confirmed: true;
+}
+export interface EveningReceipt {
+	taskId: string;
+	day: string;
+	forDay: string;
+	requestId: string;
+}
 export interface FollowRequest {
 	conversationId: string;
 	checkAt: number;
@@ -3844,6 +3878,13 @@ export interface DeskApiRouteTypes {
 	"PUT /api/desk/studio/{thread}/draft": {
 		request: DeskStudioDraftWrite;
 		response: DeskStudioDraftResponse;
+	};
+	"GET /api/desk/evening": {
+		response: EveningReview;
+	};
+	"POST /api/desk/evening": {
+		request: EveningRequest;
+		response: EveningReceipt;
 	};
 	"GET /api/desk/follow": {
 		response: {

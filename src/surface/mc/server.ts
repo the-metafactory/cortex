@@ -17,6 +17,7 @@ import { isStackPrincipal } from "./api/conversations";
 import { handleDeskPlan } from "./api/desk-plan";
 import { handleDeskRoutineEvidence } from "./api/desk-routine-evidence";
 import { WaitingTasks } from "./desk/sources/waiting";
+import { expireEvening, handleEvening } from "./api/desk-evening";
 import { expireFollow, handleFollow } from "./api/desk-follow";
 import { handleDeskMyDay } from "./api/desk-my-day";
 import { handleDeskCalendars } from "./api/desk-calendars";
@@ -658,7 +659,7 @@ export function startServer(
     }
   }
 
-  const expireHistory = () => { const now = deskRuntime.now?.() ?? Date.now(); expireFollow(db, now); prunePrepared(db, now); };
+  const expireHistory = () => { const now = deskRuntime.now?.() ?? Date.now(); expireFollow(db, now); prunePrepared(db, now); expireEvening(db, now); };
   expireHistory();
   const pingInterval = setInterval(() => {
     try {
@@ -802,6 +803,7 @@ async function handleApi(
 
   if (pathname === "/api/desk/plan") return handleDeskPlan(req, db, desk, vigil);
 
+  if (pathname === "/api/desk/evening") return handleEvening(req, guard, db, desk);
   if (pathname === "/api/desk/follow") return handleFollow(req, guard, db, desk, conversations);
 
   if (pathname === "/api/desk/my-day") return handleDeskMyDay(req, db, desk, vigil);

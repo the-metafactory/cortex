@@ -167,6 +167,7 @@ export const TABLE_NAMES = [
   "desk_calendars",
   "desk_calendar_identities",
   "desk_calendar_series",
+  "desk_evening",
   "desk_prepared",
   "desk_notes",
   "desk_capability_installs",
@@ -372,6 +373,12 @@ export const SCHEMA_SQL: string[] = [
     updated_at INTEGER NOT NULL
   )`,
   deskDeliveriesTableSql("desk_deliveries"),
+  `CREATE TABLE IF NOT EXISTS desk_evening (
+    scope TEXT NOT NULL, requestId TEXT NOT NULL, taskId TEXT NOT NULL, version TEXT NOT NULL,
+    day TEXT NOT NULL, forDay TEXT NOT NULL, occurrence TEXT NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY(scope, requestId), UNIQUE(scope, day, taskId)
+  )`,
+  "CREATE INDEX IF NOT EXISTS desk_evening_at ON desk_evening (at)",
   `CREATE TABLE IF NOT EXISTS desk_prepared (
     day TEXT NOT NULL, slot TEXT NOT NULL, transition TEXT NOT NULL,
     at INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(day, slot)

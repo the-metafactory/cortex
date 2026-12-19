@@ -593,3 +593,11 @@ The command reads `{"action":"availability","account":"sample","messageId":"one@
 Cortex checks source deadlines and newly classified deadlines with a single reference to the same email. It checks again when the question is sent, even when the original listing is cached. A snapshot runs up to three checks concurrently with a shared five-second limit and each source’s shorter timeout. At send time Cortex checks only the referenced card.
 
 No owner command, ambiguous accounts, old classifications without an account binding, unrelated links and incomplete calendar coverage leave evidence unverified. Notes and events have no owner check yet. A question citing unavailable or unverified evidence stops before model processing.
+
+## Evening review
+
+The local stack principal can read `GET /api/desk/evening`. The first complete snapshot of the started plan supplies the confirmed intentions. Without one, the comparison is unavailable. Cortex checks the current Balance outline and recurrence outcomes. Reopened tasks count as open and skipped occurrences appear separately. A task past its due date counts as missed if it remains open. Removed and externally owned tasks show as unknown. The weekly figures count Strategy openings over seven local dates, including today. Upkeep is unknown if any opening lacks a value.
+
+To carry a missed or outstanding task into tomorrow’s briefing, confirm it with `POST /api/desk/evening`, a UUID in `X-Request-Id` and the fields `taskId`, `version` and `confirmed: true`. Retry with the same UUID and fields. Refresh the review after a successful confirmation. The next briefing lists each confirmed task once while it remains open and visible. This leaves the plan, grants and Strategy maturity unchanged.
+
+Cortex keeps only receipt identifiers, revision fingerprints and dates or timestamps for up to seven days. Titles are read from the current outline.
