@@ -29,7 +29,7 @@ test("the scheduled snapshot rechecks visibility and keeps only identifiers and 
     expect(tick(at(2))?.transition).toBe("overnight");
     expect(tick(at(2))?.morningAt).toBeUndefined();
     expect(tick(at(6))?.morningAt).toBe(at(6));
-    expect(morningTaskIds(db, localDay(at(6)), at(6))).toEqual([]);
+    expect(morningTaskIds(db, localDay(at(6)), at(6))).toBeUndefined();
     meeting.at = at(14, 30);
     expect(tick(at(6) + 15000)?.changes).toEqual([]);
     expect(tick(at(12))?.changes).toMatchObject([{ kind: "fact", at: at(14, 30), previousAt: at(14) }]);
@@ -87,4 +87,54 @@ test("the served Desk crosses a phase offline, with no preparation on browser re
     server.stop();
     db.close();
   }
+});
+
+test("the first complete started plan supplies intentions independently of calendar coverage", async () => {
+  const db = initDatabase(":memory:");
+  try {
+    const view = await composeDesk(db, options, undefined, { now: at(6) });
+    const plan = view.myDay;
+    if (!plan?.priority) throw new Error("Expected a plan");
+    const day = plan.date;
+    prepareTransition(db, view, schedule, 60);
+    expect(morningTaskIds(db, day, at(6))).toBeUndefined();
+    view.generatedAt = at(8);
+    plan.phase = "started";
+    plan.priority.coverage = "partial";
+    plan.work.confirmedIds = ["chosen"];
+    prepareTransition(db, view, schedule, 60);
+    expect(morningTaskIds(db, day, at(8))).toBeUndefined();
+    plan.priority.coverage = "complete";
+    view.sources.push({ id: "calendar", ok: false });
+    prepareTransition(db, view, schedule, 60);
+    plan.work.confirmedIds = ["changed"];
+    view.generatedAt += MIN;
+    prepareTransition(db, view, schedule, 60);
+    expect(morningTaskIds(db, day, at(9))).toEqual(["chosen"]);
+    expect(preparedUpdate(db, view)?.transition).toBe("pre-wake");
+    expect(morningTaskIds(db, day, at(8) + 7 * DAY_MS)).toBeUndefined();
+  } finally { db.close(); }
+});
+
+test("a meeting after midnight prepares once and an uncovered interval cannot prove a change", async () => {
+  const db = initDatabase(":memory:");
+  try {
+    const view = await composeDesk(db, options, undefined, { now: at(6) });
+    const calendar = { kind: "calendar" as const, id: "cal", readAt: at(6), from: at(6), to: at(12), calendars: ["team"], provenance: "fixture" };
+    view.calendarAvailability = { sources: [calendar], events: [] };
+    prepareTransition(db, view, schedule, 60);
+    expect(preparedUpdate(db, view)?.gaps).toEqual(["cal"]);
+    view.generatedAt = at(12);
+    calendar.to = at(24);
+    view.today.push({ kind: "meeting", key: "later", title: "Later", at: at(16), area: null });
+    prepareTransition(db, view, schedule, 60);
+    expect(preparedUpdate(db, view)?.changes).toEqual([]);
+    view.generatedAt = at(23, 55);
+    view.ahead.push({ kind: "meeting", key: "next", title: "Next", at: at(24, 10), area: null });
+    prepareTransition(db, view, schedule, 60);
+    view.generatedAt += 1000;
+    prepareTransition(db, view, schedule, 60);
+    expect(preparedUpdate(db, view)).toMatchObject({ transition: "appointment", gaps: ["cal"] });
+    expect(db.query("SELECT * FROM desk_prepared WHERE transition='appointment'").all()).toHaveLength(1);
+  } finally { db.close(); }
 });

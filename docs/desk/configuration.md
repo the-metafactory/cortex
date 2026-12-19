@@ -22,6 +22,8 @@ preparation:
 
 Only `preWake` is required. It records the morning snapshot. The other settings request an overnight snapshot, up to twelve phase checks and a check 1 to 180 minutes before each meeting. Each runs once on the first scheduled tick within the configured interruption interval. A missed check stays absent. No schedule runs when the interruption transport is disabled.
 
+Calendar comparisons require coverage through the end of the local day and any meeting being prepared just after midnight. A separate baseline records the first complete, started plan observed on a scheduled background tick. The baseline includes only confirmed task IDs. A proposed or incomplete plan leaves the task baseline unavailable, even when the calendar is complete.
+
 Preparation uses no model, paid service or additional source read. It compares observed meeting and reminder times and reports which current items are held. It makes no inference or recommendation. If the morning snapshot is absent or incomplete, Day still serves the ordinary Desk view. Opening Day only reads the result.
 
 Cortex stores event and held-item identifiers as digests, plus task IDs, timing and status. It reads titles only from the current view. Stored rows expire after seven days and are pruned at startup and every 30 seconds while running.
