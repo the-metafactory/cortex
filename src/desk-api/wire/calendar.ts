@@ -42,3 +42,10 @@ export interface DeskCalendar {
   enabled: boolean;
   color: string;
 }
+
+export interface CalendarDayCoverage {
+  date: string;
+  coverage: "complete" | "partial" | "unknown";
+  missingSources: { source: string; reason: CalendarGapReason["code"] }[];
+  disabled: { source: string; calendarId: string }[];
+}
