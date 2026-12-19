@@ -98,10 +98,14 @@ function append(db: Database, scope: string, current: OutcomeTrendWorkspace, act
   }
 }
 
+export function strategyScope(context: Context) {
+  const principalScope = context.desk.catalogHome ? portfolioScope(context) : context.principal.trim().toLowerCase();
+  return discoveryHash([outcome, principalScope]);
+}
+
 export function outcomeTrend(db: Database, context: Context, now: number, input?: Mutation) {
   const run = db.transaction((): OutcomeTrendWorkspace | ErrorResult => {
-    const principalScope = context.desk.catalogHome ? portfolioScope(context) : context.principal.trim().toLowerCase();
-    const scope = discoveryHash([outcome, principalScope]);
+    const scope = strategyScope(context);
     const sequence = db.query<{ revision: number }, [string]>(
       "SELECT revision FROM desk_strategy_receipts WHERE scope = ? ORDER BY revision DESC LIMIT 1",
     ).get(scope)?.revision ?? 0;
