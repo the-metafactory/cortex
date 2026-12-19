@@ -579,6 +579,10 @@ const dayOff = z.strictObject({
 export type DayOffOptions = z.infer<typeof dayOff>;
 
 export const DeskSchema = z.object({
+  weekPreview: z.strictObject({
+    start: z.iso.time({ precision: -1 }),
+    end: z.iso.time({ precision: -1 }),
+  }).refine(window => window.start < window.end, "Week must end after it starts").optional(),
   preparation: z.strictObject({
     overnight: z.iso.time({ precision: -1 }).optional(),
     preWake: z.iso.time({ precision: -1 }),

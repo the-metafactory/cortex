@@ -136,3 +136,22 @@ Desk API 2.25 lets the local stack principal preview one Inbox task from a curre
 Send a JSON POST to `/api/desk/follow` with a UUID in `X-Request-Id`, the `conversationId` and a `checkAt` instant in epoch milliseconds within the next 24 hours. Review the title, due date, destination and authority. Cancel by discarding the preview. To confirm, repeat the inputs with the preview’s `version` and a new UUID. A retry must reuse that confirmation UUID and identical inputs.
 
 GET `/api/desk/follow` checks each receipt against the current source mapping and task. A verified result means that the task exists. Pending or unknown results return with `due` set at the check-back instant. Cortex never retries the action automatically. The follow-up ledger retains only opaque identifiers, status and timing for seven days. The existing My Day task and its own action record retain their normal lifecycle.
+
+### Preview the coming week
+
+Read the optional `weekRevision` from `GET /api/desk`. Pass it as the only query parameter to `GET /api/desk/week/preview?revision=…`. Desk API 2.29 returns the seven local dates starting today, the outline revision, capacity before suggestions, ranked suggestions and held reasons. Match the revision, outline revision, first date and time zone to Week. A 409 requires refreshing Desk and the outline. The snapshot lasts at most one minute and expires sooner if a calendar reading expires. The preview reads existing inputs without calling a model, polling sources or saving a plan.
+
+Configure the local working window separately from the number of tasks shown on Day. The working days and date overrides are shared with Day. Sunday is 0. These example settings are optional.
+
+```yaml
+mc:
+  desk:
+    myDay:
+      dayOff:
+        workingDays: [1, 2, 3, 4, 5]
+    weekPreview:
+      start: "08:00"
+      end: "17:00"
+```
+
+Only a covered working day with a known window can receive a suggestion. Overlapping busy intervals consume minutes once. An unfinished task reserves its estimate once, first against a confirmed or manually selected task today, otherwise against its due date or start date. Overdue work counts today. Missing duration prevents a suggestion on the affected date. A suggestion uses the first fitting date without another suggestion. A suggested date is advisory and has no assigned time.

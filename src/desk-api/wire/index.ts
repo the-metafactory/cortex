@@ -28,3 +28,4 @@ export type { PortfolioDiscovery, PortfolioDiscoveryRequest, PortfolioDiscoveryR
 export type { PortfolioHealth, HealthPreference } from "./portfolio-health";
 export type { PortfolioRelease, WallPortfolio } from "./portfolio-display";
 export type { OutcomeTrendRequest, OutcomeTrendWorkspace, OutcomeMaturity, OutcomeOpening, OutcomeOpeningScore, OutcomeCounterevidence } from "./portfolio-outcome-trend";
+export type { WeekPreview, WeekGap, WeekHold } from "./week";

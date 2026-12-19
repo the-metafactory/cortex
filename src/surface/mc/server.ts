@@ -104,6 +104,7 @@ import { handleGetPhaseDetail } from "./api/phase-detail";
 import { handleGetWorkItemDetail } from "./api/work-item-detail";
 import { handleListAttention, handleAttentionLifecycle } from "./api/attention";
 import { handleGetDesk } from "./api/desk";
+import { handleWeekPreview } from "./api/desk-week";
 import { DESK_CONTRACT_PATH, deskContract, withDeskApiVersion } from "../../desk-api/version";
 import { handleDeskAdapterAction } from "./api/desk-adapter";
 import { handleDeskSenders, handleDeskVips } from "./api/desk-vips";
@@ -803,6 +804,10 @@ async function handleApi(
 
   if (pathname === "/api/desk/plan") return handleDeskPlan(req, db, desk, vigil);
 
+  if (pathname === "/api/desk/week/preview") {
+    if (req.method !== "GET") return methodNotAllowed(["GET"]);
+    return handleWeekPreview(req, db, desk);
+  }
   if (pathname === "/api/desk/evening") return handleEvening(req, guard, db, desk);
   if (pathname === "/api/desk/follow") return handleFollow(req, guard, db, desk, conversations);
 

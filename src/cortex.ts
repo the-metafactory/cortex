@@ -5016,6 +5016,7 @@ export async function startCortex(
           assistantName: config.mc.desk.assistantName,
           topN: config.mc.desk.topN,
           myDay: config.mc.desk.myDay,
+          weekPreview: config.mc.desk.weekPreview,
           mirror: config.mc.desk.mirror,
           preparation: config.mc.desk.preparation,
           rangerUrl: config.mc.desk.ranger.url,

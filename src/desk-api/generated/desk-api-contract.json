@@ -1,5 +1,5 @@
 {
-  "version": "2.28.0",
+  "version": "2.29.0",
   "routes": [
     "DELETE /api/conversations/grants/{grantId}",
     "DELETE /api/desk/corrections",
@@ -70,6 +70,7 @@
     "GET /api/desk/wall/v1/displays",
     "GET /api/desk/wall/v1/session",
     "GET /api/desk/wall/v1/snapshot",
+    "GET /api/desk/week/preview",
     "GET /api/vigil/subjects",
     "PATCH /api/conversations/{id}",
     "PATCH /api/conversations/{id}/proposals/{proposalId}",

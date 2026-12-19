@@ -143,6 +143,7 @@ export interface DeskAskOptions {
 }
 
 export interface DeskOptions {
+  weekPreview?: { start: string; end: string };
   routineScope?: { principal: string; stack: string };
   routines?: RoutineOptions;
   workers?: WorkerHandoffOptions;
