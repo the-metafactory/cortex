@@ -32,7 +32,7 @@ test("GET Desk distinguishes disabled calendars, partial windows and an unknown 
   try {
     const { calendarDays } = await read();
     expect(calendarDays).toHaveLength(7);
-    const gap = { source: "unknown", reason: "calendar.capability-unknown" };
+    const gap = { source: "unknown", reason: "calendar.capability-unknown" } as const;
     expect(calendarDays?.[0]).toEqual({
       date: "2026-10-25", coverage: "partial", missingSources: [gap], disabled: [{ source: "off", calendarId: "off" }],
     });
@@ -56,6 +56,7 @@ test("coverage follows each local midnight across 23 and 25 hour days", () => {
     for (const [date, hours] of [["2026-03-29", 23], ["2026-10-25", 25]] as const) {
       const view = snapshot(Date.parse(date + "T08:00"));
       const reader = view.calendarAvailability.sources[0];
+      if (!reader) throw new Error("Missing calendar fixture");
       expect(reader.to - reader.from).toBe(hours * 3600000);
       expect(calendarDays(view)[0]).toMatchObject({ date, coverage: "complete", missingSources: [] });
       expect(calendarDays(view)[1]?.coverage).toBe("unknown");
@@ -71,6 +72,7 @@ test("coverage follows each local midnight across 23 and 25 hour days", () => {
 test("an orphan meeting disqualifies only the dates it overlaps", () => {
   const view = snapshot(Date.parse("2026-06-15T11:00"));
   const reader = view.calendarAvailability.sources[0];
+  if (!reader) throw new Error("Missing calendar fixture");
   reader.to = startOfDay(view.generatedAt, 7);
   const meeting = { key: "orphan", kind: "meeting" as const, source: "second", at: startOfDay(view.generatedAt, 1) - 1, end: startOfDay(view.generatedAt, 2), title: "Event", area: null };
   const days = calendarDays({ ...view, today: [meeting], ahead: [meeting] });
@@ -91,5 +93,18 @@ test("stale and missing inputs cannot establish calendar coverage", () => {
   const calendars = [{ source: "second", name: "external", enabled: true, color: "#336699" }];
   expect(calendarDays({ ...view, calendars })[0]).toMatchObject({
     coverage: "partial", missingSources: [{ source: "second", reason: "calendar.source-unavailable" }],
+  });
+});
+
+test("a disabled calendar does not identify every calendar from an unknown command", () => {
+  const view = snapshot(Date.parse("2026-06-15T11:00"));
+  const unknown = { id: "other", kind: "unknown", reasonPhrase: { code: "calendar.capability-unknown", params: { source: "other" } } } as const;
+  const days = calendarDays({
+    ...view, calendars: [{ source: "other", name: "old", enabled: false, color: "#336699" }],
+    calendarAvailability: { ...view.calendarAvailability, sources: [...view.calendarAvailability.sources, unknown] },
+  });
+  expect(days[0]).toMatchObject({
+    coverage: "partial", missingSources: [{ source: "other", reason: "calendar.capability-unknown" }],
+    disabled: [{ source: "other", calendarId: "old" }],
   });
 });

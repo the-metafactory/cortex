@@ -24,7 +24,7 @@ export function calendarDays(view: Input): CalendarDayCoverage[] {
     if (!reader || reader.kind === "attention") gaps.set(row.source, "calendar.source-unavailable");
     else if (reader.kind === "calendar" && !reader.calendars.includes(calendarId)) gaps.set(row.source, "calendar.coverage-missing");
   }
-  const active = sources.filter(row => !excluded.has(row.id) || enabled.has(row.id) || (row.kind === "calendar" && row.calendars.length > 0));
+  const active = sources.filter(row => row.kind !== "calendar" || row.calendars.length > 0 || enabled.has(row.id) || !excluded.has(row.id));
   const reported = new Map(intervals.map(event => [event.key, event]));
   const unverified = [...view.today, ...view.ahead].filter(event => {
     if (event.kind !== "meeting" && event.kind !== "all-day") return false;
