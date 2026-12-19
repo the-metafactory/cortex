@@ -41,6 +41,9 @@ test("the scheduled snapshot rechecks visibility and keeps only identifiers and 
       detail: { summary: "", history: [], refs: [], links: [] }, actions: [],
     });
     expect(tick(at(14, 15))).toMatchObject({ transition: "appointment", held: [{ title: "Private draft", reason: "meeting" }] });
+    view.sources.push({ id: "fixture", ok: false });
+    expect(preparedUpdate(db, view)?.held).toEqual([]);
+    view.sources.pop();
     view.items = [];
     expect(preparedUpdate(db, view)?.held).toEqual([]);
     view.sources.push({ id: "fixture", ok: false });
@@ -55,6 +58,8 @@ test("the scheduled snapshot rechecks visibility and keeps only identifiers and 
     expect(rows.length).toBe(4);
     expect(JSON.stringify(rows)).not.toContain("Private");
     expect(JSON.stringify(rows)).not.toContain("fixture:key");
+    expect(morningTaskIds(db, localDay(at(6)), at(6) + 7 * DAY_MS)).toBeUndefined();
+    expect(db.query("SELECT * FROM desk_prepared").all()).toHaveLength(4);
     prunePrepared(db, at(14, 15) + 7 * DAY_MS);
     expect(db.query("SELECT * FROM desk_prepared").all()).toEqual([]);
   } finally { db.close(); }

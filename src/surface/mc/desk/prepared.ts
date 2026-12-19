@@ -21,6 +21,7 @@ interface Row {
 }
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const heldId = (item: DeskView["items"][number]) => hash([item.source, item.area, item.key, item.sourceRevision]);
 const eventId = (event: DeskEvent) => hash([event.source, event.calendarId, event.area, event.key]);
 const events = (view: DeskView) => view.today.filter(event => event.kind === "meeting" || event.kind === "reminder");
 const retention = 7 * DAY_MS;
@@ -62,7 +63,7 @@ export function prepareTransition(db: Database, view: DeskView, schedule: Schedu
   const day = localDay(view.generatedAt);
   const snapshot: Snapshot = {
     tasks: view.myDay?.items.map(row => row.task.id) ?? [],
-    held: view.items.filter(item => item.interrupt?.delivery === "held").map(item => hash(item.key)),
+    held: view.items.filter(item => item.interrupt?.delivery === "held").map(heldId),
     events: events(view).map(event => ({ id: eventId(event), at: event.at })),
     partial: missingSources(view).length > 0,
   };
@@ -99,8 +100,14 @@ export function preparedUpdate(db: Database, view: DeskView): PreparedUpdate | u
     }
   }
   const heldKeys = new Set(snapshot.held);
-  const held = view.items.filter(item => item.lane !== "development" && item.interrupt?.delivery === "held" && heldKeys.has(hash(item.key)))
-    .map(item => ({ key: item.key, title: item.title, reason: item.interrupt?.held ? "meeting" as const : "focus" as const }));
+  const focused = new Set(view.attention?.held.map(item => item.key));
+  const held: PreparedUpdate["held"] = [];
+  for (const item of view.items) {
+    if (item.lane === "development" || item.interrupt?.delivery !== "held" || !heldKeys.has(heldId(item))) continue;
+    if (gaps.includes(item.source) || item.freshness && item.freshness !== "fresh") continue;
+    const reason = item.interrupt.held ? "meeting" : focused.has(item.key) ? "focus" : undefined;
+    if (reason) held.push({ key: item.key, title: item.title, reason });
+  }
   return {
     transition: row.transition, preparedAt: row.at, processing: "snapshot", changes, held, gaps,
     ...(baseline && !initial?.partial && !snapshot.partial ? { morningAt: baseline.at } : {}),
