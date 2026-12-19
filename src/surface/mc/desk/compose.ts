@@ -521,7 +521,7 @@ export async function composeDesk(
     for (const item of localReminders) {
       const note = open.get(item.key);
       const link = item.deadlineEvidence?.[0];
-      if (link && note && note.text === item.title && note.dueAt === item.since) link.availability = "available";
+      if (link && note?.text === item.title && note.dueAt === item.since) link.availability = "available";
     }
   }
   const movedMail = new Set(items.filter((i) => i.kind === "mail" && moved.has(sourceIdentity(i))).map((i) => mailIdOf(i.key)));
