@@ -1,3 +1,4 @@
+import { addVip } from "../desk/vips";
 import { saveClassification } from "../desk/classify";
 import { expect, test } from "bun:test";
 import type { AttentionRequest, AttentionResponse, DeskView } from "../../../desk-api";
@@ -153,5 +154,25 @@ test("a long phase explains aged-out work without rearming expired alerts", asyn
     rig.advance(work.until);
     await rig.deliver(transport);
     expect(transport.sent).toEqual([]);
+  } finally { rig.close(); }
+});
+
+test("active protection survives a competing interval and retries after the Day snapshot expires", async () => {
+  const rig = fixture(true, false, false, -1440);
+  addVip(rig.db, "boss@example.com", null, NOW);
+  try {
+    await rig.read();
+    const { frame, version } = await (await rig.post(morning)).json() as AttentionResponse;
+    expect(frame.held.map(item => item.key)).toContain("mail:later");
+    const id = crypto.randomUUID();
+    const confirm = () => rig.post({ ...morning, version }, id);
+    expect((await confirm()).status).toBe(200);
+    expect((await rig.post({ phase: "work", until: NOW + MIN })).status).toBe(409);
+    rig.advance(NOW + 2 * MIN);
+    expect(await (await confirm()).json()).toMatchObject({ version, confirmed: true, frame: morning });
+    expect((await rig.post({ ...morning, version, phase: "work" }, id)).status).toBe(409);
+    expect((await rig.read()).attention?.phase).toBe("personal");
+    rig.advance(morning.until);
+    expect((await confirm()).status).toBe(409);
   } finally { rig.close(); }
 });

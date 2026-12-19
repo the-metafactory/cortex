@@ -24,14 +24,14 @@ type Item = Snapshot["items"][number];
 const identity = (item: Pick<Item, "key" | "sourceRevision" | "since">) => JSON.stringify([item.key, item.sourceRevision, item.since]);
 
 const freshFor = 60_000;
-const snapshots = new WeakMap<Database, { view: Snapshot; stamp: string; timer: ReturnType<typeof setTimeout> }>();
+const snapshots = new WeakMap<Database, { view: Snapshot; timer: ReturnType<typeof setTimeout> }>();
 
 function stamp(db: Database, view: Snapshot) {
   const mail = view.items.filter(item => item.kind === "mail").map(item => item.key.slice(5));
   const changes = [
     db.query("SELECT data FROM desk_my_day WHERE id=1").get(),
     db.query("SELECT data FROM desk_balance WHERE id=1").get(),
-    db.query("SELECT item_key,state FROM desk_item_defers ORDER BY item_key").all(),
+    db.query("SELECT item_key,state FROM desk_item_defers WHERE item_key IN (SELECT value FROM json_each(?)) ORDER BY item_key").all(JSON.stringify(view.items.map(item => item.key))),
     listOpenNotes(db).filter(note => note.kind === "reminder"),
     [...readClassifications(db, mail)], [...readSwitches(db)], [...readDeliveries(db)],
   ];
@@ -45,11 +45,11 @@ export function rememberAttentionDay(db: Database, view: DeskView) {
   const timer = setTimeout(() => snapshots.delete(db), freshFor);
   timer.unref();
   const projected = project(view);
-  snapshots.set(db, { view: projected, stamp: stamp(db, projected), timer });
+  snapshots.set(db, { view: projected, timer });
 }
 
 type Period = Pick<AttentionRequest, "phase" | "until">;
-type Active = Period & { requestId: string; version: string; held: Set<string> };
+type Active = Period & { timeZone: string; requestId: string; version: string; held: Set<string> };
 const pending = new WeakMap<Database, { digest: string; version: string; expires: number }>();
 const active = new WeakMap<Database, Active>();
 
@@ -62,20 +62,21 @@ function current(db: Database, now: number) {
   return value;
 }
 
-function interruptible(item: DeskItem) {
-  return item.interrupt?.delivery === "pending" || item.interrupt?.delivery === "off";
+function interruptible(delivery: Item["delivery"]) {
+  return delivery === "pending" || delivery === "off";
 }
 
 function timeSensitive(item: Item, view: Snapshot, until: number) {
   const code = item.code;
   if (code === "reminder.due") return true;
-  if (code === "meeting.soon" && item.since !== undefined && item.since <= until) return true;
+  if (code === "meeting.soon" && item.since !== undefined && item.since >= view.generatedAt && item.since <= until) return true;
   if (item.eventKey && view.events.some(event => event.key === item.eventKey && event.at <= until && event.at >= view.generatedAt)) return true;
-  return item.dueAt !== undefined && item.dueAt.includes("T") && Date.parse(item.dueAt) <= until;
+  const due = item.dueAt?.includes("T") ? Date.parse(item.dueAt) : NaN;
+  return due >= view.generatedAt && due <= until;
 }
 
 function frameFor(view: Snapshot, { phase, until }: Period): AttentionFrame {
-  const held = view.items.filter(item => (item.delivery === "pending" || item.delivery === "off") && !timeSensitive(item, view, until));
+  const held = view.items.filter(item => interruptible(item.delivery) && !timeSensitive(item, view, until));
   const scheduled = view.events.filter(event =>
     (event.kind === "meeting" || event.kind === "reminder" || event.kind === "all-day")
     && (event.end ?? event.at) >= view.generatedAt && event.at < until);
@@ -103,7 +104,7 @@ export function applyAttention(db: Database, view: DeskView): DeskView {
     }
   }
   period.held = remembered;
-  const items = view.items.map((item): DeskItem => keys.has(item.key) && interruptible(item)
+  const items = view.items.map((item): DeskItem => keys.has(item.key) && interruptible(item.interrupt?.delivery)
     ? { ...item, interrupt: { ...item.interrupt, delivery: "held" } } : item);
   return { ...view, items, attention };
 }
@@ -112,17 +113,17 @@ export function attentionChange(db: Database, edit: AttentionRequest, requestId:
   const previous = current(db, now);
   const { phase, until } = edit;
   if (until <= now || until - now > 86_400_000) return edit.version ? "stale" : "invalid";
+  if (previous) {
+    if (previous.requestId !== requestId || previous.version !== edit.version || previous.phase !== phase || previous.until !== until) return "stale";
+    const frame = { phase, until, timeZone: previous.timeZone, commitments: [], shares: [], held: [], gaps: [] };
+    return { frame, version: previous.version, confirmed: true };
+  }
   const snapshot = snapshots.get(db);
   if (!snapshot || now < snapshot.view.generatedAt || now - snapshot.view.generatedAt >= freshFor) return "stale";
   const { view } = snapshot;
   const frame = frameFor(view, edit);
-  if (previous?.requestId === requestId) {
-    if (previous.version !== edit.version || previous.phase !== phase || previous.until !== until) return "stale";
-    return { frame, version: previous.version, confirmed: true };
-  }
-  if (snapshot.stamp !== stamp(db, view)) return "stale";
   const revision = {
-    frame, previous: previous?.requestId, plan: view.plan, date: view.date, stamp: snapshot.stamp,
+    frame, plan: view.plan, date: view.date, stamp: stamp(db, view),
     items: view.items,
     events: view.events.filter(event => event.kind !== "agent" && event.kind !== "agent-stop").map(event => [event.key, event.at, event.end]),
   };
@@ -137,6 +138,6 @@ export function attentionChange(db: Database, edit: AttentionRequest, requestId:
   if (preview?.version !== version || preview.digest !== digest || preview.expires <= now) return "stale";
   pending.delete(db);
   const held = new Set(frame.held.map(row => row.key));
-  active.set(db, { phase, until, requestId, version, held: new Set(view.items.filter(item => held.has(item.key)).map(identity)) });
+  active.set(db, { phase, until, requestId, version, timeZone: view.timeZone, held: new Set(view.items.filter(item => held.has(item.key)).map(identity)) });
   return { frame, version, confirmed: true };
 }
