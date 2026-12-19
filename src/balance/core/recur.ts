@@ -175,6 +175,8 @@ export function applyRecurrence(outline: OutlineNode, today: string): RespawnRes
             node.done = false;
             delete node.completedAt;
             node.dueDate = returnsOn;
+            if (!isCalendarRepeat(node.repeat))
+                node.repeat.occurrence = returnsOn;
             if (node.deferredUntil && node.deferredUntil <= today)
                 delete node.deferredUntil;
             result.changed = true;

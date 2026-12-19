@@ -375,7 +375,7 @@ export const SCHEMA_SQL: string[] = [
   deskDeliveriesTableSql("desk_deliveries"),
   `CREATE TABLE IF NOT EXISTS desk_evening (
     scope TEXT NOT NULL, requestId TEXT NOT NULL, taskId TEXT NOT NULL, version TEXT NOT NULL,
-    day TEXT NOT NULL, forDay TEXT NOT NULL, at INTEGER NOT NULL,
+    day TEXT NOT NULL, forDay TEXT NOT NULL, occurrence TEXT NOT NULL, at INTEGER NOT NULL,
     PRIMARY KEY(scope, requestId), UNIQUE(scope, day, taskId)
   )`,
   "CREATE INDEX IF NOT EXISTS desk_evening_at ON desk_evening (at)",

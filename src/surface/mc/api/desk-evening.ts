@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
-import { findNode } from "../../../balance";
+import { collectLeaves, currentOccurrence, type OutlineNode } from "../../../balance";
 import type { EveningReceipt, EveningRequest, EveningReview } from "../../../desk-api";
 import { loadBalanceState } from "../desk/balance-store";
 import { configuredState } from "../desk/balance-sync";
@@ -33,36 +33,51 @@ function weekly(db: Database, scope: string, now: number): EveningReview["weekly
   return { from, through, ...stats };
 }
 
-function snapshot(db: Database, scope: string, desk: DeskOptions, now: number): EveningReview {
+function occurrence(task: OutlineNode) {
+  const repeat = task.repeat;
+  return repeat ? discoveryHash([repeat.mode ?? "completion", currentOccurrence(repeat)]) : "once";
+}
+
+function snapshot(db: Database, scope: string, desk: DeskOptions, now: number) {
   const day = localDay(now);
   const morning = desk.preparation ? morningTaskIds(db, day, now) : undefined;
   const saved = loadBalanceState(db);
   const state = saved && configuredState(saved, desk);
-  const lookup = (id: string) => {
-    const node = state && findNode(state.outline, id);
-    return node && !node.external && !node.children.length ? node : null;
-  };
-  const records = db.query<EveningReceipt, [string, string, string, number]>(
-    "SELECT taskId,day,forDay,requestId FROM desk_evening WHERE scope=? AND (day=? OR forDay=?) AND at<=? ORDER BY at, requestId",
-  ).all(scope, day, day, now);
-  const carried = new Set(records.filter(row => row.day === day).map(row => row.taskId));
+  const tasks = new Map((state ? collectLeaves(state.outline) : []).filter(task => !task.external).map(task => [task.id, task]));
+  const skipped = new Set<string>();
+  for (const row of state?.outcomes ?? []) {
+    if (row.status === "skipped" && row.skippedOn && tasks.get(row.taskId)?.completedAt === row.skippedOn) skipped.add(row.taskId);
+  }
+  const records = db.query<{ taskId: string }, [string, string, number]>(
+    "SELECT taskId FROM desk_evening WHERE scope=? AND day=? AND at<=?",
+  ).all(scope, day, now);
+  const carried = new Set(records.map(row => row.taskId));
+  const occurrences = new Map<string, string>();
   const intentions: EveningReview["intentions"] = morning ? [...new Set(morning)].map(taskId => {
-    const task = lookup(taskId);
+    const task = tasks.get(taskId);
     const base = { taskId, carried: carried.has(taskId) };
     if (!task) return { taskId: discoveryHash([scope, day, taskId]), title: null, status: "unknown", carried: false };
+    occurrences.set(taskId, occurrence(task));
     if (task.done) {
-      const skipped = task.repeat && state?.outcomes?.some(row =>
-        row.taskId === taskId && row.status === "skipped" && row.skippedOn === task.completedAt);
-      return { ...base, title: task.title, status: skipped ? "skipped" : "handled" };
+      return { ...base, title: task.title, status: task.repeat && skipped.has(taskId) ? "skipped" : "handled" };
     }
     return { ...base, title: task.title, status: task.dueDate && task.dueDate < day ? "missed" : "outstanding" };
   }) : null;
-  const carryOver = records.flatMap(row => {
-    const task = row.forDay === day ? lookup(row.taskId) : null;
-    if (!task || task.done) return [];
+  const version = discoveryHash([scope, day, intentions, [...occurrences]]);
+  return { day, intentions, version, tasks, occurrences };
+}
+
+function review(db: Database, scope: string, desk: DeskOptions, now: number): EveningReview {
+  const { day, intentions, version, tasks } = snapshot(db, scope, desk, now);
+  const incoming = db.query<{ taskId: string; occurrence: string }, [string, string, number]>(
+    "SELECT taskId, occurrence FROM desk_evening WHERE scope=? AND forDay=? AND at<=? ORDER BY at, requestId",
+  ).all(scope, day, now);
+  const carryOver = incoming.flatMap(row => {
+    const task = tasks.get(row.taskId);
+    if (!task || task.done || row.occurrence !== occurrence(task)) return [];
     return [{ taskId: row.taskId, title: task.title }];
   });
-  return { day, intentions, carryOver, version: discoveryHash([scope, day, intentions]), weekly: weekly(db, scope, now) };
+  return { day, intentions, carryOver, version, weekly: weekly(db, scope, now) };
 }
 
 const stale = () => fail(409, "Review the current day again before carrying this task forward.");
@@ -77,10 +92,11 @@ function carry(db: Database, scope: string, desk: DeskOptions, now: number, requ
   }
   const view = snapshot(db, scope, desk, now);
   const task = view.intentions?.find(row => row.taskId === edit.taskId);
-  if (edit.version !== view.version || !task || task.carried || (task.status !== "outstanding" && task.status !== "missed")) return stale();
+  const confirmed = view.occurrences.get(edit.taskId);
+  if (!confirmed || edit.version !== view.version || !task || task.carried || (task.status !== "outstanding" && task.status !== "missed")) return stale();
   const forDay = localDay(startOfDay(now, 1));
-  db.run("INSERT INTO desk_evening(scope,requestId,taskId,version,day,forDay,at) VALUES (?,?,?,?,?,?,?)",
-    [scope, requestId, task.taskId, view.version, view.day, forDay, now]);
+  db.run("INSERT INTO desk_evening(scope,requestId,taskId,version,day,forDay,occurrence,at) VALUES (?,?,?,?,?,?,?,?)",
+    [scope, requestId, task.taskId, view.version, view.day, forDay, confirmed, now]);
   return reply(200, { requestId, taskId: task.taskId, day: view.day, forDay });
 }
 
@@ -94,7 +110,7 @@ export async function handleEvening(req: Request, guard: MutationGuardContext, d
   if (req.method === "GET") {
     const now = clock();
     expireEvening(db, now);
-    return reply(200, snapshot(db, scope, desk, now));
+    return reply(200, review(db, scope, desk, now));
   }
   const parsed = await parseDeskEdit(req, input, "Confirm one task with a current revision and request ID.");
   if (parsed instanceof Response) return parsed;

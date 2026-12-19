@@ -1,11 +1,12 @@
-import { completeOutlineLeaf, reopenOutlineLeaf } from "../desk/balance-outline";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { DEFAULT_SETTINGS, skipCompletionOccurrence, type AppState } from "../../../balance";
+import { applyRecurrence, DEFAULT_SETTINGS, newRecurrence, type AppState } from "../../../balance";
 import { scratchDirs } from "../../../conversations/__tests__/fixtures/scratch";
 import type { EveningReview } from "../../../desk-api";
 import { DEFAULT_CONFIG } from "../config";
 import { initDatabase } from "../db/init";
+import { applyBalanceCommand, completeOutlineLeaf, reopenOutlineLeaf } from "../desk/balance-outline";
+import { loadMeta } from "../desk/balance-sync";
 import { loadBalanceState, saveBalanceState } from "../desk/balance-store";
 import { strategyScope } from "../desk/portfolio-outcome-trend";
 import { DAY_MS, localDay, startOfDay } from "../desk/time";
@@ -46,6 +47,11 @@ async function fixture() {
       method: "POST", headers: { "content-type": "application/json", "X-Request-Id": id, ...headers },
       body: JSON.stringify({ taskId, version, confirmed: true }),
     }),
+    async expectNoCarryTomorrow(updated: AppState) {
+      saveBalanceState(service.db, updated);
+      now = startOfDay(NOW, 1);
+      expect((await read()).carryOver).toEqual([]);
+    },
     advance(at: number) { now = at; },
     restart() { service.stop(); service = start(); },
     async stop() { service.stop(); await dirs.clean(); },
@@ -124,9 +130,7 @@ test("the review stops exposing an externally owned or completed commitment", as
     saveBalanceState(s.db(), state);
     expect((await s.carry("open", version)).status).toBe(200);
     open.done = true;
-    saveBalanceState(s.db(), state);
-    s.advance(startOfDay(NOW, 1));
-    expect((await s.read()).carryOver).toEqual([]);
+    await s.expectNoCarryTomorrow(state);
   } finally { await s.stop(); }
 });
 
@@ -153,16 +157,44 @@ test("reopening removes completion credit from the evening and preserves a confi
   } finally { await s.stop(); }
 });
 
-test("a skipped occurrence is closed without completion credit or a carry action", async () => {
-  const { s, state, open } = await openIntention();
-  try {
-    open.repeat = { unit: "day", interval: 1 };
-    skipCompletionOccurrence(state, open.id, DATE, DATE);
-    open.done = true;
-    open.completedAt = DATE;
-    saveBalanceState(s.db(), state);
-    const review = await s.read();
-    expect(review.intentions?.[2]?.status).toBe("skipped");
-    expect((await s.carry(open.id, review.version)).status).toBe(409);
-  } finally { await s.stop(); }
-});
+for (const mode of ["completion", "calendar"] as const) {
+  test(`${mode} repeat reopens a skipped occurrence and credits same-day completion`, async () => {
+    const { s, state, open } = await openIntention();
+    try {
+      open.repeat = newRecurrence({ unit: "day", interval: 1, mode }, DATE);
+      const meta = loadMeta(s.db());
+      const yesterday = localDay(startOfDay(NOW, -1));
+      const prior = { taskId: open.id, planned: yesterday, status: "skipped" as const, skippedOn: yesterday, recordedOn: yesterday };
+      state.outcomes = [prior];
+      const perform = async (op: "outline-skip" | "outline-reopen" | "outline-complete") => {
+        applyBalanceCommand(state, meta, desk, DATE, { op, id: open.id, revision: meta.revision, confirm: true });
+        saveBalanceState(s.db(), state);
+        return s.read();
+      };
+      const skipped = await perform("outline-skip");
+      expect(skipped.intentions?.[2]?.status).toBe("skipped");
+      expect((await s.carry(open.id, skipped.version)).status).toBe(409);
+      expect((await perform("outline-reopen")).intentions?.[2]?.status).toBe("outstanding");
+      expect(state.outcomes).toEqual([prior]);
+      expect((await perform("outline-complete")).intentions?.[2]?.status).toBe("handled");
+    } finally { await s.stop(); }
+  });
+
+  for (const op of ["outline-complete", "outline-skip"] as const) {
+    test(`${mode} repeat after ${op} never inherits yesterday's carry`, async () => {
+      const { s, state, open } = await openIntention();
+      try {
+        const tomorrow = localDay(startOfDay(NOW, 1));
+        open.repeat = newRecurrence({ unit: "day", interval: 1, mode }, DATE);
+        open.dueDate = mode === "completion" ? tomorrow : DATE;
+        saveBalanceState(s.db(), state);
+        const review = await s.read();
+        expect((await s.carry(open.id, review.version)).status).toBe(200);
+        const meta = loadMeta(s.db());
+        applyBalanceCommand(state, meta, desk, DATE, { op, id: open.id, revision: meta.revision, confirm: true });
+        expect(applyRecurrence(state.outline, tomorrow).respawned).toEqual([open.id]);
+        await s.expectNoCarryTomorrow(state);
+      } finally { await s.stop(); }
+    });
+  }
+}

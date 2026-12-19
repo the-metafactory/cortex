@@ -151,6 +151,7 @@ test("personal commitments beyond the plan cap are inspectable on their date wit
     const weekly = { mode: "calendar" as const, unit: "week" as const, interval: 2, anchor: "2026-11-29" };
     home.children.push(
       node("unscheduled"), node("later", { dueDate: "2026-12-18" }), node("due", { dueDate: date }),
+      node("daily", { repeat: { mode: "completion", unit: "day", interval: 1, occurrence: "2026-12-12" } }),
       node("this-week", { repeat: { ...weekly, occurrence: date } }),
       node("another-week", { repeat: { ...weekly, occurrence: "2026-12-27" } }),
     );
@@ -159,7 +160,7 @@ test("personal commitments beyond the plan cap are inspectable on their date wit
     const view = await f.read();
     expect(view.areas.map(area => area.id)).toEqual(["home", "office"]);
     const rows = view.dayOff?.primary.flatMap(row => row.kind === "task" && !row.inPlan && row.reason === "personal" ? [row.id] : []);
-    expect(rows?.sort()).toEqual(["due", "personal", "this-week"]);
+    expect(rows?.sort()).toEqual(["daily", "due", "personal", "this-week"]);
     expect(view.myDay?.work.confirmedIds).toEqual(["pin"]);
   } finally {
     f.close();

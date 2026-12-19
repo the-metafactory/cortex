@@ -21,7 +21,14 @@ export function setOutlineFocus(state: AppState, node: OutlineNode, focus: boole
   else delete node.focusMonth;
 }
 export function reopenOutlineLeaf(state: AppState, node: OutlineNode): void {
-  if (node.repeat && isCalendarRepeat(node.repeat) && node.completedAt) reopenCalendarOccurrence(state, node.id, node.repeat, node.completedAt);
+  if (node.repeat && node.completedAt) {
+    if (isCalendarRepeat(node.repeat)) reopenCalendarOccurrence(state, node.id, node.repeat, node.completedAt);
+    else if (state.outcomes) {
+      const planned = node.dueDate ?? node.completedAt;
+      state.outcomes = state.outcomes.filter(row => !(row.taskId === node.id && row.planned === planned &&
+        row.status === "skipped" && row.skippedOn === node.completedAt));
+    }
+  }
   delete node.done;
   delete node.completedAt;
 }
