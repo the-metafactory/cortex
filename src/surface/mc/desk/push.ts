@@ -18,6 +18,7 @@ export function startDeskPushes(
   return startInterruptLoop(rules.everySeconds * 1000, async () => {
     const view = await composeDesk(db, options, vigil, {
       ...(runtime.now ? { now: runtime.now() } : {}),
+      skipPrepared: true,
       handled: runtime.ledger,
       ...(runtime.mailClassifier ? { mailClassifier: runtime.mailClassifier } : {}),
       ...(runtime.localMailClassifier ? { localMailClassifier: runtime.localMailClassifier } : {}),

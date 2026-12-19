@@ -377,6 +377,7 @@ export const SCHEMA_SQL: string[] = [
     at INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(day, slot)
   )`,
   "CREATE INDEX IF NOT EXISTS desk_prepared_at ON desk_prepared (at)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS desk_prepared_appointment ON desk_prepared (slot) WHERE transition = 'appointment'",
   `CREATE TABLE IF NOT EXISTS desk_notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL CHECK(kind IN ('reminder','note')),

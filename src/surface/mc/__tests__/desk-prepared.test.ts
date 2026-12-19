@@ -1,9 +1,13 @@
-import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, spyOn, test } from "bun:test";
 import { initDatabase } from "../db/init";
 import { serveSnapshot } from "./desk-snapshot-fixture";
 import { composeDesk, type DeskOptions } from "../desk/compose";
 import { HandledLedger } from "../desk/actions";
 import { morningTaskIds, preparedUpdate, prepareTransition, prunePrepared } from "../desk/prepared";
+import { SourceCache } from "../desk/sources/command";
 import { startDeskPushes } from "../desk/push";
 import { DAY_MS, localDay } from "../desk/time";
 import { MIN, RULES } from "./desk-interrupt-fixture";
@@ -66,11 +70,23 @@ test("the scheduled snapshot rechecks visibility and keeps only identifiers and 
 test("the served Desk crosses a phase offline, with no preparation on browser reads or new network requests", async () => {
   const db = initDatabase(":memory:");
   let now = at(6);
-  const desk = { ...options, interruptions: { ...RULES, everySeconds: 60 } };
+  const sources = [{ id: "fixture", command: ["/bin/echo", '{"capabilities":["attention"],"items":[]}'], everySeconds: 300, timeoutSeconds: 2 }];
+  const desk = { ...options, sources, interruptions: { ...RULES, everySeconds: 60 } };
   const loop = startDeskPushes(db, { options: desk, now: () => now, ledger: new HandledLedger() }, undefined, () => null);
   const { server, read } = serveSnapshot(db, desk, () => now);
+  const sourceReads = spyOn(SourceCache.prototype, "read");
+  const original = globalThis.fetch;
+  const outbound: string[] = [];
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url === `http://127.0.0.1:${server.port}/api/desk`) return original(input, init);
+    outbound.push(url);
+    return Promise.reject(new Error("Unexpected outbound request"));
+  }) as typeof fetch;
   try {
-    expect((await read()).prepared).toBeUndefined();
+    const first = await read();
+    expect(first.sources).toContainEqual(expect.objectContaining({ id: "fixture", ok: true }));
+    expect(first.prepared).toBeUndefined();
     await loop?.tick();
     expect((await read()).prepared?.transition).toBe("pre-wake");
     db.run("INSERT INTO desk_notes(kind,text,due_at,created_at) VALUES('reminder',?,?,?)", ["Deliver sample", at(17), at(9)]);
@@ -82,7 +98,12 @@ test("the served Desk crosses a phase offline, with no preparation on browser re
     now += MIN;
     expect((await read()).prepared).toEqual(prepared);
     expect(db.query("SELECT * FROM desk_prepared").all()).toHaveLength(2);
+    const browserRequests = 5, backgroundTicks = 2;
+    expect(sourceReads).toHaveBeenCalledTimes(browserRequests + backgroundTicks);
+    expect(outbound).toEqual([]);
   } finally {
+    globalThis.fetch = original;
+    sourceReads.mockRestore();
     loop?.stop();
     server.stop();
     db.close();
@@ -137,4 +158,31 @@ test("a meeting after midnight prepares once and an uncovered interval cannot pr
     expect(preparedUpdate(db, view)).toMatchObject({ transition: "appointment", gaps: ["cal"] });
     expect(db.query("SELECT * FROM desk_prepared WHERE transition='appointment'").all()).toHaveLength(1);
   } finally { db.close(); }
+});
+
+test("a restart across midnight prepares each appointment once", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "desk-restart-"));
+  const path = join(dir, "desk.sqlite");
+  let db = initDatabase(path);
+  try {
+    const view = await composeDesk(db, options, undefined, { now: at(23, 59) });
+    const meeting = { kind: "meeting" as const, key: "handover", title: "Meeting", at: at(24, 14), area: null };
+    view.ahead.push(meeting);
+    prepareTransition(db, view, schedule, 120);
+    db.close();
+    db = initDatabase(path);
+    view.generatedAt = at(24);
+    view.ahead = [];
+    view.today = [meeting];
+    prepareTransition(db, view, schedule, 120);
+    const appointments = db.query("SELECT at FROM desk_prepared WHERE transition='appointment' ORDER BY at");
+    expect(appointments.all()).toEqual([{ at: at(23, 59) }]);
+    meeting.at += DAY_MS;
+    view.generatedAt += DAY_MS;
+    prepareTransition(db, view, schedule, 120);
+    expect(appointments.all()).toEqual([{ at: at(23, 59) }, { at: at(48) }]);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

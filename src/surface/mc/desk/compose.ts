@@ -193,6 +193,7 @@ export interface DeskVigilSource {
 }
 
 export interface ComposeDeps {
+  skipPrepared?: boolean;
   evidenceKey?: string;
   onDaySnapshot?: (view: DeskView, revision: number, classified?: Map<string, MailClassification>) => void;
   adapterAttention?: AdapterAttentionInput;
@@ -587,7 +588,7 @@ export async function composeDesk(
   };
   deps.onDaySnapshot?.(view, attentionStamp, classified);
   const current = applyAttention(db, view);
-  if (desk.preparation && desk.interruptions && desk.interruptions.transport !== "none") current.prepared = preparedUpdate(db, current);
+  if (!deps.skipPrepared && desk.preparation && desk.interruptions && desk.interruptions.transport !== "none") current.prepared = preparedUpdate(db, current);
   return current;
 }
 
