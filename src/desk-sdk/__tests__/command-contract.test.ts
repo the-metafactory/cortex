@@ -46,7 +46,7 @@ describe("desk-sdk command contract", () => {
     const target = { account: "sample", messageId: "one@example.test" };
     expect(MailAvailabilityCommandRequestSchema.safeParse({ action: "availability", ...target }).success).toBe(true);
     expect(MailAvailabilityCommandRequestSchema.safeParse({ action: "detail", ...target }).success).toBe(false);
-    const reply = { ...target, status: "available" };
+    const reply = { ...target, status: "available" } as const;
     expect(MailAvailabilityCommandResultSchema.parse(JSON.stringify(reply))).toEqual(reply);
     expect(MailAvailabilityCommandResultSchema.safeParse({ ...reply, text: "unrequested" }).success).toBe(false);
   });
