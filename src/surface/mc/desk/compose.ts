@@ -515,6 +515,15 @@ export async function composeDesk(
   const dayItems = items.filter(i => !moved.has(sourceIdentity(i))).map(decorate);
   const attentionStamp = deps.onDaySnapshot ? attentionRevision(db) : 0;
   await verifyDeadlineMail(deps.evidenceKey ? dayItems.filter(i => i.key === deps.evidenceKey) : dayItems, desk.sources, readings, now, classified);
+  const localReminders = dayItems.filter(item => item.kind === "reminder" && item.source === "desk");
+  if (localReminders.length) {
+    const open = new Map(listOpenNotes(db).filter(note => note.kind === "reminder").map(note => [`reminder:${note.id}`, note]));
+    for (const item of localReminders) {
+      const note = open.get(item.key);
+      const link = item.deadlineEvidence?.[0];
+      if (link && note && note.text === item.title && note.dueAt === item.since) link.availability = "available";
+    }
+  }
   const movedMail = new Set(items.filter((i) => i.kind === "mail" && moved.has(sourceIdentity(i))).map((i) => mailIdOf(i.key)));
   const heldMail = roundMail.filter((m) => held.has(m.id));
   const heldInterrupting = heldMail.length > 0
@@ -742,7 +751,7 @@ function reminderEvents(reminders: DeskNote[], from: number, to: number): DeskEv
     .map((r): DeskEvent => ({ key: `reminder:${r.id}`, at: r.dueAt ?? 0, title: r.text, note: "Reminder", area: null, kind: "reminder" }));
 }
 
-function reminderItems(reminders: DeskNote[], now: number): DeskItem[] {
+export function reminderItems(reminders: DeskNote[], now: number): DeskItem[] {
   return reminders.filter((r): r is DeskNote & { dueAt: number } => r.dueAt !== null && r.dueAt <= now).map((r): DeskItem => ({
     key: `reminder:${r.id}`,
     dueAt: new Date(r.dueAt).toISOString(),

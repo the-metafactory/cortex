@@ -62,7 +62,7 @@ const wakeRowOf = (r: Raw): SnoozeRow => ({
 
 const readRows = (db: Database, state: DeferState): Raw[] => db.query<Raw, [string]>("SELECT * FROM desk_item_defers WHERE state = ? ORDER BY created_at").all(state);
 
-function readItemDefer(db: Database, key: string): Raw | null {
+export function readItemDefer(db: Database, key: string): Raw | null {
   return db.query<Raw, [string]>("SELECT * FROM desk_item_defers WHERE item_key = ?").get(key);
 }
 
