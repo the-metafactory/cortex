@@ -345,7 +345,7 @@ Desk API 2.24 lets the single local stack principal on an enabled Desk preview a
 
 The response contains a frame and a version. The frame shows current commitments, raw Balance weights, unavailable sources and routine interruptions that would wait. Both modes protect the selected interval equally. Existing permissions and switches still apply. Due reminders, meetings starting during the interval and explicit timed deadlines within it retain their current interruption eligibility. Cards remain available for inspection.
 
-Confirm the same interval with its `version` and a fresh request UUID. Reuse that UUID for retries. The latest preview expires in five minutes. A changed plan, conflicting interval or stale version returns 409. Cancel by dropping the preview. The active frame appears under `attention` in `GET /api/desk`. It ends at the selected time or when the service restarts. The server keeps only temporary identifiers, digests, phase and timing in memory. No saved plan or grants change.
+Confirm the same interval with its `version` and a fresh request UUID. Reuse that UUID for retries. The latest preview expires in five minutes. A changed plan, conflicting interval or stale version returns 409. Cancel by dropping the preview. The active frame appears under `attention` in `GET /api/desk`. It ends at the selected time or when the service restarts. The preview uses the most recent Day read, including its classified deadlines. Refresh Day if it is more than one minute old. Only the current projection is kept in memory for that minute. No history is stored. An item that ages out during a hold remains inspectable while visible, without a new notification on expiry. No saved plan or grants change.
 
 ## Conversations with the assistant
 

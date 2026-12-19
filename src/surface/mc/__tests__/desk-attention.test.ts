@@ -1,3 +1,4 @@
+import { saveClassification } from "../desk/classify";
 import { expect, test } from "bun:test";
 import type { AttentionRequest, AttentionResponse, DeskView } from "../../../desk-api";
 import { DESK_ATTENTION_PATH } from "../../../desk-api/routes";
@@ -9,15 +10,20 @@ import type { DeskOptions } from "../desk/compose";
 import { startServer } from "../server";
 import { FakeTransport, MIN, NOW, RULES, vipMail } from "./desk-interrupt-fixture";
 
-function fixture(authorized: boolean, browserOnly = false) {
-  let clock = NOW;
+function fixture(authorized: boolean, browserOnly = false, classify = false, later = 30, initial = NOW) {
+  let clock = initial;
   const principal = "owner@example.invalid";
   const db = initDatabase(":memory:");
-  const items = [{ ...vipMail("later", NOW - MIN), dueAt: new Date(NOW + 30 * MIN).toISOString() }, { ...vipMail("today", NOW - MIN), dueAt: new Date(NOW + 7 * MIN).toISOString() }];
+  const items: (ReturnType<typeof vipMail> & { dueAt?: string })[] = [{ ...vipMail("later", NOW - MIN), dueAt: new Date(NOW + later * MIN).toISOString() }, { ...vipMail("today", NOW - MIN), dueAt: new Date(NOW + 7 * MIN).toISOString() }];
+  if (classify) {
+    items[1] = vipMail("today", NOW - MIN);
+    for (const { id } of items) saveClassification(db, id, { category: "action", reason: "Due", deadline: new Date(NOW + 7 * MIN).toISOString() }, "fixture", NOW);
+  }
   const desk: DeskOptions = {
+    ...(classify ? { mailClassifier: { baseUrl: "http://127.0.0.1:1/v1", model: "fixture", timeoutSeconds: 1, maxPerPass: 1 } } : {}),
     enabled: true, displayName: "", topN: 5, rangerUrl: "", areas: [{ id: "work", label: "Work", color: "blue", repos: [], goals: [] }],
     interruptions: { ...RULES, transport: browserOnly ? "none" : RULES.transport, everySeconds: 3600 },
-    sources: [{ id: "sample", command: ["echo", JSON.stringify({ items })], everySeconds: 3600, timeoutSeconds: 5 }],
+    sources: [{ id: "sample", command: ["echo", JSON.stringify({ items })], everySeconds: 86400, timeoutSeconds: 5 }],
   };
   const server = startServer({ ...DEFAULT_CONFIG, port: 0, hostname: "127.0.0.1", governance: { principals: authorized ? [principal] : ["other@example.invalid"], localPrincipal: principal } }, db, {
     deskNow: () => clock,
@@ -32,7 +38,7 @@ function fixture(authorized: boolean, browserOnly = false) {
     if (!loop) throw new Error("Expected a delivery loop");
     try { await loop.tick(); } finally { loop.stop(); }
   };
-  return { deliver, read, post, advance: (time: number) => { clock = time; }, close: () => { server.stop(true); db.close(); } };
+  return { db, deliver, read, post, advance: (time: number) => { clock = time; }, close: () => { server.stop(true); db.close(); } };
 }
 
 const morning = { phase: "personal", until: NOW + 10 * MIN } as const;
@@ -79,12 +85,11 @@ test("a personal morning holds routine pushes, preserves timed obligations and e
 });
 
 test("an evening work preview must be recent and match the approved interval", async () => {
-  const rig = fixture(true);
+  const evening = NOW + 9 * 60 * MIN;
+  const rig = fixture(true, false, false, 30, evening);
   try {
-    const evening = NOW + 9 * 60 * MIN;
-    rig.advance(evening);
     const work = { phase: "work", until: evening + 60 * MIN } as const;
-    const preview = async () => (await rig.post(work)).json() as Promise<AttentionResponse>;
+    const preview = async () => { await rig.read(); return (await rig.post(work)).json() as Promise<AttentionResponse>; };
     const first = await preview();
     rig.advance(evening + 6 * MIN);
     expect((await rig.post({ ...work, version: first.version })).status).toBe(409);
@@ -99,10 +104,54 @@ test("an evening work preview must be recent and match the approved interval", a
 test("browser-only notifications honor the same temporary holds", async () => {
   const rig = fixture(true, true);
   try {
+    await rig.read();
     const { version } = await (await rig.post(morning)).json() as AttentionResponse;
     expect((await rig.post({ ...morning, version })).status).toBe(200);
     const view = await rig.read();
     expect(view.items.find(item => item.key === "mail:later")?.interrupt?.delivery).toBe("held");
     expect(view.items.find(item => item.key === "mail:today")?.interrupt?.delivery).toBe("off");
+  } finally { rig.close(); }
+});
+
+test("planning uses the served classified deadline without writing mail rounds or any other records", async () => {
+  const rig = fixture(true, true, true);
+  try {
+    const day = await rig.read();
+    expect(day.items.find(item => item.key === "mail:today")?.dueFrom).toBe("classifier");
+    const changes = () => rig.db.query("SELECT total_changes() AS n").get();
+    const before = changes();
+    const first = await (await rig.post(morning)).json() as AttentionResponse;
+    expect(first.frame.held.map(row => row.key)).toEqual(["mail:later"]);
+    const second = await (await rig.post(morning)).json() as AttentionResponse;
+    expect((await rig.post({ ...morning, version: first.version })).status).toBe(409);
+    expect((await rig.post({ ...morning, version: second.version })).status).toBe(200);
+    expect(changes()).toEqual(before);
+  } finally { rig.close(); }
+});
+
+test("an outdated deadline invalidates a preview before the next poll", async () => {
+  const rig = fixture(true);
+  try {
+    await rig.read();
+    const { version } = await (await rig.post(morning)).json() as AttentionResponse;
+    saveClassification(rig.db, "today", { category: "action", reason: "changed" }, "fixture", NOW);
+    expect((await rig.post({ ...morning, version })).status).toBe(409);
+  } finally { rig.close(); }
+});
+
+test("a long phase explains aged-out work without rearming expired alerts", async () => {
+  const rig = fixture(true, false, false, 120);
+  try {
+    const work = { phase: "work", until: NOW + 90 * MIN } as const;
+    await rig.read();
+    const { version } = await (await rig.post(work)).json() as AttentionResponse;
+    expect((await rig.post({ ...work, version })).status).toBe(200);
+    rig.advance(NOW + 70 * MIN);
+    expect((await rig.read()).attention?.held.map(row => row.key)).toContain("mail:later");
+    const transport = new FakeTransport();
+    await rig.deliver(transport);
+    rig.advance(work.until);
+    await rig.deliver(transport);
+    expect(transport.sent).toEqual([]);
   } finally { rig.close(); }
 });

@@ -19,6 +19,7 @@ export function startDeskPushes(
       ...(runtime.now ? { now: runtime.now() } : {}),
       handled: runtime.ledger,
       ...(runtime.mailClassifier ? { mailClassifier: runtime.mailClassifier } : {}),
+      ...(runtime.localMailClassifier ? { localMailClassifier: runtime.localMailClassifier } : {}),
       ...(runtime.sourceCache ? { sourceCache: runtime.sourceCache } : {}),
       ...(runtime.sourceChecks ? { sourceChecks: runtime.sourceChecks } : {}),
       ...(runtime.recentWrites ? { recentWrites: runtime.recentWrites } : {}),

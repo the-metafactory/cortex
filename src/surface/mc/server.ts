@@ -717,7 +717,7 @@ async function handleApi(
   if (pathname === "/api/conversations" || pathname.startsWith("/api/conversations/")) return handleConversations(req, url, guard, conversations, { db, runtime: desk, ...(desk ? { cards: async key => (await currentDayItems(db, desk, vigil, Date.now(), key)).find(item => item.key === key) } : {}) });
 
   if (pathname === DESK_PLACEMENT_PATH) return handleDeskPlacement(req, guard, views.placement);
-  if (pathname === DESK_ATTENTION_PATH) return handleAttention(req, guard, db, desk, vigil);
+  if (pathname === DESK_ATTENTION_PATH) return handleAttention(req, guard, db, desk);
   if (pathname === DESK_OUTCOME_TREND_PATH) return handleOutcomeTrend(req, guard, db, desk?.options);
   if (pathname === DESK_OUTCOMES_PATH) return handlePortfolioOutcomes(req, guard, db, desk?.options);
   if (pathname === DESK_PORTFOLIO_PLAN_PATH || pathname === DESK_DISCOVERY_PATH ||

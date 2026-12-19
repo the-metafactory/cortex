@@ -192,7 +192,7 @@ export interface DeskVigilSource {
 
 export interface ComposeDeps {
   evidenceKey?: string;
-  previewAttention?: boolean;
+  onDaySnapshot?: (view: DeskView) => void;
   adapterAttention?: AdapterAttentionInput;
   adapterDay?: BalanceDayAccess;
   conversations?: boolean;
@@ -573,7 +573,8 @@ export async function composeDesk(
     interruptions: listReasons(rules, interruptSwitches, vips, desk.enabled),
     mailClassifier,
   };
-  return deps.previewAttention ? view : applyAttention(db, view);
+  deps.onDaySnapshot?.(view);
+  return applyAttention(db, view);
 }
 
 function withOwnerRespond(item: DeskItem, owner: string | undefined, slugs: ReadonlyMap<string, string>, outline: OutlineNode): DeskItem {
