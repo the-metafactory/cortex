@@ -5,7 +5,7 @@ import { loadMeta } from "../desk/balance-sync";
 import { listCalendars } from "../desk/calendars";
 import type { DeskRuntime } from "../desk/compose";
 import { clock, localDay } from "../desk/time";
-import { weekPlan } from "../desk/week-plan";
+import { weekMinute, weekPlan } from "../desk/week-plan";
 import { fail, reply } from "./conversations";
 
 type WeekInput = Parameters<typeof weekPlan>[0];
@@ -35,12 +35,12 @@ export function rememberWeek(runtime: DeskRuntime, view: DeskView) {
   }
   const window = runtime.options?.weekPreview;
   const hour = clock(generatedAt);
-  const elapsed = window && calendarDays[0]?.coverage === "complete"
-    ? hour < window.start ? "before" : hour >= window.end ? "after" : Math.ceil(generatedAt / 60000)
+  const elapsed = window && calendarDays[0].coverage === "complete"
+    ? hour < window.start ? "before" : hour >= window.end ? "after" : weekMinute(generatedAt)
     : null;
   const revision = createHash("sha256").update(JSON.stringify([
     timeZone, elapsed, myDay.date, myDay.revision, myDay.work, myDay.priority,
-    myDay.outline, myDay.handoffs, myDay.studioStatus, myDay.studioProjects, myDay.studioTasks, calendars,
+    myDay.observation && myDay.outline, myDay.handoffs, myDay.studioStatus, myDay.studioProjects, myDay.studioTasks, calendars,
     calendarDays, calendarAvailability?.events,
     [...view.today, ...view.ahead].filter(event => ["meeting", "all-day", "reminder"].includes(event.kind)),
     runtime.options?.weekPreview, runtime.options?.myDay?.dayOff,

@@ -7,6 +7,8 @@ type Plan = Pick<WeekPreview, "days" | "suggestions" | "held" | "complete" | "ga
 type Day = Plan["days"][number];
 interface Candidate { task: OutlineNode; hold?: WeekHold }
 
+export const weekMinute = (at: number) => Math.ceil(at / 60000) * 60000;
+
 function dayOff(desk: DeskOptions, date: string) {
   const policy = desk.myDay?.dayOff;
   const override = policy?.overrides?.[date];
@@ -104,7 +106,7 @@ export function weekPlan(view: Pick<DeskView, "generatedAt" | "myDay" | "calenda
     let remaining: number | null = null;
     if (start == null || end == null || end <= start) gaps.push("window");
     else if (view.calendarAvailability && !off) {
-      const from = Math.max(view.generatedAt, start);
+      const from = Math.max(weekMinute(view.generatedAt), start);
       remaining = from >= end ? 0 : freeMinutes(view.calendarAvailability, from, end);
       if (remaining === null) gaps.push("commitment");
     }

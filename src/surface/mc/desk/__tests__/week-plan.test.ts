@@ -178,3 +178,17 @@ test("Zurich skips ambiguous and missing local boundaries and counts elapsed min
     else process.env.TZ = zone;
   }
 });
+
+test("one Week minute gives the same conservative capacity across fractional meeting times", async () => {
+  const { submit, draft, view, at, meeting, read } = await fixture();
+  assert(view.calendarAvailability);
+  submit.done = true;
+  draft.estimateMinutes = 30;
+  view.calendarAvailability.events.push({ ...meeting(0, 30, 30), at: at(0, 30) + 30000 });
+  view.generatedAt = at(0) + 10000;
+  const first = read();
+  view.generatedAt = at(0) + 50000;
+  expect(first).toEqual(read());
+  expect(first.days[0]?.remainingMinutes).toBe(29);
+  expect(first.suggestions[0]?.date).toBe(first.days[3]?.date);
+});
