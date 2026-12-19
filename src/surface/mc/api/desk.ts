@@ -20,7 +20,7 @@ export async function handleGetDesk(db: Database, desk: DeskRuntime | undefined,
 
 export const DESK_READ_IDLE_SECONDS = 45;
 
-export async function serveDeskRead(db: Database, desk: DeskRuntime | undefined, vigil: DeskVigilSource | undefined, waitMs = (DESK_READ_IDLE_SECONDS - 5) * 1000): Promise<Response> {
+export async function serveDeskRead(db: Database, desk: DeskRuntime | undefined, vigil: DeskVigilSource | undefined, waitMs = (DESK_READ_IDLE_SECONDS - 5) * 1000, read = handleGetDesk): Promise<Response> {
   const deadline = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<Response>(resolve => {
@@ -30,7 +30,7 @@ export async function serveDeskRead(db: Database, desk: DeskRuntime | undefined,
     }, waitMs);
   });
   try {
-    return await Promise.race([handleGetDesk(db, desk, vigil, deadline.signal), late]);
+    return await Promise.race([read(db, desk, vigil, deadline.signal), late]);
   } finally {
     clearTimeout(timer);
   }

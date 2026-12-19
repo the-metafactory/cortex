@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { get } from "node:http";
 import { DeskSchema } from "../../../common/types/config";
 import type { DeskView, WeekPreview } from "../../../desk-api";
-import { serveDeskRead } from "../api/desk";
-import { initDatabase } from "../db/init";
+import { handleGetDesk, serveDeskRead } from "../api/desk";
+import { handleWeekPreview } from "../api/desk-week";
+import { attentionChange } from "../desk/attention-period";
 import { saveBalanceState } from "../desk/balance-store";
 import { SourceCache } from "../desk/sources/command";
 import { acquireStudioLock } from "../desk/studio/write-lock";
@@ -14,10 +16,11 @@ import { balanceSyncFixture, syncFixtureState } from "./fixtures/desk-balance-sy
 const now = new Date(2027, 2, 8, 7).getTime();
 
 test("a slow cold source can finish after the listener's default idle timeout and refresh from cache", async () => {
-  const command = [process.execPath, "-e", 'await Bun.sleep(12000); console.log(JSON.stringify({ events: [] }))'];
+  const stack = await balanceSyncFixture();
+  const calls = join(stack.root, "calls");
+  const command = [process.execPath, "-e", 'import { appendFileSync } from "node:fs"; appendFileSync(process.argv.at(-1), "x"); await Bun.sleep(12000); console.log(JSON.stringify({ events: [] }))', calls];
   const { sources } = DeskSchema.parse({ sources: [{ id: "slow", command, everySeconds: 300, timeoutSeconds: 20 }] });
-  const db = initDatabase(":memory:");
-  const { server, read } = serveSnapshot(db, { ...mailDesk(undefined), sources }, () => now);
+  const { server, read } = serveSnapshot(stack.db, { ...mailDesk(undefined), sources }, () => now);
   try {
     const base = "http://127.0.0.1:" + String(server.port) + "/api/desk";
     expect((await fetch(base + "/contract")).status).toBe(200);
@@ -37,27 +40,52 @@ test("a slow cold source can finish after the listener's default idle timeout an
     const cold = JSON.parse(text) as DeskView;
     expect(cold.sources).toContainEqual({ id: "slow", ok: true });
     expect((await read()).weekRevision).toBe(cold.weekRevision);
+    expect(await Bun.file(calls).text()).toBe("x");
   } finally {
     server.stop(true);
-    db.close();
+    await stack.close();
   }
 }, 30000);
 
 test("a reader beyond the response budget gets a no-store 503 and can refresh after the source completes", async () => {
   const stack = await balanceSyncFixture();
-  stack.runtime.options.sources = mailDesk(undefined).sources;
-  stack.runtime.sourceCache = new SourceCache(async () => {
-    await Bun.sleep(80);
-    return JSON.stringify({ events: [] });
-  });
+  const { db, runtime } = stack;
+  runtime.now = () => now;
+  runtime.options.sources = mailDesk(undefined).sources;
+  const calendar = (title: string) => JSON.stringify({ events: [{
+    id: "fixture", calendar: "Work", title, start: new Date(now + 600000).toISOString(), end: new Date(now + 900000).toISOString(),
+  }] });
+  runtime.sourceCache = new SourceCache(async () => calendar("Original"));
+  const attention = () => attentionChange(db, { phase: "work", until: now + 3600000 }, "preview", now);
+  const preview = (view: DeskView) => handleWeekPreview(new Request("http://localhost/api/desk/week/preview?revision=" + String(view.weekRevision)), db, runtime);
+  const release = Promise.withResolvers<string>();
   try {
-    const response = await serveDeskRead(stack.db, stack.runtime, undefined, 5);
+    const first = await (await serveDeskRead(db, runtime, undefined)).json() as DeskView;
+    expect(preview(first).status).toBe(200);
+    expect(attention()).toMatchObject({ frame: { commitments: ["Original"] } });
+    runtime.sourceCache = new SourceCache(() => release.promise);
+    const pending: Promise<Response>[] = [];
+    const response = await serveDeskRead(db, runtime, undefined, 5, (...args) => {
+      const read = handleGetDesk(...args);
+      pending.push(read);
+      return read;
+    });
     expect(response.status).toBe(503);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toMatchObject({ ok: false, error: expect.stringContaining("Refresh") });
-    const refresh = await serveDeskRead(stack.db, stack.runtime, undefined);
+    release.resolve(calendar("Updated"));
+    expect(pending).toHaveLength(1);
+    const settled = await Promise.allSettled(pending);
+    expect(preview(first).status).toBe(200);
+    expect(attention()).toMatchObject({ frame: { commitments: ["Original"] } });
+    expect(settled).toMatchObject([{ status: "rejected", reason: { name: "AbortError" } }]);
+    const refresh = await serveDeskRead(db, runtime, undefined);
     expect(refresh.status).toBe(200);
-    expect((await refresh.json() as DeskView).weekRevision).toBeDefined();
+    const next = await refresh.json() as DeskView;
+    expect(next.weekRevision).not.toBe(first.weekRevision);
+    expect(preview(first).status).toBe(409);
+    expect(preview(next).status).toBe(200);
+    expect(attention()).toMatchObject({ frame: { commitments: ["Updated"] } });
   } finally {
     await stack.close();
   }
