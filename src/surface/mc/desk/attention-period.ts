@@ -29,7 +29,9 @@ function deadlines(view: Snapshot, classified?: Map<string, MailClassification>)
 }
 
 export function attentionRevision(db: Database) {
-  return db.query<{ revision: number }, []>("SELECT revision FROM desk_attention_revision WHERE id=1").get()!.revision;
+  const row = db.query<{ revision: number }, []>("SELECT revision FROM desk_attention_revision WHERE id=1").get();
+  if (!row) throw new Error("Missing attention revision");
+  return row.revision;
 }
 
 export function rememberAttentionDay(db: Database, view: DeskView, revision: number, classified?: Map<string, MailClassification>) {
