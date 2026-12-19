@@ -50,7 +50,7 @@ function snapshot(db: Database, scope: string, desk: DeskOptions, now: number): 
     const task = lookup(taskId);
     const base = { taskId, carried: carried.has(taskId) };
     if (!task) return { taskId: discoveryHash([scope, day, taskId]), title: null, status: "unknown", carried: false };
-    const handled = task.done || state?.log.some(row => row.date === day && row.taskId === taskId);
+    const handled = task.done === true || state?.log.some(row => row.date === day && row.taskId === taskId);
     return { ...base, title: task.title, status: handled ? "handled" : task.dueDate && task.dueDate < day ? "missed" : "outstanding" };
   }) : null;
   const carryOver = records.flatMap(row => {

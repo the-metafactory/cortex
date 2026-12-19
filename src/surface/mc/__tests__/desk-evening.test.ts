@@ -20,7 +20,7 @@ async function fixture() {
   function start() {
     const db = initDatabase(path);
     const server = startServer({ ...DEFAULT_CONFIG, port: 0, governance: { principals: [principal], localPrincipal: principal } }, db, { desk: options, deskNow: () => now });
-    return { db, url: "http://127.0.0.1:" + server.port + "/api/desk/evening", stop() { server.stop(true); db.close(); } };
+    return { db, url: "http://127.0.0.1:" + String(server.port) + "/api/desk/evening", stop() { server.stop(true); db.close(); } };
   }
   let service = start();
   const task = (id: string) => ({ id, title: "Synthetic " + id, weight: 50, ordering: "parallel" as const, children: [], effort: 1 as const });
