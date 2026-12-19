@@ -16,8 +16,10 @@ export function startDeskPushes(
   if (!options?.enabled || !rules || rules.transport === "none") return null;
   return startInterruptLoop(rules.everySeconds * 1000, async () => {
     const view = await composeDesk(db, options, vigil, {
+      ...(runtime.now ? { now: runtime.now() } : {}),
       handled: runtime.ledger,
       ...(runtime.mailClassifier ? { mailClassifier: runtime.mailClassifier } : {}),
+      ...(runtime.localMailClassifier ? { localMailClassifier: runtime.localMailClassifier } : {}),
       ...(runtime.sourceCache ? { sourceCache: runtime.sourceCache } : {}),
       ...(runtime.sourceChecks ? { sourceChecks: runtime.sourceChecks } : {}),
       ...(runtime.recentWrites ? { recentWrites: runtime.recentWrites } : {}),

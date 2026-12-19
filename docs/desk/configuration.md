@@ -339,6 +339,14 @@ mc:
 
 The goal check must publish its reading through its own mechanism. Exit 0 only reports that the command ran successfully. See [Goal checks](commands.md#goal-checks).
 
+## Temporary attention periods
+
+Desk API 2.24 lets the single local stack principal on an enabled Desk preview a personal or work period. Send `POST /api/desk/attention` with a UUID in `X-Request-Id` and JSON fields `phase` (`personal` or `work`) and `until` (Unix milliseconds, within 24 hours). Interpret clock times in the Desk time zone. Clarify an ambiguous clock time or intent before previewing.
+
+The response contains a frame and a version. The frame shows current commitments, raw Balance weights, unavailable sources and routine interruptions that would wait. Both modes protect the selected interval equally. Existing permissions and switches still apply. Due reminders, meetings starting during the interval and explicit timed deadlines within it retain their current interruption eligibility. Cards remain available for inspection.
+
+Confirm the same interval with its `version` and a fresh request UUID. Reuse that UUID for retries. While the period is active, a retry confirms the interval without returning saved titles. Read Day for the current details. A new period must wait until the active one ends. The latest preview expires in five minutes. A changed plan, conflicting interval or stale version returns 409. Cancel by dropping the preview. The active frame appears under `attention` in `GET /api/desk`. It ends at the selected time or when the service restarts. The preview uses the most recent Day read, including its classified deadlines. Refresh Day if it is more than one minute old. Only the current projection is kept in memory for that minute. No history is stored. An item that ages out during a hold remains inspectable while visible, without a new notification on expiry. No saved plan or grants change.
+
 ## Conversations with the assistant
 
 The assistant answers conversation turns through [pi](https://pi.dev) (`pi --mode json`). Without `conversations`, or without a lane for a conversation's policy, a turn is refused and nothing is sent. No other engine is used as a fallback.

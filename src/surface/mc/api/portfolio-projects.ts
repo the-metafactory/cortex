@@ -1,11 +1,11 @@
 import type { Database } from "bun:sqlite";
-import { parsePortfolioEdit } from "./portfolio-input";
+import { parseDeskEdit } from "./portfolio-input";
 import { z } from "zod";
 import type { DeskOptions } from "../desk/compose";
 import { portfolioFrom, revision, strategicInput } from "../desk/portfolio-reader";
 import { wallCatalog } from "../desk/wall-catalog";
 import { somaCatalogCommand } from "../desk/wall-soma";
-import { fail, notAllowed, reply } from "./conversations";
+import { fail, reply } from "./conversations";
 import type { MutationGuardContext } from "./mutation-guard";
 import { catalogPrincipal } from "./wall-catalog";
 
@@ -28,13 +28,9 @@ export async function approvedPortfolioRequest<T>(req: Request, guard: MutationG
   const principal = await catalogPrincipal(req, guard, desk);
   if (principal instanceof Response) return principal;
   if (desk?.projectEdits !== true) return fail(403, "Project edits disabled.");
-  if (req.method !== "POST") return notAllowed("POST");
-  if (new URL(req.url).search) return fail(400, "Unexpected parameters.");
-  if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return fail(415, "Expected JSON.");
-  const id = z.uuid().safeParse(req.headers.get("X-Request-Id"));
-  const edit = await parsePortfolioEdit(req, schema);
-  if (!id.success || !edit) return fail(400, "Invalid project request.");
-  return { principal, desk, edit, requestId: id.data.toLowerCase() };
+  const parsed = await parseDeskEdit(req, schema, "Invalid project request.");
+  if (parsed instanceof Response) return parsed;
+  return { principal, desk, ...parsed };
 }
 
 export async function portfolioRequest<T>(req: Request, guard: MutationGuardContext, schema: z.ZodType<T>, desk?: DeskOptions) {

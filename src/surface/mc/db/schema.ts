@@ -1081,6 +1081,12 @@ export const SCHEMA_SQL: string[] = [
   // `post[]` arrays below — which run AFTER the column ALTERs AND unconditionally
   // (init.ts always runs `post[]`, even when the ALTER is skipped on a fresh DB
   // whose columns came from CREATE TABLE).
+  "CREATE TABLE IF NOT EXISTS desk_attention_revision (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL)",
+  "INSERT OR IGNORE INTO desk_attention_revision VALUES (1,0)",
+  ...["desk_item_defers", "desk_notes", "desk_mail_snoozes", "desk_interrupt_switches", "desk_deliveries", "desk_my_day", "desk_balance", "desk_mail_classes"].flatMap(table =>
+    ["INSERT", "UPDATE", "DELETE"].map(event =>
+      `CREATE TRIGGER IF NOT EXISTS attention_${table}_${event} AFTER ${event} ON ${table}
+       BEGIN UPDATE desk_attention_revision SET revision=revision+1 WHERE id=1; END`)),
 ];
 
 /**

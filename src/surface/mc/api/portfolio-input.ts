@@ -1,7 +1,8 @@
 import { parseDocument } from "yaml";
-import type { z } from "zod";
+import { fail, notAllowed } from "./conversations";
+import { z } from "zod";
 
-export async function parsePortfolioEdit<T>(req: Request, schema: z.ZodType<T>) {
+async function parsePortfolioEdit<T>(req: Request, schema: z.ZodType<T>) {
   const reader = req.body?.getReader();
   if (!reader) return;
   const limit = 256 * 1024;
@@ -26,4 +27,14 @@ export async function parsePortfolioEdit<T>(req: Request, schema: z.ZodType<T>) 
   } finally {
     reader.releaseLock();
   }
+}
+
+export async function parseDeskEdit<T>(req: Request, schema: z.ZodType<T>, error: string) {
+  if (req.method !== "POST") return notAllowed("POST");
+  if (new URL(req.url).search) return fail(400, "Unexpected parameters.");
+  if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return fail(415, "Expected JSON.");
+  const id = z.uuid().safeParse(req.headers.get("X-Request-Id"));
+  const edit = await parsePortfolioEdit(req, schema);
+  if (!id.success || !edit) return fail(400, error);
+  return { edit, requestId: id.data.toLowerCase() };
 }
