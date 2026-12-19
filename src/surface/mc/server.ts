@@ -103,7 +103,7 @@ import { handleListPlans } from "./api/plans";
 import { handleGetPhaseDetail } from "./api/phase-detail";
 import { handleGetWorkItemDetail } from "./api/work-item-detail";
 import { handleListAttention, handleAttentionLifecycle } from "./api/attention";
-import { handleGetDesk } from "./api/desk";
+import { DESK_READ_IDLE_SECONDS, serveDeskRead } from "./api/desk";
 import { handleWeekPreview } from "./api/desk-week";
 import { DESK_CONTRACT_PATH, deskContract, withDeskApiVersion } from "../../desk-api/version";
 import { handleDeskAdapterAction } from "./api/desk-adapter";
@@ -499,6 +499,7 @@ export function startServer(
       }
 
       if (url.pathname.startsWith("/api/")) {
+        if (req.method === "GET" && url.pathname === "/api/desk") server.timeout(req, DESK_READ_IDLE_SECONDS);
         if (req.method === "GET" && /^\/api\/conversations\/[^/]+\/stream$/.test(url.pathname)) server.timeout(req, 0);
         if (req.method === "POST" && ["/api/desk/studio/session", "/api/desk/mail", DESK_MAIL_DETAIL_PATH, DESK_OUTLINE_ASK_PATH].includes(url.pathname)) server.timeout(req, 180);
         if (req.method === "POST" && ["/api/desk/ask", "/api/desk/create", "/api/desk/routines", "/api/desk/routine-capability", "/api/desk/routine-editor"].includes(url.pathname)) server.timeout(req, 0);
@@ -794,7 +795,7 @@ async function handleApi(
 
   if (pathname === "/api/desk") {
     if (req.method !== "GET") return methodNotAllowed(["GET"]);
-    return handleGetDesk(db, desk, vigil);
+    return serveDeskRead(db, desk, vigil);
   }
 
   if (pathname === DESK_CONTRACT_PATH) {

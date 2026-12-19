@@ -192,3 +192,17 @@ test("one Week minute gives the same conservative capacity across fractional mee
   expect(first.days[0]?.remainingMinutes).toBe(29);
   expect(first.suggestions[0]?.date).toBe(first.days[3]?.date);
 });
+
+test("Week needs priority from the current outline and day before suggesting an estimated task", async () => {
+  const { plan, read, dateOf } = await fixture();
+  const current = plan.priority;
+  assert(current);
+  for (const evidence of [undefined, { ...current, date: dateOf(-1) }, { ...current, revision: current.revision - 1 }]) {
+    plan.priority = evidence;
+    const preview = read();
+    expect(preview.gaps).toContain("priority");
+    expect(preview.suggestions).toEqual([]);
+  }
+  plan.priority = current;
+  expect(read().suggestions).toHaveLength(1);
+});

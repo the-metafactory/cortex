@@ -195,6 +195,7 @@ export interface DeskVigilSource {
 }
 
 export interface ComposeDeps {
+  signal?: AbortSignal;
   skipPrepared?: boolean;
   evidenceKey?: string;
   onDaySnapshot?: (view: DeskView, revision: number, classified?: Map<string, MailClassification>) => void;
@@ -262,6 +263,7 @@ export async function composeDesk(
   const commandRead = cache.read(desk.sources, now);
   const statusRead = deps.goalStatuses?.read(desk.goals?.somaBin ?? "", now) ?? Promise.resolve(new Map<string, string>());
   const [vigilSubjects, rangerResult, sourceReadings, goalStatuses, routines] = await Promise.all([vigilRead, rangerRead, commandRead, statusRead, routineRead]);
+  deps.signal?.throwIfAborted();
 
   const areaIds = desk.areas.map(area => area.id);
   const readings = sourceReadings.map(reading => withConfiguredTodoArea(reading, areaIds));
