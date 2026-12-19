@@ -12,7 +12,7 @@ import { DAY_MS, deskTimeZone, localDay } from "../desk/time";
 import { fail, reply, type ConversationAccess } from "./conversations";
 import type { MutationGuardContext } from "./mutation-guard";
 import { parseDeskEdit } from "./portfolio-input";
-import { catalogPrincipal } from "./wall-catalog";
+import { localDeskAccess } from "./wall-catalog";
 
 const input = z.strictObject({ conversationId: z.uuid(), checkAt: z.int().positive(), version: z.string().regex(/^[a-f0-9]{64}$/).optional() }) satisfies z.ZodType<FollowRequest>;
 const digest = (...values: unknown[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex");
@@ -96,10 +96,9 @@ export function expireFollow(db: Database, now: number) {
 }
 
 export async function handleFollow(req: Request, guard: MutationGuardContext, db: Database, runtime?: DeskRuntime, conversations?: ConversationAccess): Promise<Response> {
-  const desk = runtime?.options;
-  const principal = await catalogPrincipal(req, guard, desk);
-  if (principal instanceof Response) return principal;
-  if (!desk?.enabled || !guard.isLoopback) return fail(403, "Use the local personal workspace.");
+  const access = await localDeskAccess(req, guard, runtime?.options);
+  if (access instanceof Response) return access;
+  const { principal, desk } = access;
   const principalId = digest(principal.toLowerCase());
   const clock = runtime?.now ?? Date.now;
   if (req.method === "GET") {

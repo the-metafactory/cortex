@@ -12,7 +12,7 @@ import { DAY_MS, localDay, startOfDay } from "../desk/time";
 import { fail, reply } from "./conversations";
 import type { MutationGuardContext } from "./mutation-guard";
 import { parseDeskEdit } from "./portfolio-input";
-import { catalogPrincipal } from "./wall-catalog";
+import { localDeskAccess } from "./wall-catalog";
 
 const input = z.strictObject({ taskId: z.string().min(1).max(512), version: z.string().regex(/^[a-f0-9]{64}$/), confirmed: z.literal(true) }) satisfies z.ZodType<EveningRequest>;
 
@@ -81,10 +81,9 @@ function carry(db: Database, scope: string, desk: DeskOptions, now: number, requ
 }
 
 export async function handleEvening(req: Request, guard: MutationGuardContext, db: Database, runtime?: DeskRuntime) {
-  const desk = runtime?.options;
-  const principal = await catalogPrincipal(req, guard, desk);
-  if (principal instanceof Response) return principal;
-  if (!desk?.enabled || !guard.isLoopback) return fail(403, "Use the local personal workspace.");
+  const access = await localDeskAccess(req, guard, runtime?.options);
+  if (access instanceof Response) return access;
+  const { principal, desk } = access;
   if (new URL(req.url).search) return fail(400, "Unexpected parameters.");
   const scope = strategyScope({ principal, desk });
   const clock = runtime?.now ?? Date.now;

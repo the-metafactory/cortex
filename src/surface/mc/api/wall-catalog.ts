@@ -19,6 +19,13 @@ export async function catalogPrincipal(req: Request, guard: MutationGuardContext
   return principal;
 }
 
+export async function localDeskAccess(req: Request, guard: MutationGuardContext, desk?: DeskOptions) {
+  const principal = await catalogPrincipal(req, guard, desk);
+  if (principal instanceof Response) return principal;
+  if (!desk?.enabled || !guard.isLoopback) return fail(403, "Use the local personal workspace.");
+  return { principal, desk };
+}
+
 export async function handleWallCatalog(req: Request, guard: MutationGuardContext, db: Database, desk?: DeskOptions) {
   const principal = await catalogPrincipal(req, guard, desk);
   if (principal instanceof Response) return principal;
