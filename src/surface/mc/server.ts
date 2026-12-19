@@ -179,6 +179,7 @@ import { SourceCache, spawnCommand, type SourceReading } from "./desk/sources/co
 import { SourceChecks } from "./desk/source-checks";
 import { ClientMailLog } from "./desk/mail-client-log";
 import { DEFAULT_MAIL_LOG_RETENTION_DAYS } from "./desk/mail-log";
+import { prunePrepared } from "./desk/prepared";
 import { startDeskAutonomy, startDeskPushes } from "./desk/push";
 import { MailClassifier } from "./desk/classify";
 import { sourceBoundary } from "./desk/source-boundary";
@@ -657,13 +658,13 @@ export function startServer(
     }
   }
 
-  const expireReceipts = () => { expireFollow(db, deskRuntime.now?.() ?? Date.now()); };
-  expireReceipts();
+  const expireHistory = () => { const now = deskRuntime.now?.() ?? Date.now(); expireFollow(db, now); prunePrepared(db, now); };
+  expireHistory();
   const pingInterval = setInterval(() => {
     try {
-      expireReceipts();
+      expireHistory();
     } catch (error) {
-      console.error("Could not expire follow-up receipts", error instanceof Error ? error.name : "unknown error");
+      console.error("Could not expire Desk history", error instanceof Error ? error.name : "unknown error");
     }
     wsRegistry.broadcast({ type: "ping" });
   }, SERVER_PING_INTERVAL_MS);

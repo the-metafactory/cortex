@@ -1,4 +1,5 @@
 import { applyAttention, attentionRevision } from "./attention-period";
+import { preparedUpdate } from "./prepared";
 import { dayOffOrder } from "./day-off";
 import type { DayOffOptions } from "../../../common/types/config";
 import { adapterRowRef, readAdapterAttention, type AdapterAttentionAccess, type AdapterAttentionInput } from "./adapter-items";
@@ -150,6 +151,7 @@ export interface DeskOptions {
   assistantName?: string;
   topN: number;
   myDay?: { cap: number; dayOff?: DayOffOptions };
+  preparation?: { overnight?: string; preWake: string; phases: string[]; appointmentMinutes?: number };
   mirror?: MirrorSchedule;
   rangerUrl: string;
   rangerCli?: RangerCli;
@@ -191,6 +193,7 @@ export interface DeskVigilSource {
 }
 
 export interface ComposeDeps {
+  skipPrepared?: boolean;
   evidenceKey?: string;
   onDaySnapshot?: (view: DeskView, revision: number, classified?: Map<string, MailClassification>) => void;
   adapterAttention?: AdapterAttentionInput;
@@ -584,7 +587,9 @@ export async function composeDesk(
     mailClassifier,
   };
   deps.onDaySnapshot?.(view, attentionStamp, classified);
-  return applyAttention(db, view);
+  const current = applyAttention(db, view);
+  if (!deps.skipPrepared && desk.preparation && desk.interruptions && desk.interruptions.transport !== "none") current.prepared = preparedUpdate(db, current);
+  return current;
 }
 
 function withOwnerRespond(item: DeskItem, owner: string | undefined, slugs: ReadonlyMap<string, string>, outline: OutlineNode): DeskItem {

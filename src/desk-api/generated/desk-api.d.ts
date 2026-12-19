@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.25.0";
+export declare const DESK_API_VERSION = "2.26.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2393,7 +2393,27 @@ export interface AttentionResponse {
 	version: string;
 	confirmed: boolean;
 }
+export interface PreparedUpdate {
+	transition: "overnight" | "pre-wake" | "appointment" | "phase";
+	preparedAt: number;
+	processing: "snapshot";
+	morningAt?: number;
+	changes: {
+		kind: "fact";
+		key: string;
+		title: string;
+		at: number;
+		previousAt?: number;
+	}[];
+	held: {
+		key: string;
+		title: string;
+		reason: "meeting" | "focus";
+	}[];
+	gaps: string[];
+}
 export interface DeskView {
+	prepared?: PreparedUpdate;
 	attention?: AttentionFrame;
 	dayOff?: DayOffOrder;
 	timeZone: string;

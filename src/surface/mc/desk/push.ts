@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { prepareTransition } from "./prepared";
 import { composeDesk, type DeskRuntime, type DeskVigilSource } from "./compose";
 import { rangerActionsReady } from "./actions";
 import { runCapabilityInstalls } from "./routine-install";
@@ -17,6 +18,7 @@ export function startDeskPushes(
   return startInterruptLoop(rules.everySeconds * 1000, async () => {
     const view = await composeDesk(db, options, vigil, {
       ...(runtime.now ? { now: runtime.now() } : {}),
+      skipPrepared: true,
       handled: runtime.ledger,
       ...(runtime.mailClassifier ? { mailClassifier: runtime.mailClassifier } : {}),
       ...(runtime.localMailClassifier ? { localMailClassifier: runtime.localMailClassifier } : {}),
@@ -28,6 +30,7 @@ export function startDeskPushes(
       ...(runtime.rulingExplain ? { rulingExplain: runtime.rulingExplain } : {}),
     });
     await pushInterrupts(db, heldDuringMeeting(view.items, view.calendarAvailability, view.generatedAt), rules.transport, transport(), view.generatedAt);
+    if (options.preparation) prepareTransition(db, view, options.preparation, rules.everySeconds);
   });
 }
 

@@ -579,6 +579,12 @@ const dayOff = z.strictObject({
 export type DayOffOptions = z.infer<typeof dayOff>;
 
 export const DeskSchema = z.object({
+  preparation: z.strictObject({
+    overnight: z.iso.time({ precision: -1 }).optional(),
+    preWake: z.iso.time({ precision: -1 }),
+    phases: z.array(z.iso.time({ precision: -1 })).max(12).default([]),
+    appointmentMinutes: z.number().int().min(1).max(180).optional(),
+  }).optional(),
   routines: RoutineOptionsSchema.optional(),
   workers: WorkerHandoffOptionsSchema.optional(),
   flows: FlowOptionsSchema.optional(),

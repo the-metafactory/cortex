@@ -1,12 +1,10 @@
 import { expect, it } from "bun:test";
-import { DEFAULT_CONFIG } from "../config";
 import { initDatabase } from "../db/init";
 import { currentGap } from "../desk/calendar-availability";
 import { changeCalendar, discoverCalendars } from "../desk/calendars";
 import { parseSourceOutput } from "../desk/sources/command";
 import { startOfDay } from "../desk/time";
-import type { DeskView } from "../desk/types";
-import { startServer } from "../server";
+import { serveSnapshot } from "./desk-snapshot-fixture";
 import { mailDesk } from "./desk-mail-fixtures";
 
 const local = (date: string) => new Date(`2026-10-${date}`).toISOString();
@@ -59,14 +57,7 @@ it("serves each visible calendar occurrence once across local midnight and repor
   const one = source("first", deliver([first, second, second, moved, meeting("hidden")]));
   const two = source("second", deliver([first]));
   let now = Date.parse(local("25T10:00"));
-  const server = startServer({ ...DEFAULT_CONFIG, hostname: "127.0.0.1", port: 0 }, db, {
-    desk: { ...mailDesk(undefined), sources: [one, two] }, deskNow: () => now,
-  });
-  const read = async (): Promise<DeskView> => {
-    const response = await fetch(`http://127.0.0.1:${server.port}/api/desk`);
-    expect(response.status).toBe(200);
-    return response.json();
-  };
+  const { server, read } = serveSnapshot(db, { ...mailDesk(undefined), sources: [one, two] }, () => now);
   try {
     const view = await read();
     expect(view.calendars?.filter(c => c.enabled).map(c => [c.source, c.calendarId])).toEqual([

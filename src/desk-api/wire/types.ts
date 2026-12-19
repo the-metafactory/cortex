@@ -281,7 +281,18 @@ export interface AttentionResponse {
   confirmed: boolean;
 }
 
+export interface PreparedUpdate {
+  transition: "overnight" | "pre-wake" | "appointment" | "phase";
+  preparedAt: number;
+  processing: "snapshot";
+  morningAt?: number;
+  changes: { kind: "fact"; key: string; title: string; at: number; previousAt?: number }[];
+  held: { key: string; title: string; reason: "meeting" | "focus" }[];
+  gaps: string[];
+}
+
 export interface DeskView {
+  prepared?: PreparedUpdate;
   attention?: AttentionFrame;
   dayOff?: DayOffOrder;
   timeZone: string;
