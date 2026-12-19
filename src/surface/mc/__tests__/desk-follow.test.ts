@@ -36,16 +36,24 @@ test("denied or stale confirmations cannot create a task", async () => {
   } finally { s.stop(); }
 });
 
-test("a failed task write returns pending at the agreed time without automatic retry", async () => {
+test("only explicit authorized retry can recover a rolled-back write after restart", async () => {
   const s = await followFixture();
   try {
     s.db().run("CREATE TRIGGER refuse_task BEFORE UPDATE ON desk_my_day BEGIN SELECT RAISE(ABORT, 'busy'); END");
     const id = crypto.randomUUID();
-    expect(await (await s.call(s.confirm, id)).json()).toMatchObject({ receipt: { status: "pending", due: false } });
+    expect((await s.call(s.confirm, id)).status).toBe(503);
     s.db().run("DROP TRIGGER refuse_task");
-    s.advance(60001);
-    expect(await s.receipts()).toMatchObject([{ status: "pending", due: true }]);
+    s.restart();
+    expect(await s.receipts()).toMatchObject([{ status: "pending", due: false }]);
     expect(loadMeta(s.db()).inbox).toHaveLength(0);
+    expect((await s.call(s.confirm, id, { authorization: "Bearer display" })).status).toBe(403);
+    expect((await s.call({ ...s.confirm, checkAt: s.confirm.checkAt + 10 }, id)).status).toBe(409);
+    expect(loadMeta(s.db()).inbox).toHaveLength(0);
+    for (let n = 0; n < 2; n++) {
+      expect(await (await s.call(s.confirm, id)).json()).toMatchObject({ receipt: { status: "created", requestId: id } });
+    }
+    expect(loadMeta(s.db()).inbox).toHaveLength(1);
+    expect(await s.receipts()).toHaveLength(1);
   } finally { s.stop(); }
 });
 
@@ -62,5 +70,20 @@ test("an existing mapping is verified once and unreadable task state reports unk
     expect(loadMeta(s.db()).inbox).toHaveLength(1);
     s.db().run("UPDATE desk_my_day SET data = '[]'");
     expect(await s.receipts()).toMatchObject([{ status: "unknown" }, { status: "unknown" }]);
+  } finally { s.stop(); }
+});
+
+test("a rolled-back intention becomes due but cannot resurrect a closed reminder", async () => {
+  const s = await followFixture();
+  try {
+    const id = crypto.randomUUID();
+    s.db().run("CREATE TRIGGER refuse_task BEFORE UPDATE ON desk_my_day BEGIN SELECT RAISE(ABORT, 'busy'); END");
+    expect((await s.call(s.confirm, id)).status).toBe(503);
+    s.db().run("DROP TRIGGER refuse_task");
+    s.advance(60001);
+    expect(await s.receipts()).toMatchObject([{ status: "pending", due: true }]);
+    s.close();
+    expect((await s.call(s.confirm, id)).status).toBe(409);
+    expect(loadMeta(s.db()).inbox).toHaveLength(0);
   } finally { s.stop(); }
 });

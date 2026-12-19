@@ -58,9 +58,10 @@ function follow(db: Database, desk: DeskOptions, principalId: string, key: strin
   const previous = db.query<Intention, [string, string]>("SELECT * FROM desk_follow WHERE principalId = ? AND requestId = ?").get(principalId, requestId);
   if (previous) {
     if (previous.version !== edit.version || previous.conversationId !== conversationId || previous.checkAt !== checkAt) return stale();
-    return reply(200, { receipt: verify(readBack(db, desk), previous, now) });
+    const state = readBack(db, desk);
+    if (!state || state.tasks.has(requestId)) return reply(200, { receipt: verify(state, previous, now) });
   }
-  if (checkAt <= now || checkAt > now + DAY_MS) return fail(400, "Choose a check-back within the next 24 hours.");
+  if ((!previous && checkAt <= now) || checkAt > now + DAY_MS) return fail(400, "Choose a check-back within the next 24 hours.");
   const source = reminderItems(listOpenNotes(db), now).find(item => item.key === key);
   if (source?.since === undefined || readItemDefer(db, key)?.state === "snoozed") return stale();
   const fingerprint = sourceIdentity(source);
@@ -74,13 +75,16 @@ function follow(db: Database, desk: DeskOptions, principalId: string, key: strin
     const preview: FollowPreview = { version, title: source.title, dueDate: localDay(source.since), checkAt, timeZone, destination: "inbox", authority: "my-day", existing };
     return reply(200, { preview });
   }
-  if (edit.version !== version) return stale();
+  if (edit.version !== version || (previous && previous.fingerprint !== fingerprint)) return stale();
   const row = { requestId, conversationId, checkAt, fingerprint, version, existing: Number(existing) };
-  db.query("INSERT INTO desk_follow (requestId, principalId, conversationId, fingerprint, version, checkAt, createdAt, existing) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(requestId, principalId, conversationId, fingerprint, version, checkAt, now, row.existing);
+  if (!previous) db.query("INSERT INTO desk_follow (requestId, principalId, conversationId, fingerprint, version, checkAt, createdAt, existing) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(requestId, principalId, conversationId, fingerprint, version, checkAt, now, row.existing);
   try {
     changeMyDay({ db, desk, now, date, requestId, source, command: { op: "todo", key, fingerprint } });
   } catch (error) {
     if (!(error instanceof Error)) throw error;
+    const receipt = verify(readBack(db, desk), row, now);
+    if (receipt.status === "pending") return fail(503, "The task was not saved. Retry the same request.");
+    return reply(200, { receipt });
   }
   return reply(200, { receipt: verify(readBack(db, desk), row, now) });
 }
