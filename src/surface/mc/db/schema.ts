@@ -167,6 +167,7 @@ export const TABLE_NAMES = [
   "desk_calendars",
   "desk_calendar_identities",
   "desk_calendar_series",
+  "desk_prepared",
   "desk_notes",
   "desk_capability_installs",
   "desk_routine_proposals",
@@ -371,6 +372,10 @@ export const SCHEMA_SQL: string[] = [
     updated_at INTEGER NOT NULL
   )`,
   deskDeliveriesTableSql("desk_deliveries"),
+  `CREATE TABLE IF NOT EXISTS desk_prepared (
+    day TEXT NOT NULL, slot TEXT NOT NULL, transition TEXT NOT NULL,
+    at INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(day, slot)
+  )`,
   `CREATE TABLE IF NOT EXISTS desk_notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL CHECK(kind IN ('reminder','note')),

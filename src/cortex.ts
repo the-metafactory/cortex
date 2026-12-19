@@ -5017,6 +5017,7 @@ export async function startCortex(
           topN: config.mc.desk.topN,
           myDay: config.mc.desk.myDay,
           mirror: config.mc.desk.mirror,
+          preparation: config.mc.desk.preparation,
           rangerUrl: config.mc.desk.ranger.url,
           rangerCli,
           somaBin: config.mc.desk.soma.bin ? expandTilde(config.mc.desk.soma.bin) : "",
