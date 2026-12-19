@@ -19,7 +19,7 @@
 
 import { z } from 'zod';
 
-export declare const DESK_ADAPTER_SDK_VERSION = "1.26.0";
+export declare const DESK_ADAPTER_SDK_VERSION = "1.27.0";
 declare const AUTH_VERDICTS: readonly [
 	"pass",
 	"fail",
@@ -508,6 +508,21 @@ export declare const MailInvitationReplyCommandRequestSchema: z.ZodObject<{
 	}>;
 	requestId: z.ZodString;
 }, z.core.$strip>;
+export declare const MailAvailabilityCommandRequestSchema: z.ZodObject<{
+	account: z.ZodString;
+	messageId: z.ZodString;
+	action: z.ZodLiteral<"availability">;
+}, z.core.$strict>;
+export declare const MailAvailabilityCommandResultSchema: z.ZodPipe<z.ZodTransform<unknown, unknown>, z.ZodObject<{
+	status: z.ZodEnum<{
+		available: "available";
+		revoked: "revoked";
+		missing: "missing";
+		unverified: "unverified";
+	}>;
+	account: z.ZodString;
+	messageId: z.ZodString;
+}, z.core.$strict>>;
 export declare const MailDetailCommandRequestSchema: z.ZodObject<{
 	account: z.ZodString;
 	messageId: z.ZodString;
@@ -533,8 +548,8 @@ export declare const MailDetailCommandResultSchema: z.ZodPipe<z.ZodTransform<unk
 	}, z.core.$strict>,
 	z.ZodObject<{
 		status: z.ZodEnum<{
-			unknown: "unknown";
 			missing: "missing";
+			unknown: "unknown";
 			failed: "failed";
 		}>;
 		account: z.ZodString;

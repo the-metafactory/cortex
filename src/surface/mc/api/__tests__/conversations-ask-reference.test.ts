@@ -46,11 +46,11 @@ async function ask(setup: Setup, body: object, options: { items?: DeskItem[]; ar
   );
 }
 
-async function expectRefused(setup: Setup, response: Response, status: number, reason: string): Promise<void> {
+async function expectRefused(setup: Setup, response: Response, status: number, reason: string, evidence: string[] = [EVIDENCE_ID]): Promise<void> {
   expect(response.status).toBe(status);
   const body = await response.json() as { ok: boolean; error: string; refusal: { reason: string; card: { key: string }; evidence: string[] } };
   expect(body.ok).toBe(false);
-  expect(body.refusal).toMatchObject({ reason, card: { key: "mail:synthetic-1" }, evidence: [EVIDENCE_ID] });
+  expect(body.refusal).toMatchObject({ reason, card: { key: "mail:synthetic-1" }, evidence });
   expect(body.error.length).toBeGreaterThan(0);
   if (setup.status.state !== "ready") throw new Error("host not ready");
   expect(await setup.status.host.list()).toEqual([]);
@@ -65,6 +65,11 @@ describe("deadline evidence ids", () => {
     const after = withAskReference(classified("Retitled")).deadlineEvidence ?? [];
     expect(before.map(link => link.id)).toEqual(after.map(link => link.id));
     expect(new Set(before.map(link => link.id)).size).toBe(2);
+    const reordered = classified("Retitled");
+    reordered.detail.evidence?.reverse();
+    const later = withAskReference(reordered).deadlineEvidence ?? [];
+    expect(later.map(link => link.id)).toEqual(before.map(link => link.id).reverse());
+    expect(later.map(link => link.availability)).toEqual(["unverified", "unverified"]);
     expect(withAskReference({ ...classified("Original title"), key: "mail:synthetic-2" }).deadlineEvidence?.[0]?.id).not.toBe(before[0]?.id);
   });
 });
@@ -98,6 +103,15 @@ describe("an ask that carries a Desk card reference", () => {
     expect(setup.prompts).toHaveLength(1);
     expect(setup.prompts[0]).not.toContain("Synthetic supplier wrote: invoice");
     expect(setup.prompts[0]).not.toContain("Attached Desk card");
+  });
+
+  test("unverified and omitted links cannot reach a model", async () => {
+    const setup = await open(LOCAL);
+    const current = card();
+    current.deadlineEvidence![0]!.availability = "unverified";
+    await expectRefused(setup, await ask(setup, { reference: REFERENCE, localOnly: true }, { items: [current] }), 409, "evidence-unverified");
+    const response = await ask(setup, { reference: { ...REFERENCE, evidence: [] }, localOnly: true });
+    await expectRefused(setup, response, 409, "evidence-missing", []);
   });
 
   test("refuses revoked evidence with a typed reason and forwards nothing", async () => {
@@ -166,6 +180,7 @@ describe("an ask that carries a Desk card reference", () => {
     const served = withAskReference({ ...card({ key, deadlineEvidence: undefined, dueFrom: "source" }) });
     const evidence = served.deadlineEvidence ?? [];
     expect(evidence).toHaveLength(1);
+    evidence[0]!.availability = "available";
     expect(evidence[0]?.id.length).toBeLessThanOrEqual(128);
     const reference = { card: { kind: "desk-card", key, title: served.title }, evidence: evidence.map(link => link.id) };
     const response = await ask(setup, { reference, localOnly: true }, { items: [served] });

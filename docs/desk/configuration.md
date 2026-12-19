@@ -118,6 +118,7 @@ Each entry in `sources` has these fields:
 | `command` | required | Nonempty argument array. Every argument is a nonempty string. |
 | `area` | absent | Area id attached to every entry from this source. A source that prints `todo` items needs it: its todos become Balance rows in this area. |
 | `group` | `From <id>` | Title of the Balance group that holds this source's todo rows, such as `From Tana`. |
+| `availability` | absent | Optional metadata command for deadline evidence in this mail source. See [Evidence checks](#evidence-checks). |
 | `complete` | absent | Nonempty argument array run when one of this source's todo rows is done in Balance, such as `["/path/desk-tana-todo-check"]`. See [Source output](commands.md#source-output). |
 | `everySeconds` | `300` | Integer from 30 to 86400. Minimum interval between reads. |
 | `timeoutSeconds` | `30` | Integer from 1 to 300. Timeout for `command` and for `complete`. |
@@ -554,3 +555,13 @@ Set `mc.desk.workers.supportsPlacement` to `true` only after verifying that the 
 Supply a public target in the optional `worker_brief` field `placement`. A named choice such as `{"target":"worker-a"}` requests only that target. An automatic choice such as `{"target":"auto","prefer":["worker-a"],"exclude":["laptop"]}` lets Ranger select an eligible remote. Exclusions always win. Only automatic requests accept preferences. Each list accepts at most 32 distinct public names. Names begin with a lowercase letter and contain up to 48 lowercase letters, digits or hyphens. The word `auto` is reserved. Keep network addresses, paths and credentials out of the brief.
 
 The principal reviews the choice when filing and again when starting. Standing permissions cannot approve these requests. Cortex stores the selection with the handoff. The graph body carries a reserved `ranger-placement-v1` marker with its SHA-256 digest. Anyone who can guess the choice can compare its digest, so use only public handles. `worker_start` takes the recorded node and a proposal ID. It carries forward the original selection automatically. Changes require a new brief. The start command receives two additional arguments, `--placement` and one JSON value. A successful placed start must return the matching `nodeId`, `repo`, `root` and `placementDigest` alongside a positive `pid`. The digest uses lowercase hexadecimal SHA-256 of compact UTF-8 JSON in `target`, `prefer`, `exclude` order with missing lists represented by empty arrays. Status and stop commands remain unchanged. Ranger owns authorization, reservations and eligibility. Unconfirmed starts stay pending until reconciled.
+
+## Evidence checks
+
+To verify mail evidence, set `mc.desk.sources[].availability` on the source that lists the mail. For example, use `["/path/desk-mail-availability", "--account", "sample", "--mailbox", "INBOX"]` with the same account configuration and mailbox as the source. This grants permission to check metadata only. Never configure a command that reads email content.
+
+The command reads `{"action":"availability","account":"sample","messageId":"one@example.test"}` on standard input and returns `{"account":"sample","messageId":"one@example.test","status":"available"}`. The status can be `available`, `missing`, `revoked` or `unverified`. The owner must check current access and exact identity. Cortex treats mismatched replies, failures and timeouts as unverified.
+
+Cortex checks source deadlines and newly classified deadlines with a single reference to the same email. It checks again when the question is sent, even when the original listing is cached. A snapshot runs up to three checks concurrently with a shared five-second limit and each source’s shorter timeout. At send time Cortex checks only the referenced card.
+
+No owner command, ambiguous accounts, old classifications without an account binding, unrelated links and incomplete calendar coverage leave evidence unverified. Notes and events have no owner check yet. A question citing unavailable or unverified evidence stops before model processing.

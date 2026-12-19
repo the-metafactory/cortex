@@ -118,7 +118,7 @@ test("versioned trend HTTP authorizes the local principal and persists opening r
     const initial = await call();
     expect(initial.status).toBe(200);
     expect(initial.headers.get("cache-control")).toBe("no-store");
-    expect(initial.headers.get("x-desk-api-version")).toBe("2.22.0");
+    expect(initial.headers.get("x-desk-api-version")).toBe("2.23.0");
     const { canRecord, version } = await initial.json() as OutcomeTrendWorkspace;
     expect(canRecord).toBe(false);
     const action = { kind: "open", openingId: crypto.randomUUID() };

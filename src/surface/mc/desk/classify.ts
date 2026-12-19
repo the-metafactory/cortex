@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { scopeId } from "./ask-reference";
 import { basename } from "node:path";
 import { z } from "zod";
 import { resolveSecretRefAsync, SecretRefResolutionError } from "../../../common/inference/resolve-secret-ref";
@@ -59,6 +60,7 @@ export interface MailClassification {
   suggestedAction?: SuggestedAction;
   predictedAction?: PredictedAction;
   evidence?: MailEvidence[];
+  evidenceScope?: string;
   precedents?: MailPrecedents;
   suspicious?: boolean;
   deadline?: string;
@@ -238,7 +240,7 @@ const DetailsSchema = z.object({
   evidence: z.array(EvidenceSchema).max(MAX_EVIDENCE).nullish(),
 });
 
-type Extras = Pick<MailClassification, "summary" | "suggestedAction" | "evidence" | "predictedAction" | "precedents" | "suspicious" | "deadline">;
+type Extras = Pick<MailClassification, "evidenceScope" | "summary" | "suggestedAction" | "evidence" | "predictedAction" | "precedents" | "suspicious" | "deadline">;
 
 interface ExtrasInput {
   summary?: string | null;
@@ -470,7 +472,7 @@ function readDetails(raw: string | null): Extras & Pick<MailClassification, "com
   const items = Array.isArray(evidence) ? evidence.flatMap((e) => field(EvidenceSchema, e) ?? []).slice(0, MAX_EVIDENCE) : [];
   const commitment = stored.contractVersion === MAIL_CLASSIFIER_CONTRACT ? field(z.enum(MAIL_COMMITMENTS), stored.commitment) : undefined;
   const learned = { predictedAction: field(PredictedSchema, predictedAction), precedents: field(PrecedentsSchema, precedents), suspicious: suspicious === true, ...(isDeadlineForm(deadline) ? { deadline } : {}) };
-  return { ...extras({ summary: field(SummarySchema, summary), suggestedAction: field(SuggestedSchema, suggestedAction), evidence: items, ...learned }), ...(commitment ? { commitment } : {}) };
+  return { ...(typeof stored.evidenceScope === "string" ? { evidenceScope: stored.evidenceScope } : {}), ...extras({ summary: field(SummarySchema, summary), suggestedAction: field(SuggestedSchema, suggestedAction), evidence: items, ...learned }), ...(commitment ? { commitment } : {}) };
 }
 
 const isCategory = (v: string): v is MailCategory => MAIL_CATEGORIES.includes(v as MailCategory);
@@ -491,8 +493,10 @@ export function readClassifications(db: Database, ids: string[]): Map<string, Ma
   return out;
 }
 
-export function saveClassification(db: Database, id: string, c: MailClassification, model: string, now: number): void {
-  const more = { ...extras(c), ...(c.commitment ? { commitment: c.commitment, contractVersion: MAIL_CLASSIFIER_CONTRACT } : {}) };
+export const classificationScope = (m: ClassifierMail): string => scopeId([m.sourceId, m.account, m.id, m.receivedAt]);
+
+export function saveClassification(db: Database, id: string, c: MailClassification, model: string, now: number, mail?: ClassifierMail): void {
+  const more = { ...extras(c), ...(mail?.account && c.deadline && c.evidence?.length ? { evidenceScope: classificationScope(mail) } : {}), ...(c.commitment ? { commitment: c.commitment, contractVersion: MAIL_CLASSIFIER_CONTRACT } : {}) };
   const details = Object.keys(more).length > 0 ? JSON.stringify(more) : null;
   db.query(
     "INSERT INTO desk_mail_classes (message_id, category, meeting_key, reason, model, classified_at, details) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(message_id) DO UPDATE SET category = excluded.category, meeting_key = excluded.meeting_key, reason = excluded.reason, model = excluded.model, classified_at = excluded.classified_at, details = excluded.details",
@@ -648,7 +652,7 @@ export class MailClassifier {
       this.latestProblem = answer ? null : problem;
       if (answer) {
         if (similar) answer = { ...answer, precedents: precedentsOf(similar) };
-        saveClassification(db, m.id, answer, this.model, input.now);
+        saveClassification(db, m.id, answer, this.model, input.now, m);
         this.afterSorted(input, m, answer);
         if (answer.commitment) this.retryAt.delete(m.id);
         else this.retryAt.set(m.id, this.clock() + RETRY_AFTER_MS);

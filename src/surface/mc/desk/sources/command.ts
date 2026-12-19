@@ -241,6 +241,7 @@ export interface DeskSourceConfig {
   area?: string;
   group?: string;
   complete?: string[];
+  availability?: string[];
   everySeconds: number;
   timeoutSeconds: number;
 }

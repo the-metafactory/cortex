@@ -83,6 +83,7 @@ import { studioBriefing } from "./studio/overseer";
 import { routeOf, sourceBoundary } from "./source-boundary";
 import { AUTO_LINK_GRANT, autoLinkMeeting } from "./mail-auto-link";
 import type { ToolProject } from "../../../common/types/desk-conversations";
+import { verifyDeadlineMail } from "./evidence-owner";
 import { withAskReference } from "./ask-reference";
 import { mentionRepositories, withMentions } from "./mentions";
 
@@ -189,6 +190,7 @@ export interface DeskVigilSource {
 }
 
 export interface ComposeDeps {
+  evidenceKey?: string;
   adapterAttention?: AdapterAttentionInput;
   adapterDay?: BalanceDayAccess;
   conversations?: boolean;
@@ -219,10 +221,10 @@ export const CORRECTIONS_UNREADABLE = "The Desk could not read your ranking corr
 
 const GOAL_STATES = new Set<DeskGoal["state"]>(["on-track", "at-risk", "off-track", "stale"]);
 
-export async function currentDayItems(db: Database, runtime: DeskRuntime, vigil: DeskVigilSource | undefined, now = Date.now()): Promise<DeskItem[]> {
+export async function currentDayItems(db: Database, runtime: DeskRuntime, vigil: DeskVigilSource | undefined, now = Date.now(), evidenceKey?: string): Promise<DeskItem[]> {
   const desk = runtime.options;
   if (!desk?.enabled) return [];
-  return (await composeDesk(db, desk, vigil, { waitingTasks: runtime.waitingTasks, rulingExplain: runtime.rulingExplain, escalationRulings: runtime.escalationRulings, handled: runtime.ledger, sourceCache: runtime.sourceCache, ...(runtime.sourceChecks ? { sourceChecks: runtime.sourceChecks } : {}), now })).items;
+  return (await composeDesk(db, desk, vigil, { evidenceKey, waitingTasks: runtime.waitingTasks, rulingExplain: runtime.rulingExplain, escalationRulings: runtime.escalationRulings, handled: runtime.ledger, sourceCache: runtime.sourceCache, ...(runtime.sourceChecks ? { sourceChecks: runtime.sourceChecks } : {}), now })).items;
 }
 
 export function composeCurrentDay(db: Database, runtime: DeskRuntime, desk: DeskOptions, vigil: DeskVigilSource | undefined, now = Date.now()): Promise<DeskView> {
@@ -351,7 +353,7 @@ export async function composeDesk(
       onSorted: linkOnSorted,
     });
   }
-  const classificationsOn = Boolean(classifier ?? localClassifier);
+  const classificationsOn = Boolean(classifier ?? localClassifier) || Boolean(deps.evidenceKey && desk.mailClassifier);
   const offerable = [...mail.filter((m) => m.unread), ...(mailGroups?.digests.groups ?? []).flatMap((g) => g.members)];
   const flagged = new Set([...readClassifications(db, offerable.map((m) => m.id))].filter(([, c]) => c.suspicious === true).map(([id]) => id));
   const unsubscribe = unsubscribeOffers(db, offerable, offerContext(db, desk.mailUnsubscribe, suspicion, flagged));
@@ -431,6 +433,7 @@ export async function composeDesk(
   const studioSlugs = new Map([...myDay.studioTasks, ...myDay.studioProjects].map(link => [link.id, link.slug]));
   const adapterRows = adapters.items.map(item => withOwnerRespond(item, adapters.owners.get(item.key), studioSlugs, myDay.outline));
   sources.push(...adapters.sources);
+  const classified = classificationsOn ? readClassifications(db, readings.flatMap(r => r.mail.map(m => m.id))) : undefined;
   const mailItemOptions = (mails: (SourceMail & { area: string | null; sourceId: string })[]) => ({
     now,
     mail: mails,
@@ -442,7 +445,7 @@ export async function composeDesk(
     archive: canMove,
     spam: canMove,
     draft: Boolean(desk.mailActions?.draft?.length),
-    ...(classificationsOn ? { classified: readClassifications(db, mails.map((m) => m.id)) } : {}),
+    ...(classified ? { classified } : {}),
     ...(desk.mailLinks ? { links: desk.mailLinks } : {}),
     onDesk: new Set(deskCalendar.map((e) => e.key)),
     suspicion,
@@ -508,6 +511,7 @@ export async function composeDesk(
   const repositories = mentionRepositories(desk.areas, desk.conversationProjects ?? [], rangerResult?.state ?? null);
   const decorate = (i: DeskItem): DeskItem => withCardBlock(withAskReference(withMentions({ ...i, lane: deskLane(i), todoFingerprint: sourceIdentity(i) }, repositories)), blocks, myDay);
   const dayItems = items.filter(i => !moved.has(sourceIdentity(i))).map(decorate);
+  await verifyDeadlineMail(deps.evidenceKey ? dayItems.filter(i => i.key === deps.evidenceKey) : dayItems, desk.sources, readings, now, classified);
   const movedMail = new Set(items.filter((i) => i.kind === "mail" && moved.has(sourceIdentity(i))).map((i) => mailIdOf(i.key)));
   const heldMail = roundMail.filter((m) => held.has(m.id));
   const heldInterrupting = heldMail.length > 0

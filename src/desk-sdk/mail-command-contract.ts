@@ -1,3 +1,4 @@
+import { EVIDENCE_AVAILABILITIES } from "./evidence-availability";
 import { z } from "zod";
 import { INTERRUPT_REASON_CODES } from "./interrupt-reason";
 
@@ -25,6 +26,8 @@ function commandJson(output: unknown): unknown {
 const detailIdentifier = z.string().min(1).max(998).refine(value => value.trim() === value && !/[\r\n\0]/.test(value));
 const detailMessageId = detailIdentifier.refine(value => !/[\s<>]/.test(value));
 const detailTarget = { account: detailIdentifier, messageId: detailMessageId };
+export const MailAvailabilityCommandRequestSchema = z.strictObject({ action: z.literal("availability"), ...detailTarget });
+export const MailAvailabilityCommandResultSchema = z.preprocess(commandJson, z.strictObject({ ...detailTarget, status: z.enum(EVIDENCE_AVAILABILITIES) }));
 export const MailDetailCommandRequestSchema = z.strictObject({ action: z.literal("detail"), ...detailTarget });
 export const MailDetailCommandResultSchema = z.preprocess(commandJson, z.discriminatedUnion("status", [
   z.strictObject({
