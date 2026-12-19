@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.28.0";
+export declare const DESK_API_VERSION = "2.29.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2425,6 +2425,7 @@ export interface PreparedUpdate {
 	gaps: string[];
 }
 export interface DeskView {
+	weekRevision?: string;
 	prepared?: PreparedUpdate;
 	attention?: AttentionFrame;
 	dayOff?: DayOffOrder;
@@ -3746,6 +3747,32 @@ export interface OutcomeTrendWorkspace {
 		replayed: boolean;
 	};
 }
+export type WeekGap = "coverage" | "workday" | "window" | "commitment" | "duration" | "priority" | "plan";
+export type WeekHold = "blocked" | "deferred" | "recurring" | "duration" | "unranked" | "capacity" | "unknown";
+export interface WeekPreview {
+	revision: string;
+	outlineRevision: number;
+	timeZone: string;
+	startDate: string;
+	endDate: string;
+	days: (CalendarDayCoverage & {
+		dayOff: boolean | null;
+		remainingMinutes: number | null;
+		gaps: WeekGap[];
+	})[];
+	suggestions: {
+		id: string;
+		date: string;
+		minutes: number;
+		reasons: ("manual" | "due" | "balance" | "focus" | "fits")[];
+	}[];
+	held: {
+		id: string;
+		reason: WeekHold;
+	}[];
+	complete: boolean;
+	gaps: WeekGap[];
+}
 declare const BODY: unique symbol;
 /** A `Response` that carries the JSON body type it was built from, so a handler that declares it as its return type cannot send another shape. */
 export interface TypedResponse<Body> extends Response {
@@ -3891,6 +3918,9 @@ export interface DeskApiRouteTypes {
 	"PUT /api/desk/studio/{thread}/draft": {
 		request: DeskStudioDraftWrite;
 		response: DeskStudioDraftResponse;
+	};
+	"GET /api/desk/week/preview": {
+		response: WeekPreview;
 	};
 	"GET /api/desk/evening": {
 		response: EveningReview;

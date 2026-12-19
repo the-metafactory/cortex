@@ -292,6 +292,7 @@ export interface PreparedUpdate {
 }
 
 export interface DeskView {
+  weekRevision?: string;
   prepared?: PreparedUpdate;
   attention?: AttentionFrame;
   dayOff?: DayOffOrder;
