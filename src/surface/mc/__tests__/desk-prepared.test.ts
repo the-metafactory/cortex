@@ -1,13 +1,11 @@
 import { expect, test } from "bun:test";
 import { initDatabase } from "../db/init";
-import { DEFAULT_CONFIG } from "../config";
-import { startServer } from "../server";
+import { serveSnapshot } from "./desk-snapshot-fixture";
 import { composeDesk, type DeskOptions } from "../desk/compose";
 import { HandledLedger } from "../desk/actions";
 import { morningTaskIds, preparedUpdate, prepareTransition, prunePrepared } from "../desk/prepared";
 import { startDeskPushes } from "../desk/push";
 import { DAY_MS, localDay } from "../desk/time";
-import type { DeskView } from "../../../desk-api";
 import { MIN, RULES } from "./desk-interrupt-fixture";
 
 const schedule = { overnight: "02:00", preWake: "06:00", phases: ["12:00"], appointmentMinutes: 15 };
@@ -70,12 +68,7 @@ test("the served Desk crosses a phase offline, with no preparation on browser re
   let now = at(6);
   const desk = { ...options, interruptions: { ...RULES, everySeconds: 60 } };
   const loop = startDeskPushes(db, { options: desk, now: () => now, ledger: new HandledLedger() }, undefined, () => null);
-  const server = startServer({ ...DEFAULT_CONFIG, hostname: "127.0.0.1", port: 0 }, db, { desk, deskNow: () => now });
-  const read = async (): Promise<DeskView> => {
-    const response = await fetch(`http://127.0.0.1:${server.port}/api/desk`);
-    expect(response.status).toBe(200);
-    return response.json();
-  };
+  const { server, read } = serveSnapshot(db, desk, () => now);
   try {
     expect((await read()).prepared).toBeUndefined();
     await loop?.tick();
