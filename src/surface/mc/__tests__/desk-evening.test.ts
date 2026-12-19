@@ -39,8 +39,8 @@ async function fixture() {
   return {
     read, db: () => service.db, scope: strategyScope({ principal, desk: options }),
     seed() {
-      const snapshot = JSON.stringify({ tasks: ["complete", "late", "open", "gone"], events: [], held: [], partial: false });
-      service.db.run("INSERT INTO desk_prepared VALUES (?, 'pre-wake', 'pre-wake', ?, ?)", [DATE, now, snapshot]);
+      const snapshot = JSON.stringify({ tasks: ["complete", "late", "open", "gone"] });
+      service.db.run("INSERT INTO desk_prepared VALUES (?, 'started-plan', 'started-plan', ?, ?)", [DATE, now, snapshot]);
     },
     carry: (taskId: string, version: string, id = crypto.randomUUID(), headers: Record<string, string> = {}) => fetch(service.url, {
       method: "POST", headers: { "content-type": "application/json", "X-Request-Id": id, ...headers },

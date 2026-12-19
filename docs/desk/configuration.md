@@ -596,7 +596,7 @@ No owner command, ambiguous accounts, old classifications without an account bin
 
 ## Evening review
 
-The local stack principal can read `GET /api/desk/evening`. A pre-wake snapshot supplies the morning intentions. Without one, the comparison is unavailable. Cortex checks the current Balance outline and completion log. A task past its due date counts as missed if it remains open. Removed and externally owned tasks show as unknown. The weekly figures count Strategy openings over seven local dates, including today. Upkeep is unknown if any opening lacks a value.
+The local stack principal can read `GET /api/desk/evening`. The first complete snapshot of the started plan supplies the confirmed intentions. Without one, the comparison is unavailable. Cortex checks the current Balance outline and recurrence outcomes. Reopened tasks count as open and skipped occurrences appear separately. A task past its due date counts as missed if it remains open. Removed and externally owned tasks show as unknown. The weekly figures count Strategy openings over seven local dates, including today. Upkeep is unknown if any opening lacks a value.
 
 To carry a missed or outstanding task into tomorrow’s briefing, confirm it with `POST /api/desk/evening`, a UUID in `X-Request-Id` and the fields `taskId`, `version` and `confirmed: true`. Retry with the same UUID and fields. Refresh the review after a successful confirmation. The next briefing lists each confirmed task once while it remains open and visible. This leaves the plan, grants and Strategy maturity unchanged.
 
