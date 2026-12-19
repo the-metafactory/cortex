@@ -11,13 +11,13 @@ import { startServer } from "../../server";
 
 const { dirs, hosts } = scratchHosts("desk-follow-");
 
-export async function followFixture() {
+export async function followFixture(startAt = Date.now()) {
   const root = await dirs.make();
   const label = "ai.meta-factory.cortex.fixture";
   const status = await openConversationHost({ dir: root, stack: "api", label, expectedLabel: label, lanes: { local: { provider: "test", model: "fixture" } }, turns: answering(() => "Local reply") });
   if (status.state !== "ready") throw new Error("Test host failed");
   hosts.push(status.host);
-  let now = Date.now();
+  let now = startAt;
   const principal = "owner@example.invalid";
   function start() {
     const db = initDatabase(join(root, "mc.db"));

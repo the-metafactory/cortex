@@ -26,6 +26,11 @@ export function addNote(db: Database, kind: DeskNote["kind"], text: string, dueA
   return fromRow(row);
 }
 
+export function openReminder(db: Database, id: number): DeskNote | undefined {
+  const row = db.query<Row, [number]>("SELECT id, kind, text, due_at, created_at FROM desk_notes WHERE id = ? AND kind = 'reminder' AND done_at IS NULL").get(id);
+  return row ? fromRow(row) : undefined;
+}
+
 export function listOpenNotes(db: Database): DeskNote[] {
   return db
     .query<Row, []>("SELECT id, kind, text, due_at, created_at FROM desk_notes WHERE done_at IS NULL ORDER BY kind DESC, due_at ASC, created_at DESC")

@@ -7,7 +7,7 @@ import { configuredState, loadMyDayState } from "../desk/balance-sync";
 import { reminderItems, type DeskOptions, type DeskRuntime } from "../desk/compose";
 import { readItemDefer } from "../desk/item-defer";
 import { changeMyDay, loadMeta, sourceIdentity } from "../desk/my-day";
-import { listOpenNotes } from "../desk/notes";
+import { openReminder } from "../desk/notes";
 import { DAY_MS, deskTimeZone, localDay } from "../desk/time";
 import { fail, reply, type ConversationAccess } from "./conversations";
 import type { MutationGuardContext } from "./mutation-guard";
@@ -55,22 +55,24 @@ const stale = () => fail(409, "This preview is no longer current. Check Day befo
 
 function follow(db: Database, desk: DeskOptions, principalId: string, key: string, requestId: string, edit: FollowRequest, now: number) {
   const { checkAt, conversationId } = edit;
-  const previous = db.query<Intention, [string, string]>("SELECT * FROM desk_follow WHERE principalId = ? AND requestId = ?").get(principalId, requestId);
+  const previous = db.query<Intention & { createdAt: number }, [string, string]>("SELECT * FROM desk_follow WHERE principalId = ? AND requestId = ?").get(principalId, requestId);
   if (previous) {
     if (previous.version !== edit.version || previous.conversationId !== conversationId || previous.checkAt !== checkAt) return stale();
     const state = readBack(db, desk);
     if (!state || state.tasks.has(requestId)) return reply(200, { receipt: verify(state, previous, now) });
   }
   if ((!previous && checkAt <= now) || checkAt > now + DAY_MS) return fail(400, "Choose a check-back within the next 24 hours.");
-  const source = reminderItems(listOpenNotes(db), now).find(item => item.key === key);
-  if (source?.since === undefined || readItemDefer(db, key)?.state === "snoozed") return stale();
+  const note = openReminder(db, Number(key.slice("reminder:".length)));
+  const source = note && reminderItems([note], now)[0];
+  if (source?.since === undefined || source.key !== key || readItemDefer(db, key)?.state === "snoozed") return stale();
   const fingerprint = sourceIdentity(source);
   const meta = loadMeta(db);
   if (meta.receipts.some(r => r.id === requestId)) return stale();
   const existing = meta.sources.some(s => s.fingerprint === fingerprint);
   const date = localDay(now);
   const timeZone = deskTimeZone();
-  const version = digest(principalId, conversationId, checkAt, date, timeZone, fingerprint, existing);
+  const previewDate = previous ? localDay(previous.createdAt) : date;
+  const version = digest(principalId, conversationId, checkAt, previewDate, timeZone, fingerprint, existing);
   if (!edit.version) {
     const preview: FollowPreview = { version, title: source.title, dueDate: localDay(source.since), checkAt, timeZone, destination: "inbox", authority: "my-day", existing };
     return reply(200, { preview });

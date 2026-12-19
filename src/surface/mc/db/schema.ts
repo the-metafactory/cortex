@@ -298,6 +298,7 @@ export const SCHEMA_SQL: string[] = [
     fingerprint TEXT NOT NULL, version TEXT NOT NULL, checkAt INTEGER NOT NULL, createdAt INTEGER NOT NULL,
     existing INTEGER NOT NULL
   )`,
+  "CREATE INDEX IF NOT EXISTS desk_follow_created ON desk_follow (createdAt)",
   "CREATE TABLE IF NOT EXISTS desk_my_day (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL CHECK (json_valid(data)))",
   "CREATE TABLE IF NOT EXISTS desk_balance (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL CHECK (json_valid(data)))",
   `CREATE TABLE IF NOT EXISTS desk_capability_installs (

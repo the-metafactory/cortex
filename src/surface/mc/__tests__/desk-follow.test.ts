@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { followFixture } from "../desk/fixtures/follow";
 import { loadMeta } from "../desk/my-day";
-import { DAY_MS } from "../desk/time";
+import { DAY_MS, startOfDay } from "../desk/time";
 
 test("a local reminder task survives lost acknowledgment, exact replay and restart, then loses verification if removed", async () => {
   const s = await followFixture();
@@ -36,13 +36,14 @@ test("denied or stale confirmations cannot create a task", async () => {
   } finally { s.stop(); }
 });
 
-test("only explicit authorized retry can recover a rolled-back write after restart", async () => {
-  const s = await followFixture();
+test.each([0, 40000])("explicit retry recovers a 23:59:30 rollback after restart and %i ms", async elapsed => {
+  const s = await followFixture(startOfDay(Date.now()) - 30000);
   try {
     s.db().run("CREATE TRIGGER refuse_task BEFORE UPDATE ON desk_my_day BEGIN SELECT RAISE(ABORT, 'busy'); END");
     const id = crypto.randomUUID();
     expect((await s.call(s.confirm, id)).status).toBe(503);
     s.db().run("DROP TRIGGER refuse_task");
+    s.advance(elapsed);
     s.restart();
     expect(await s.receipts()).toMatchObject([{ status: "pending", due: false }]);
     expect(loadMeta(s.db()).inbox).toHaveLength(0);
