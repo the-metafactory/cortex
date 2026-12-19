@@ -1,3 +1,4 @@
+import { DESK_API_VERSION } from "../../../../desk-api/api-version";
 import { expect, test } from "bun:test";
 import type { OutcomeTrendRequest, OutcomeTrendWorkspace } from "../../../../desk-api";
 import { DESK_OUTCOME_TREND_PATH } from "../../../../desk-api/routes";
@@ -118,7 +119,7 @@ test("versioned trend HTTP authorizes the local principal and persists opening r
     const initial = await call();
     expect(initial.status).toBe(200);
     expect(initial.headers.get("cache-control")).toBe("no-store");
-    expect(initial.headers.get("x-desk-api-version")).toBe("2.24.0");
+    expect(initial.headers.get("x-desk-api-version")).toBe(DESK_API_VERSION);
     const { canRecord, version } = await initial.json() as OutcomeTrendWorkspace;
     expect(canRecord).toBe(false);
     const action = { kind: "open", openingId: crypto.randomUUID() };

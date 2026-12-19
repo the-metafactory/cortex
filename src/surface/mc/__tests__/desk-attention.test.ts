@@ -1,3 +1,4 @@
+import { loadMeta, saveMeta } from "../desk/balance-sync";
 import { addVip } from "../desk/vips";
 import { saveClassification } from "../desk/classify";
 import { expect, test } from "bun:test";
@@ -130,6 +131,15 @@ test("planning uses the served classified deadline without writing mail rounds o
   } finally { rig.close(); }
 });
 
+test("a deadline changed after loading Day requires a refresh before preview", async () => {
+  const rig = fixture(true, true, true);
+  try {
+    await rig.read();
+    saveClassification(rig.db, "today", { category: "action", reason: "changed" }, "fixture", NOW);
+    expect((await rig.post(morning)).status).toBe(409);
+  } finally { rig.close(); }
+});
+
 test("an outdated deadline invalidates a preview before the next poll", async () => {
   const rig = fixture(true);
   try {
@@ -174,5 +184,17 @@ test("active protection survives a competing interval and retries after the Day 
     expect((await rig.read()).attention?.phase).toBe("personal");
     rig.advance(morning.until);
     expect((await confirm()).status).toBe(409);
+  } finally { rig.close(); }
+});
+
+test("a plan changed after Day loaded cannot supply an obsolete preview", async () => {
+  const rig = fixture(true);
+  try {
+    await rig.read();
+    const meta = loadMeta(rig.db);
+    saveMeta(rig.db, { ...meta, revision: meta.revision + 1 });
+    expect((await rig.post(morning)).status).toBe(409);
+    await rig.read();
+    expect((await rig.post(morning)).status).toBe(200);
   } finally { rig.close(); }
 });

@@ -192,7 +192,7 @@ export interface DeskVigilSource {
 
 export interface ComposeDeps {
   evidenceKey?: string;
-  onDaySnapshot?: (view: DeskView) => void;
+  onDaySnapshot?: (view: DeskView, classified?: Map<string, MailClassification>) => void;
   adapterAttention?: AdapterAttentionInput;
   adapterDay?: BalanceDayAccess;
   conversations?: boolean;
@@ -573,7 +573,7 @@ export async function composeDesk(
     interruptions: listReasons(rules, interruptSwitches, vips, desk.enabled),
     mailClassifier,
   };
-  deps.onDaySnapshot?.(view);
+  deps.onDaySnapshot?.(view, classified);
   return applyAttention(db, view);
 }
 

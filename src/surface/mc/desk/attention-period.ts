@@ -1,7 +1,8 @@
+import { loadMeta } from "./balance-sync";
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import type { AttentionRequest, AttentionFrame, AttentionResponse, DeskView, DeskItem } from "../../../desk-api";
-import { readClassifications } from "./classify";
+import { readClassifications, type MailClassification } from "./classify";
 import { readSwitches } from "./interrupt-switches";
 import { readDeliveries } from "./interrupt";
 import { listOpenNotes } from "./notes";
@@ -24,28 +25,32 @@ type Item = Snapshot["items"][number];
 const identity = (item: Pick<Item, "key" | "sourceRevision" | "since">) => JSON.stringify([item.key, item.sourceRevision, item.since]);
 
 const freshFor = 60_000;
-const snapshots = new WeakMap<Database, { view: Snapshot; timer: ReturnType<typeof setTimeout> }>();
+const snapshots = new WeakMap<Database, { view: Snapshot; deadlines?: string; timer: ReturnType<typeof setTimeout> }>();
 
-function stamp(db: Database, view: Snapshot) {
-  const mail = view.items.filter(item => item.kind === "mail").map(item => item.key.slice(5));
+function deadlines(view: Snapshot, classified?: Map<string, MailClassification>) {
+  const mail = view.items.filter(item => item.kind === "mail");
+  return JSON.stringify(mail.map(item => classified?.get(item.key.slice(5))?.deadline));
+}
+
+function stamp(db: Database, view: Snapshot, classified: Map<string, MailClassification>) {
   const changes = [
     db.query("SELECT data FROM desk_my_day WHERE id=1").get(),
     db.query("SELECT data FROM desk_balance WHERE id=1").get(),
     db.query("SELECT item_key,state FROM desk_item_defers WHERE item_key IN (SELECT value FROM json_each(?)) ORDER BY item_key").all(JSON.stringify(view.items.map(item => item.key))),
     listOpenNotes(db).filter(note => note.kind === "reminder"),
-    [...readClassifications(db, mail)], [...readSwitches(db)], [...readDeliveries(db)],
+    [...classified], [...readSwitches(db)], [...readDeliveries(db)],
   ];
   return createHash("sha256").update(JSON.stringify(changes)).digest("hex");
 }
 
-export function rememberAttentionDay(db: Database, view: DeskView) {
+export function rememberAttentionDay(db: Database, view: DeskView, classified?: Map<string, MailClassification>) {
   const prior = snapshots.get(db);
   if (prior && prior.view.generatedAt > view.generatedAt) return;
   if (prior) clearTimeout(prior.timer);
   const timer = setTimeout(() => snapshots.delete(db), freshFor);
   timer.unref();
   const projected = project(view);
-  snapshots.set(db, { view: projected, timer });
+  snapshots.set(db, { view: projected, deadlines: classified && deadlines(projected, classified), timer });
 }
 
 type Period = Pick<AttentionRequest, "phase" | "until">;
@@ -121,9 +126,14 @@ export function attentionChange(db: Database, edit: AttentionRequest, requestId:
   const snapshot = snapshots.get(db);
   if (!snapshot || now < snapshot.view.generatedAt || now - snapshot.view.generatedAt >= freshFor) return "stale";
   const { view } = snapshot;
+  if (view.plan !== undefined && view.plan !== loadMeta(db).revision) return "stale";
+  const ids = view.items.filter(item => item.kind === "mail").map(item => item.key.slice(5));
+  const classified = readClassifications(db, ids);
+  if (snapshot.deadlines !== undefined && deadlines(view, classified) !== snapshot.deadlines) return "stale";
+
   const frame = frameFor(view, edit);
   const revision = {
-    frame, plan: view.plan, date: view.date, stamp: stamp(db, view),
+    frame, plan: view.plan, date: view.date, stamp: stamp(db, view, classified),
     items: view.items,
     events: view.events.filter(event => event.kind !== "agent" && event.kind !== "agent-stop").map(event => [event.key, event.at, event.end]),
   };
