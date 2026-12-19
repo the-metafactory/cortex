@@ -130,12 +130,16 @@ test("the review stops exposing an externally owned or completed commitment", as
   } finally { await s.stop(); }
 });
 
-test("reopening removes completion credit from the evening and preserves a confirmed carry", async () => {
+async function openIntention() {
   const s = await fixture();
+  s.seed();
+  const state = loadBalanceState(s.db())!;
+  return { s, state, open: state.outline.children[0]!.children[2]! };
+}
+
+test("reopening removes completion credit from the evening and preserves a confirmed carry", async () => {
+  const { s, state, open } = await openIntention();
   try {
-    s.seed();
-    const state = loadBalanceState(s.db())!;
-    const open = state.outline.children[0]!.children[2]!;
     completeOutlineLeaf(state, open, DATE);
     saveBalanceState(s.db(), state);
     expect((await s.read()).intentions?.[2]?.status).toBe("handled");
@@ -150,11 +154,8 @@ test("reopening removes completion credit from the evening and preserves a confi
 });
 
 test("a skipped occurrence is closed without completion credit or a carry action", async () => {
-  const s = await fixture();
+  const { s, state, open } = await openIntention();
   try {
-    s.seed();
-    const state = loadBalanceState(s.db())!;
-    const open = state.outline.children[0]!.children[2]!;
     open.repeat = { unit: "day", interval: 1 };
     skipCompletionOccurrence(state, open.id, DATE, DATE);
     open.done = true;
