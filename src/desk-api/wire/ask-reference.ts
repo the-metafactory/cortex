@@ -1,8 +1,8 @@
-export const EVIDENCE_AVAILABILITIES = ["available", "revoked", "missing"] as const;
+export const EVIDENCE_AVAILABILITIES = ["available", "revoked", "missing", "unverified"] as const;
 
 export type EvidenceAvailability = (typeof EVIDENCE_AVAILABILITIES)[number];
 
-export const ASK_REFUSAL_REASONS = ["evidence-revoked", "evidence-missing", "local-unavailable"] as const;
+export const ASK_REFUSAL_REASONS = ["evidence-revoked", "evidence-missing", "local-unavailable", "evidence-unverified"] as const;
 
 export type AskRefusalReason = (typeof ASK_REFUSAL_REASONS)[number];
 

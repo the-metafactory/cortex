@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.22.0";
+export declare const DESK_API_VERSION = "2.23.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -1657,13 +1657,15 @@ export type DeskPhrase = {
 declare const EVIDENCE_AVAILABILITIES: readonly [
 	"available",
 	"revoked",
-	"missing"
+	"missing",
+	"unverified"
 ];
 export type EvidenceAvailability = (typeof EVIDENCE_AVAILABILITIES)[number];
 declare const ASK_REFUSAL_REASONS: readonly [
 	"evidence-revoked",
 	"evidence-missing",
-	"local-unavailable"
+	"local-unavailable",
+	"evidence-unverified"
 ];
 export type AskRefusalReason = (typeof ASK_REFUSAL_REASONS)[number];
 /** The canonical conversation source of one Desk card. A client attaches it to a question as it is. */

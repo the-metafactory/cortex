@@ -8,10 +8,10 @@ export const AskCardReferenceSchema = z.object({
   evidence: z.array(z.string().trim().min(1).max(128)).max(20),
 }).strict() satisfies z.ZodType<AskCardReference>;
 
-const digest = (parts: unknown[]): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+export const scopeId = (parts: unknown[]): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
-const evidenceId = (cardKey: string, evidence: DeskEvidence, position: number): string =>
-  digest([cardKey, evidence.kind, evidence.eventKey ?? evidence.url ?? position]);
+const evidenceId = (cardKey: string, evidence: DeskEvidence): string =>
+  scopeId([cardKey, evidence.kind, evidence.eventKey ?? evidence.url ?? evidence.title]);
 
 const cardSource = (item: Pick<DeskItem, "key" | "title">): DeskCardSource => ({ kind: "desk-card", key: item.key, title: item.title });
 
@@ -23,10 +23,10 @@ function sourceKind(item: DeskItem): DeadlineEvidenceLink["kind"] {
 function deadlineEvidence(item: DeskItem): DeadlineEvidenceLink[] {
   if (item.dueAt === undefined) return [];
   if (item.dueFrom === "classifier") {
-    return (item.detail.evidence ?? []).map((evidence, position) => ({ id: evidenceId(item.key, evidence, position), kind: evidence.kind, title: evidence.title, availability: "available", ...(evidence.url ? { url: evidence.url } : {}), ...(evidence.eventKey ? { eventKey: evidence.eventKey } : {}) }));
+    return (item.detail.evidence ?? []).map(evidence => ({ id: evidenceId(item.key, evidence), kind: evidence.kind, title: evidence.title, availability: "unverified", ...(evidence.url ? { url: evidence.url } : {}), ...(evidence.eventKey ? { eventKey: evidence.eventKey } : {}) }));
   }
   const url = item.detail.links.find(link => link.kind === sourceKind(item))?.url;
-  return [{ id: `source:${digest([item.key])}`, kind: sourceKind(item), title: item.title, availability: "available", ...(url ? { url } : {}) }];
+  return [{ id: `source:${scopeId([item.key, item.source, item.area, item.sourceRevision, item.dueAt])}`, kind: sourceKind(item), title: item.title, availability: "unverified", ...(url ? { url } : {}) }];
 }
 
 export function withAskReference(item: DeskItem): DeskItem {
@@ -51,6 +51,7 @@ export class AskRefused extends Error {
 }
 
 const REFUSAL_TEXT: Record<AskRefusalReason, string> = {
+  "evidence-unverified": "The evidence could not be verified. Nothing was sent.",
   "evidence-revoked": "Access to the evidence behind this card was withdrawn. Nothing was sent.",
   "evidence-missing": "The card or the evidence behind its deadline is no longer there. Nothing was sent.",
   "local-unavailable": "No local model is configured. Nothing was sent; no cloud fallback is used.",
@@ -62,10 +63,14 @@ export async function resolveReference(reference: AskCardReference, cards: AskCa
   const card = cards ? await cards(reference.card.key) : undefined;
   if (card?.key !== reference.card.key) throw refuse("evidence-missing");
   if (card.area !== null && !desk.areas.some(area => area.id === card.area)) throw refuse("evidence-revoked");
+  const expected = card.deadlineEvidence ?? [];
+  if (expected.length !== reference.evidence.length || new Set(reference.evidence).size !== expected.length) throw refuse("evidence-missing");
+  if (card.dueAt !== undefined && !expected.length) throw refuse("evidence-unverified");
   const links = reference.evidence.map(id => card.deadlineEvidence?.find(link => link.id === id));
   const states = links.map(link => link?.availability ?? "missing");
   if (states.includes("revoked")) throw refuse("evidence-revoked");
   if (states.includes("missing")) throw refuse("evidence-missing");
+  if (states.some(state => state !== "available")) throw refuse("evidence-unverified");
   return { card, view: { card: cardSource(card), evidence: links.flatMap(link => link ? [link] : []) } };
 }
 

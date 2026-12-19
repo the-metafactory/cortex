@@ -1,5 +1,5 @@
 {
-  "version": "2.22.0",
+  "version": "2.23.0",
   "routes": [
     "DELETE /api/conversations/grants/{grantId}",
     "DELETE /api/desk/corrections",
@@ -318,6 +318,7 @@
     "ADAPTER_CAPABILITY_ACTION: \"adapter.capability:\"",
     "ASK_REFUSAL_REASONS: \"evidence-missing\"",
     "ASK_REFUSAL_REASONS: \"evidence-revoked\"",
+    "ASK_REFUSAL_REASONS: \"evidence-unverified\"",
     "ASK_REFUSAL_REASONS: \"local-unavailable\"",
     "BRIEF_SYNTHESIS_FAILED_REASONS: \"interrupted\"",
     "BRIEF_SYNTHESIS_FAILED_REASONS: \"invalid-output\"",
@@ -381,6 +382,7 @@
     "EVIDENCE_AVAILABILITIES: \"available\"",
     "EVIDENCE_AVAILABILITIES: \"missing\"",
     "EVIDENCE_AVAILABILITIES: \"revoked\"",
+    "EVIDENCE_AVAILABILITIES: \"unverified\"",
     "FIELD_SCHEMAS: calendar",
     "FIELD_SCHEMAS: capture",
     "FIELD_SCHEMAS: conversation",
