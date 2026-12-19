@@ -259,7 +259,30 @@ export interface DayOffOrder {
   setAside: DayOffEntry[];
 }
 
+export interface AttentionRequest {
+  phase: "personal" | "work";
+  until: number;
+  version?: string;
+}
+
+export interface AttentionFrame {
+  phase: AttentionRequest["phase"];
+  until: number;
+  timeZone: string;
+  held: { key: string; reason: AttentionRequest["phase"] }[];
+  commitments: string[];
+  shares: { title: string; weight: number }[];
+  gaps: string[];
+}
+
+export interface AttentionResponse {
+  frame: AttentionFrame;
+  version: string;
+  confirmed: boolean;
+}
+
 export interface DeskView {
+  attention?: AttentionFrame;
   dayOff?: DayOffOrder;
   timeZone: string;
   snoozeTimes: SnoozeTimes;

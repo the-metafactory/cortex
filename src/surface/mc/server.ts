@@ -1,10 +1,11 @@
+import { handleAttention } from "./api/desk-attention";
 import { handleOutcomeTrend, handlePortfolioOutcomes } from "./api/portfolio-outcomes";
 import { handlePortfolioPlan } from "./api/portfolio-plan";
 import { handleDiscovery } from "./api/portfolio-discovery";
 import { wallRoutes } from "./api/wall-routes";
 import { displayRequest, layoutInput, manageDisplays, startWall } from "./api/wall";
 import { handleProjectEdit } from "./api/portfolio-projects";
-import { DESK_OUTCOME_TREND_PATH, DESK_OUTCOMES_PATH, DESK_PORTFOLIO_PLAN_PATH, DESK_DISCOVERY_PATH, DESK_PROJECTS_PATH, DESK_LIVE_WORK_PATH, DESK_PLACEMENT_PATH, DESK_MAIL_DETAIL_PATH } from "../../desk-api/routes";
+import { DESK_ATTENTION_PATH, DESK_OUTCOME_TREND_PATH, DESK_OUTCOMES_PATH, DESK_PORTFOLIO_PLAN_PATH, DESK_DISCOVERY_PATH, DESK_PROJECTS_PATH, DESK_LIVE_WORK_PATH, DESK_PLACEMENT_PATH, DESK_MAIL_DETAIL_PATH } from "../../desk-api/routes";
 import { handleWallCatalog } from "./api/wall-catalog";
 import { handleDeskLiveWork, handleDeskPlacement, type PlacementAccess } from "./api/desk-live-work";
 import type { LiveWorkAccess } from "./desk/live-work";
@@ -716,6 +717,7 @@ async function handleApi(
   if (pathname === "/api/conversations" || pathname.startsWith("/api/conversations/")) return handleConversations(req, url, guard, conversations, { db, runtime: desk, ...(desk ? { cards: async key => (await currentDayItems(db, desk, vigil, Date.now(), key)).find(item => item.key === key) } : {}) });
 
   if (pathname === DESK_PLACEMENT_PATH) return handleDeskPlacement(req, guard, views.placement);
+  if (pathname === DESK_ATTENTION_PATH) return handleAttention(req, guard, db, desk, vigil);
   if (pathname === DESK_OUTCOME_TREND_PATH) return handleOutcomeTrend(req, guard, db, desk?.options);
   if (pathname === DESK_OUTCOMES_PATH) return handlePortfolioOutcomes(req, guard, db, desk?.options);
   if (pathname === DESK_PORTFOLIO_PLAN_PATH || pathname === DESK_DISCOVERY_PATH ||

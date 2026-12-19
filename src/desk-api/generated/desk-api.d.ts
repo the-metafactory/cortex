@@ -15,7 +15,7 @@
 // the published shape changes.
 // ============================================================================
 
-export declare const DESK_API_VERSION = "2.23.0";
+export declare const DESK_API_VERSION = "2.24.0";
 declare const INTERRUPT_REASON_CODES: readonly [
 	"meeting.soon",
 	"reminder.due",
@@ -2368,7 +2368,33 @@ export interface DayOffOrder {
 	primary: DayOffEntry[];
 	setAside: DayOffEntry[];
 }
+export interface AttentionRequest {
+	phase: "personal" | "work";
+	until: number;
+	version?: string;
+}
+export interface AttentionFrame {
+	phase: AttentionRequest["phase"];
+	until: number;
+	timeZone: string;
+	held: {
+		key: string;
+		reason: AttentionRequest["phase"];
+	}[];
+	commitments: string[];
+	shares: {
+		title: string;
+		weight: number;
+	}[];
+	gaps: string[];
+}
+export interface AttentionResponse {
+	frame: AttentionFrame;
+	version: string;
+	confirmed: boolean;
+}
 export interface DeskView {
+	attention?: AttentionFrame;
 	dayOff?: DayOffOrder;
 	timeZone: string;
 	snoozeTimes: SnoozeTimes;
@@ -3665,6 +3691,10 @@ export interface ConversationAskResponse extends ConversationWrittenResponse {
 }
 /** The request and response types of the pinned Desk routes, keyed `METHOD /path` as in DESK_API_ROUTES. */
 export interface DeskApiRouteTypes {
+	"POST /api/desk/attention": {
+		request: AttentionRequest;
+		response: AttentionResponse;
+	};
 	"GET /api/desk/portfolio/outcomes/trend": {
 		response: OutcomeTrendWorkspace;
 	};
