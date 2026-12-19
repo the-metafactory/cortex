@@ -1,4 +1,5 @@
-export const EVIDENCE_AVAILABILITIES = ["available", "revoked", "missing", "unverified"] as const;
+import { EVIDENCE_AVAILABILITIES } from "../../desk-sdk/evidence-availability";
+export { EVIDENCE_AVAILABILITIES };
 
 export type EvidenceAvailability = (typeof EVIDENCE_AVAILABILITIES)[number];
 

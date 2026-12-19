@@ -5,7 +5,8 @@ import { describe, expect, it } from "bun:test";
 import { initDatabase } from "../db/init";
 import { saveClassification } from "../desk/classify";
 import { composeDesk, type DeskOptions } from "../desk/compose";
-import { AskRefused, resolveReference } from "../desk/ask-reference";
+import { verifyDeadlineMail } from "../desk/evidence-owner";
+import { withAskReference, resolveReference } from "../desk/ask-reference";
 import { SourceCache, type CommandRunner } from "../desk/sources/command";
 import { MIN, NOW, RULES } from "./desk-interrupt-fixture";
 
@@ -31,6 +32,16 @@ describe("a card served by the Desk", () => {
       expect(evidence).toMatchObject([{ kind: "mail", availability: "available" }]);
       const reference = { card: served!.conversationSource!, evidence: evidence.map(link => link.id) };
       expect((await resolveReference(reference, cards, desk)).view.evidence).toEqual(evidence);
+      const queued = withAskReference(served!);
+      await verifyDeadlineMail([queued], desk.sources, sourceCache.cached(), NOW, undefined, AbortSignal.abort());
+      expect(queued.deadlineEvidence?.[0]?.availability).toBe("unverified");
+      const queuedIds = queued.deadlineEvidence?.map(link => link.id) ?? [];
+      expect(queuedIds).toEqual(reference.evidence);
+      expect((await resolveReference({ ...reference, evidence: queuedIds }, cards, desk)).view.evidence).toEqual(evidence);
+      const ambiguous = withAskReference(served!);
+      const second = await new SourceCache(runner("second")).read(desk.sources, NOW);
+      await verifyDeadlineMail([ambiguous], desk.sources, [...sourceCache.cached(), ...second], NOW);
+      expect(ambiguous.deadlineEvidence?.[0]?.availability).toBe("unverified");
       const other = await composeDesk(db, desk, undefined, { now: NOW, sourceCache: new SourceCache(runner("second")) });
       expect(other.items.find(item => item.key === served!.key)!.deadlineEvidence![0]!.id).not.toBe(reference.evidence[0]!);
       for (const status of ["revoked", "missing", "wrong", "offline"]) {
@@ -38,7 +49,8 @@ describe("a card served by the Desk", () => {
         const reason = status === "wrong" || status === "offline" ? "unverified" : status;
         await expect(resolveReference(reference, cards, desk)).rejects.toMatchObject({ reason: "evidence-" + reason });
       }
-      await expect(resolveReference({ ...reference, evidence: ["not-served"] }, cards, desk)).rejects.toBeInstanceOf(AskRefused);
+      writeFileSync(state, "available");
+      await expect(resolveReference({ ...reference, evidence: ["not-served"] }, cards, desk)).rejects.toMatchObject({ reason: "evidence-missing" });
     } finally {
       db.close();
       rmSync(dir, { recursive: true, force: true });

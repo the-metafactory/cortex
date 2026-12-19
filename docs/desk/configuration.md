@@ -558,10 +558,10 @@ The principal reviews the choice when filing and again when starting. Standing p
 
 ## Evidence checks
 
-To verify mail evidence, set `mc.desk.sources[].availability` on the source that lists the mail. For example, use `["/path/desk-mail-availability", "--account", "sample", "--mailbox", "INBOX"]` with the same account configuration and mailbox as the source. This grants permission to check metadata only. Never configure a body reader here.
+To verify mail evidence, set `mc.desk.sources[].availability` on the source that lists the mail. For example, use `["/path/desk-mail-availability", "--account", "sample", "--mailbox", "INBOX"]` with the same account configuration and mailbox as the source. This grants permission to check metadata only. Never configure a command that reads email content.
 
 The command reads `{"action":"availability","account":"sample","messageId":"one@example.test"}` on standard input and returns `{"account":"sample","messageId":"one@example.test","status":"available"}`. The status can be `available`, `missing`, `revoked` or `unverified`. The owner must check current access and exact identity. Cortex treats mismatched replies, failures and timeouts as unverified.
 
-Cortex checks source deadlines and newly classified deadlines with a single reference to the same message. It checks again when the question is sent, even when the original listing is cached. A snapshot runs up to three checks concurrently with a shared five-second limit and each source’s shorter timeout. The send path checks only the referenced card.
+Cortex checks source deadlines and newly classified deadlines with a single reference to the same email. It checks again when the question is sent, even when the original listing is cached. A snapshot runs up to three checks concurrently with a shared five-second limit and each source’s shorter timeout. At send time Cortex checks only the referenced card.
 
 No owner command, ambiguous accounts, old classifications without an account binding, unrelated links and incomplete calendar coverage leave evidence unverified. Notes and events have no owner check yet. A question citing unavailable or unverified evidence stops before model processing.

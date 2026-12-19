@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CloseAnswer, DESK_ADAPTER_SDK_VERSION, MailLinkSchema, ParserAnswerSchema, ParserFieldSchemas, SourceEventSchema, SourceMailSchema, SourceOutputSchema, SourceTodoSchema, WriterAnswer } from "@the-metafactory/cortex/desk-sdk";
+import { CloseAnswer, DESK_ADAPTER_SDK_VERSION, MailAvailabilityCommandRequestSchema, MailAvailabilityCommandResultSchema, MailLinkSchema, ParserAnswerSchema, ParserFieldSchemas, SourceEventSchema, SourceMailSchema, SourceOutputSchema, SourceTodoSchema, WriterAnswer } from "@the-metafactory/cortex/desk-sdk";
 
 const mail = { kind: "mail", id: "m1", from: { address: "a@example.org" }, subject: "Hi", receivedAt: "2026-11-02T09:00:00Z", unread: true };
 
@@ -42,7 +42,16 @@ describe("desk-sdk command contract", () => {
     expect(ParserFieldSchemas.reminder.safeParse({ text: "Stretch", due: "not a date" }).success).toBe(false);
   });
 
+  test("mail availability exchanges only the account, identifier and status", () => {
+    const target = { account: "sample", messageId: "one@example.test" };
+    expect(MailAvailabilityCommandRequestSchema.safeParse({ action: "availability", ...target }).success).toBe(true);
+    expect(MailAvailabilityCommandRequestSchema.safeParse({ action: "detail", ...target }).success).toBe(false);
+    const reply = { ...target, status: "available" };
+    expect(MailAvailabilityCommandResultSchema.parse(JSON.stringify(reply))).toEqual(reply);
+    expect(MailAvailabilityCommandResultSchema.safeParse({ ...reply, text: "unrequested" }).success).toBe(false);
+  });
+
   test("the version is the one this contract shipped in", () => {
-    expect(DESK_ADAPTER_SDK_VERSION).toBe("1.26.0");
+    expect(DESK_ADAPTER_SDK_VERSION).toBe("1.27.0");
   });
 });
